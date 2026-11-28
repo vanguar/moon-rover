@@ -525,6 +525,23 @@ for (int o = 0; o < 6; o++) {
 float wc1 = clamp(1.6 - fp * 0.9, 0.0, 1.0);
 if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0).yz * wc1;
 #endif
+#if MARS == 0
+{
+  // Massif slopes (Hadley Delta, Mons Hadley, the North and South Massifs): the 1-2 m
+  // DTM there is smoothed by its stereo matching, while the Hasselblad frames show
+  // them pocked with old, subdued craters of every size and hummocky. Only on slopes
+  // (the mare plain has its own real craters), each size while bigger than ~2 px.
+  float massif = 1.0 - smoothstep(0.93, 0.98, normalize(vNormalW).y);
+  if (massif > 0.0) {
+    float wm1 = clamp(1.6 - fp * 0.12, 0.0, 1.0), wm2 = clamp(1.6 - fp * 0.4, 0.0, 1.0), wm3 = clamp(1.6 - fp * 1.2, 0.0, 1.0);
+    if (wm1 > 0.0) grad += craterField(vWorldP.xz, 40.0, 71.0).yz * wm1 * massif * 0.7;
+    if (wm2 > 0.0) grad += craterField(vWorldP.xz + 13.0, 12.0, 83.0).yz * wm2 * massif * 0.8;
+    if (wm3 > 0.0) grad += craterField(vWorldP.xz + 7.0, 4.0, 97.0).yz * wm3 * massif * 0.8;
+    vec3 hm = lnoised(vWorldP.xz * 0.07 + 5.5);
+    grad += hm.yz * 0.07 * 1.2 * massif * clamp(1.6 - fp * 0.3, 0.0, 1.0);
+  }
+}
+#endif
 #if CRATERLETS > 1
 float wc2 = clamp(1.6 - fp * 3.0, 0.0, 1.0);
 if (wc2 > 0.0) grad += craterField(vWorldP.xz, 0.7, 29.0).yz * wc2;

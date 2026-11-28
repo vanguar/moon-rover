@@ -89,7 +89,38 @@ uniform float uHasShadow;
 uniform float uNearR;
 uniform sampler2D uOrtho;
 uniform vec2 uMapSize;
-${NOISE_GLSL}`)
+${NOISE_GLSL}
+// Exact integer cell hash (no float-hash stripes).
+vec3 fh3(vec2 c) {
+  uvec2 v = uvec2(ivec2(floor(c)) + 1048576) * uvec2(1664525u, 1013904223u);
+  v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u; v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u;
+  uint z = v.x * 747796405u + v.y;
+  z ^= z >> 13u;
+  return vec3(vec2(v), float(z)) * (1.0 / 4294967295.0);
+}
+// Old, subdued craters on the massif slopes (a few per cell, sizes ~0.15-0.45 cell):
+// gradient of a soft bowl with a low rim. Faded below ~2 px per crater.
+vec2 farCraters(vec2 p, float cell, float px, float keep) {
+  vec2 c = floor(p / cell), g = vec2(0.0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 id = c + vec2(float(i), float(j));
+    vec3 h = fh3(id + 37.0);
+    if (h.z > keep) continue;
+    vec2 ctr = (id + 0.15 + 0.7 * h.xy) * cell;
+    float R = cell * (0.12 + 0.33 * fract(h.x * 7.31 + h.z));
+    vec2 d = p - ctr;
+    // Not perfect circles: the rim wanders (slumped walls), a little elongated.
+    float ang = atan(d.y, d.x);
+    float r = length(d * vec2(1.0, 1.0 + 0.25 * h.y)) / R * (1.0 + 0.12 * sin(ang * 3.0 + h.x * 6.28) + 0.06 * sin(ang * 5.0 + h.z * 9.0));
+    if (r > 1.6) continue;
+    // Profile: bowl to the rim (r = 1), rim falling off outside; slopes soft (degraded).
+    // Soft bowl, no sharp rim: old craters smoothed by billions of years of impacts.
+    float dh = r < 1.0 ? 0.5 * sin(r * 3.14159) : -0.18 * exp(-(r - 1.0) * 3.0);
+    // Wall slopes ~10-25 deg (old, degraded), differing crater to crater.
+    g += d / max(length(d), 1e-4) * dh * (0.5 + 0.7 * h.y) * smoothstep(1.6, 1.2, r) * (1.0 - smoothstep(0.25, 0.6, px / R));
+  }
+  return g;
+}`)
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 if (length(vWP.xz - cameraPosition.xz) < uNearR) discard;`)
         .replace('#include <map_fragment>', `// Highland vs mare albedo: brighter at altitude (anorthositic massifs), mottled.
@@ -113,8 +144,9 @@ float oMean = textureLod(uOrtho, vec2(0.5), 12.0).r;
 // Outside the window: continue the albedo at the window's edge (blurred), relaxing over
 // ~3 km toward highland regolith, ~1.6× the mare (Hadley Delta, Mons Hadley).
 float outD = max(-min(eD.x, eD.y), 0.0);
-float edgeA = textureLod(uOrtho, clamp(mUv, 0.005, 0.995), 6.0).r;
-float farA = mix(edgeA, oMean * 1.6, smoothstep(0.0, 3000.0, outD));
+// (Not the clamped edge texel itself - it smears into stripes across the slope.)
+float edgeA = textureLod(uOrtho, clamp(mUv, 0.02, 0.98), 9.0).r;
+float farA = mix(edgeA, oMean * 1.6, smoothstep(0.0, 1500.0, outD));
 float oA = mix(farA, texture2D(uOrtho, clamp(mUv, 0.0, 1.0)).r, wWin);
 float var = (0.9 + 0.14 * nA.x + 0.1 * nB.x) * (1.0 + 0.12 * (1.0 - smoothstep(0.75, 0.95, normalize(vWN).y)));
 diffuseColor.rgb = vec3(1.0, 0.985, 0.965) * 1.5 * oA * mix(var, 1.0, wWin);
@@ -122,6 +154,21 @@ diffuseColor.rgb = vec3(1.0, 0.985, 0.965) * 1.5 * oA * mix(var, 1.0, wWin);
 diffuseColor.rgb *= (0.8 + 0.12 * alt) * (0.88 + 0.18 * nA.x + 0.1 * nB.x);
 #endif
 vec2 fgrad = nA.yz * 0.0016 * 120.0 + nB.yz * 0.011 * 25.0;
+#if ORTHO > 0
+{
+  // Close detail on the massifs (what the 500 mm Hasselblad frames show and the 30 m
+  // DTM cannot): old subdued craters of all sizes, hummocky regolith, and brighter
+  // fresher patches where the slope is steep. Each scale only while bigger than a pixel.
+  float px = length(fwidth(vWP.xz));
+  // (fgrad is applied x0.25 below: these are 4x the slope they make.)
+  fgrad += (farCraters(vWP.xz, 420.0, px, 0.3) * 0.7 + farCraters(vWP.xz + 977.0, 130.0, px, 0.22) * 0.8 + farCraters(vWP.xz + 331.0, 40.0, px, 0.18) * 0.6) * 2.4;
+  vec3 h1 = lnoised(vWP.xz * 0.045 + 3.3), h2 = lnoised(vWP.xz * 0.16 + 9.1);
+  fgrad += (h1.yz * 0.045 * 3.0 * (1.0 - smoothstep(4.0, 12.0, px)) + h2.yz * 0.16 * 0.8 * (1.0 - smoothstep(1.5, 4.0, px))) * 4.0;
+  float steep = 1.0 - smoothstep(0.8, 0.93, normalize(vWN).y);
+  vec3 fr = lnoised(vWP.xz * 0.006 + 17.0);
+  diffuseColor.rgb *= 1.0 + 0.22 * steep * smoothstep(0.55, 0.8, fr.x) + 0.06 * (h1.x - 0.5);
+}
+#endif
 float farSun = uHasShadow > 0.5 ? smoothstep(0.02, 0.98, texture2D(uFarShadow, vFarUv).r) : 1.0;`)
         .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
 vec3 nWf = normalize(inverseTransformDirection(normal, viewMatrix) - vec3(fgrad.x, 0.0, fgrad.y) * 0.25);
