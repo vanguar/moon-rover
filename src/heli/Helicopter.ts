@@ -94,7 +94,8 @@ export class Helicopter {
       for (const y of [0.41, 0.31]) {
         const disc = new THREE.Mesh(
           new THREE.RingGeometry(0.06, 0.6, 48),
-          new THREE.MeshBasicMaterial({ color: 0x3a3530, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
+          // Lit like the rest of the craft (a blur of real blades), not self-lit: dark at night.
+          new THREE.MeshLambertMaterial({ color: 0x6a645c, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
         );
         disc.rotation.x = -Math.PI / 2;
         disc.position.y = y;
@@ -286,7 +287,9 @@ export class Helicopter {
           }
         }
       }
-      if (this.route.length > 1 && this.wp === this.route.length - 1) vzT = Math.max(-0.8, Math.min(vzT, -0.5)); // final descent ~0.6 m/s
+      // Final descent at ~0.6 m/s down to touch (also for the reserve landing, whose single
+      // waypoint made the rate fade to zero just above the ground: it hovered there).
+      if (this.wp === this.route.length - 1 && w.y === 0) vzT = Math.max(-0.8, Math.min(vzT, -0.5));
     }
     // The landing waypoint (height 0) is reached when the legs touch: the rotor stops then
     // (it kept spinning, the craft "hovering" on the ground, after a reserve landing).
@@ -375,7 +378,7 @@ export class Helicopter {
       const vis = Math.min(this.rpm / 60, 7) * Math.PI * 2 * dt;
       this.rotors[0].rotation.y += vis;
       this.rotors[1].rotation.y -= vis;
-      for (const d of this.discs) (d.material as THREE.MeshBasicMaterial).opacity = 0.32 * THREE.MathUtils.smoothstep(this.rpm, 300, 2000);
+      for (const d of this.discs) (d.material as THREE.MeshLambertMaterial).opacity = 0.32 * THREE.MathUtils.smoothstep(this.rpm, 300, 2000);
     }
     this.updateDust(dt, ground, spin);
     if (this.audio) {
