@@ -44,6 +44,7 @@ import { TerrainRenderer } from './terrain/TerrainRenderer';
 import { DetailTiles } from './terrain/DetailTiles';
 import { t } from './i18n';
 import { Landing } from './landing/Landing';
+import { OrbitTerrain } from './landing/OrbitTerrain';
 import { site, world } from './world';
 
 /** Optional data for the scene; the centre orthophoto and the Milky Way map come later (setOrthoHi, setMilkyWay). */
@@ -1939,6 +1940,14 @@ export class Game {
   private updateCamera(dt: number): void {
     if (this.landing) {
       this.landing.camera(this.camera, dt);
+      // From altitude the ground is farther than the sky sphere (~9 km): enlarge the sky
+      // so the stars stay behind the Moon.
+      this.sky?.group.scale.setScalar(this.camera.far > 200000 ? 90 : 1);
+      // The near chunks follow the camera: far from the site they would be drawn as a
+      // coarse patch under the LM. Only the far and orbit terrain out there.
+      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < 6000;
+      this.terrainR.group.visible = inWin;
+      this.rocks.group.visible = inWin;
       this.camera.updateMatrixWorld();
       return;
     }
@@ -2226,12 +2235,19 @@ export class Game {
    * Watch the LM land (Apollo 15 for now): the rover, flag and instruments are not out
    * yet; at touchdown they appear and the game goes on from there.
    */
-  startLanding(): boolean {
+  async startLanding(): Promise<boolean> {
     if (!this.lmObject || this.landing || site().id !== 'apollo15') return false;
+    // The ground under the whole descent (800 x 360 km), loaded now (~0.6 MB).
+    const base = `${import.meta.env.BASE_URL}data/`;
+    const orbit = await OrbitTerrain.load(base, this.terrain);
+    if (orbit) this.scene.add(orbit.mesh);
+    // Real time, from the epoch of the landing (contact at 22:16:29 UT) less the 12:17 burn.
+    const savedScale = this.timeScale;
+    this.setTime(Date.parse('1971-07-30T22:16:29Z') - 737000 - 6000, 1);
     this.rover.object.visible = false;
     for (const o of this.surfaceKit) o.visible = false;
     document.body.classList.add('landing');
-    const l = new Landing(this.terrain, this.lmObject, this.scene, this.sun);
+    const l = new Landing(this.terrain, this.lmObject, this.scene, this.sun, base);
     const keys = (e: KeyboardEvent) => {
       if (e.code === 'KeyC') l.toggleView();
       else if (e.code === 'Space' || e.code === 'Enter') l.skip();
@@ -2240,6 +2256,16 @@ export class Game {
     l.onDone = () => {
       window.removeEventListener('keydown', keys);
       this.landing = null;
+      if (orbit) {
+        this.scene.remove(orbit.mesh);
+        orbit.dispose();
+      }
+      this.timeScale = savedScale;
+      this.sky?.group.scale.setScalar(1);
+      this.terrainR.group.visible = true;
+      this.rocks.group.visible = true;
+      this.camera.near = 0.1;
+      this.camera.far = 60000;
       this.rover.object.visible = true;
       for (const o of this.surfaceKit) o.visible = true;
       document.body.classList.remove('landing');

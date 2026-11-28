@@ -1,77 +1,108 @@
 import * as THREE from 'three';
 import type { TerrainData } from '../terrain/TerrainData';
 import { t } from '../i18n';
+import { dataUrl } from '../version';
 
 /**
- * Watching the landing of Apollo 15's LM Falcon at Hadley (30 July 1971, 22:16 UT),
- * from the approach phase (P64, "high gate") to touchdown, as recorded in the Apollo
- * Lunar Surface Journal: a steep 25-degree approach from the east over the Apennines,
- * pitched back ~35-40 deg at high gate and coming upright by low gate, then the final
- * ~2.5 min mostly vertical descent (P66) with the dust sheet hiding the surface from
- * ~60 ft (18 m) down; contact light, engine stop.
+ * Watching Apollo 15's LM Falcon land at Hadley (30 July 1971), the whole powered
+ * descent: from engine ignition (PDI, GET 104:30:12) ~510 km east over Mare Serenitatis
+ * and ~15 km up, to contact at 104:42:29 - 12 min 17 s, with the real air-to-ground
+ * recording and its transcript (Apollo Lunar Surface Journal).
  *
- * Trajectory: piecewise cubic Hermite segments in range (along the approach) and height,
- * matched to the published high-gate and low-gate states; the attitude is the thrust
- * direction (deceleration plus lunar gravity), so the pitch follows from the motion.
- * The crew callouts are read off this trajectory (in the ALSJ style: altitude in feet,
- * descent rate in ft/s); only the last two lines are the crew's own words.
+ * Height follows Irwin's callouts second by second (P63 "30 K" at 6:19, 8000 ft, P64 at
+ * 7000 ft, then every call down to "8 feet"); the range from a braking phase decelerating
+ * from orbital speed (1695 -> ~120 m/s) to high gate, then the steep 25-degree approach of
+ * P64 and the near-vertical P66. The attitude is the thrust direction (deceleration plus
+ * lunar gravity); the LM flies windows-down until "yawing to zero" at 3 min, then
+ * windows-up, so the crew see the surface rush by, then only sky, until the pitchover at
+ * P64 brings the Apennines and the site into the window.
  */
 
 const G_MOON = 1.62;
 const FT = 3.28084;
+const TAN_APPROACH = Math.tan(THREE.MathUtils.degToRad(25));
+/** Seconds from PDI: contact light (probes touch, ~1.7 m up), then touchdown. */
+const T_CONTACT = 737;
+export const LANDING_T = 739;
+const T_P64 = 560;
+const V0 = 1695, V_HG = 118, R_HG = 4570;
+/** The recording starts at GET 104:30:00, 12 s before PDI. */
+const AUDIO_OFFSET = 12;
 
-interface Seg { t0: number; t1: number; r0: number; r1: number; vr0: number; vr1: number; h0: number; h1: number; vh0: number; vh1: number }
-// t s from high gate; range r m from the landing point (east of it); height h m above it.
-const SEGS: Seg[] = [
-  { t0: 0, t1: 95, r0: 4570, r1: 320, vr0: -118, vr1: -11, h0: 2130, h1: 150, vh0: -38, vh1: -4.5 },
-  { t0: 95, t1: 150, r0: 320, r1: 14, vr0: -11, vr1: -1.6, h0: 150, h1: 22, vh0: -4.5, vh1: -1.3 },
-  { t0: 150, t1: 172, r0: 14, r1: 0, vr0: -1.6, vr1: 0, h0: 22, h1: 0, vh0: -1.3, vh1: -0.7 },
-];
-export const LANDING_T = 172;
+// Irwin's callouts (s from PDI, feet); PDI ~50 000 ft (nominal).
+const H_PTS: [number, number][] = ([
+  [0, 50000], [379, 30000], [546, 8000], [560, 7000], [575, 5000], [584, 4000], [594, 3000], [609, 2000],
+  [631, 1000], [635, 900], [637, 800], [641, 700], [646, 600], [650, 500], [656, 400], [663, 300], [670, 250],
+  [676, 200], [679, 150], [684, 120], [688, 100], [694, 80], [699, 60], [702, 50], [706, 40], [710, 30],
+  [713, 25], [720, 20], [722, 15], [730, 10], [735, 8], [T_CONTACT, 5.6], [LANDING_T, 0],
+] as [number, number][]).map(([s, f]) => [s, f / FT]);
 
-function herm(p0: number, p1: number, v0: number, v1: number, T: number, s: number): [number, number, number] {
-  const s2 = s * s, s3 = s2 * s;
-  const h00 = 2 * s3 - 3 * s2 + 1, h10 = s3 - 2 * s2 + s, h01 = -2 * s3 + 3 * s2, h11 = s3 - s2;
-  const p = h00 * p0 + h10 * T * v0 + h01 * p1 + h11 * T * v1;
-  const d = ((6 * s2 - 6 * s) * p0 + (3 * s2 - 4 * s + 1) * T * v0 + (-6 * s2 + 6 * s) * p1 + (3 * s2 - 2 * s) * T * v1) / T;
-  const a = ((12 * s - 6) * p0 + (6 * s - 4) * T * v0 + (-12 * s + 6) * p1 + (6 * s - 2) * T * v1) / (T * T);
-  return [p, d, a];
+/** Monotone cubic (Fritsch-Carlson) through H_PTS. */
+const pchip = (() => {
+  const x = H_PTS.map((p) => p[0]), y = H_PTS.map((p) => p[1]), n = x.length;
+  const d: number[] = [], m: number[] = new Array(n).fill(0);
+  for (let i = 0; i < n - 1; i++) d.push((y[i + 1] - y[i]) / (x[i + 1] - x[i]));
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (3 * (x[i + 1] - x[i - 1])) / ((2 * x[i + 1] - x[i] - x[i - 1]) / d[i - 1] + (x[i + 1] - 2 * x[i] + x[i - 1]) / d[i]);
+  return (tt: number) => {
+    const q = Math.min(Math.max(tt, x[0]), x[n - 1]);
+    let i = 0;
+    while (i < n - 2 && q > x[i + 1]) i++;
+    const h = x[i + 1] - x[i], s = (q - x[i]) / h;
+    const h00 = 2 * s ** 3 - 3 * s ** 2 + 1, h10 = s ** 3 - 2 * s ** 2 + s, h01 = -2 * s ** 3 + 3 * s ** 2, h11 = s ** 3 - s ** 2;
+    return h00 * y[i] + h10 * h * m[i] + h01 * y[i + 1] + h11 * h * m[i + 1];
+  };
+})();
+
+/** Range east of the site (m) at time tt. */
+function range(tt: number): number {
+  // Braking: speed falls linearly from orbital to high-gate speed.
+  const brake = (q: number) => {
+    const qq = Math.min(q, T_P64), a = (V0 - V_HG) / T_P64;
+    return R_HG + (V0 * (T_P64 - qq) - 0.5 * a * (T_P64 * T_P64 - qq * qq));
+  };
+  // Approach: along the 25-degree line of sight, flattening out in P66.
+  const appr = (q: number) => {
+    const h = pchip(q);
+    return h > 150 ? h / TAN_APPROACH : (150 / TAN_APPROACH) * Math.pow(Math.max(h, 0) / 150, 1.5);
+  };
+  if (tt <= T_P64 - 15) return brake(tt);
+  if (tt >= T_P64 + 15) return appr(tt);
+  const w = THREE.MathUtils.smoothstep(tt, T_P64 - 15, T_P64 + 15);
+  return brake(tt) * (1 - w) + appr(tt) * w;
 }
 
-/** Range, height, their rates and accelerations at time tt. */
-export function state(tt: number): { r: number; h: number; vr: number; vh: number; ar: number; ah: number } {
-  const t1 = Math.min(Math.max(tt, 0), LANDING_T);
-  const g = SEGS.find((q) => t1 <= q.t1) ?? SEGS[SEGS.length - 1];
-  const T = g.t1 - g.t0, s = (t1 - g.t0) / T;
-  const [r, vr, ar] = herm(g.r0, g.r1, g.vr0, g.vr1, T, s);
-  const [h, vh, ah] = herm(g.h0, g.h1, g.vh0, g.vh1, T, s);
-  return { r, h, vr, vh, ar, ah };
-}
+interface Line { t: number; who: string; text: string }
 
 export class Landing {
-  t = 0;
+  t = -6;
   done = false;
   view: 'cabin' | 'outside' = 'cabin';
   private site: THREE.Vector3;
   private east = new THREE.Vector3(1, 0, 0);
-  private yawQ: THREE.Quaternion;
   private overlay: HTMLDivElement;
   private tele: HTMLDivElement;
   private caption: HTMLDivElement;
   private windowSvg: SVGSVGElement;
   private dust: THREE.Mesh;
   private dustU: { uTime: { value: number }; uAmt: { value: number }; uCenter: { value: THREE.Vector3 } };
-  private said = new Set<number>();
+  private lines: Line[] = [];
+  private lineIdx = 0;
+  private audio: HTMLAudioElement;
+  private engine: { ctx: AudioContext; gain: GainNode; src: AudioBufferSourceNode } | null = null;
   private orbit = 0;
+  private q = new THREE.Quaternion();
+  private Tsm = new THREE.Vector3();
+  snap = true;
   onDone?: () => void;
 
-  constructor(private terrain: TerrainData, private lm: THREE.Object3D, private scene: THREE.Scene, sun: THREE.DirectionalLight) {
+  constructor(private terrain: TerrainData, private lm: THREE.Object3D, private scene: THREE.Scene, sun: THREE.DirectionalLight, base: string) {
     this.site = lm.position.clone();
     // From the cabin the LM's own hull is not drawn (the eye is inside it), but it still
     // casts its shadow: it goes on layer 1, which the shadow camera sees.
     lm.traverse((o) => o.layers.set(1));
     sun.shadow.camera.layers.enable(1);
-    this.yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lm.rotation.y);
     // The dust sheet: blown radially from under the engine at a grazing angle.
     this.dustU = { uTime: { value: 0 }, uAmt: { value: 0 }, uCenter: { value: new THREE.Vector3() } };
     const mat = new THREE.ShaderMaterial({
@@ -105,7 +136,17 @@ export class Landing {
     this.dust.visible = false;
     scene.add(this.dust);
 
-    // Overlays: the commander's window (frame and LPD reticle), telemetry, callouts.
+    // The real air-to-ground loop (ALSJ, public domain), and its transcript.
+    this.audio = new Audio(dataUrl(`${base}a15_descent.mp3`));
+    this.audio.preload = 'auto';
+    void fetch(dataUrl(`${base}a15_descent.json`)).then((r) => r.json()).then((a: [number, string, string][]) => {
+      this.lines = a.map(([tt, who, text]) => ({ t: tt, who, text }));
+      this.lineIdx = this.lines.findIndex((l) => l.t > this.t);
+      if (this.lineIdx < 0) this.lineIdx = this.lines.length;
+    }).catch(() => undefined);
+    this.startEngineSound();
+
+    // Overlays: the commander's window (frame and LPD reticle), telemetry, transcript.
     this.overlay = document.createElement('div');
     this.overlay.className = 'landing-ui';
     this.overlay.style.cssText = 'position:fixed;inset:0;z-index:40;pointer-events:none;font:600 15px/1.35 ui-monospace,Consolas,monospace;color:#d8f3d0';
@@ -113,9 +154,6 @@ export class Landing {
     this.windowSvg.setAttribute('viewBox', '0 0 1000 1000');
     this.windowSvg.setAttribute('preserveAspectRatio', 'none');
     this.windowSvg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
-    // The left (commander's) triangular window of the ascent stage, seen from the eye: a
-    // dark panel all round, the glass a wide triangle-like trapezoid; the LPD scale is
-    // two vertical scribe lines on the inner and outer panes with degree marks.
     let marks = '';
     for (let k = 0; k <= 8; k++) {
       const y = 300 + k * 70;
@@ -131,69 +169,137 @@ export class Landing {
       <line x1="510" y1="250" x2="510" y2="880" stroke="rgba(255,120,80,0.25)" stroke-width="1.5"/>
       ${marks}`;
     this.tele = document.createElement('div');
-    this.tele.style.cssText = 'position:absolute;right:24px;bottom:24px;background:rgba(8,10,8,0.82);padding:10px 14px;border-radius:8px;border:1px solid #2f3a2c;min-width:230px';
+    this.tele.style.cssText = 'position:absolute;right:24px;bottom:24px;background:rgba(8,10,8,0.82);padding:10px 14px;border-radius:8px;border:1px solid #2f3a2c;min-width:250px';
     this.caption = document.createElement('div');
-    this.caption.style.cssText = 'position:absolute;left:50%;top:8%;transform:translateX(-50%);max-width:70%;text-align:center;background:rgba(0,0,0,0.6);padding:8px 14px;border-radius:8px;color:#fff;font:500 16px/1.4 system-ui,sans-serif;opacity:0;transition:opacity .4s';
+    this.caption.style.cssText = 'position:absolute;left:50%;bottom:16%;transform:translateX(-50%);max-width:70%;text-align:center;background:rgba(0,0,0,0.62);padding:8px 14px;border-radius:8px;color:#fff;font:500 16px/1.4 system-ui,sans-serif;opacity:0;transition:opacity .3s';
     const hint = document.createElement('div');
     hint.style.cssText = 'position:absolute;left:24px;bottom:24px;background:rgba(0,0,0,0.55);padding:6px 10px;border-radius:8px;color:#ddd;font:500 13px system-ui,sans-serif';
     hint.textContent = t('landHint');
     this.overlay.append(this.windowSvg, this.tele, this.caption, hint);
     document.body.appendChild(this.overlay);
-    this.say(t('landStart'));
+    this.showCaption(t('landStart'), 6);
+  }
+
+  /** The descent engine as heard in the cabin: a low rumble through the structure. */
+  private startEngineSound(): void {
+    try {
+      const ctx = new AudioContext();
+      const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      let b = 0;
+      for (let i = 0; i < d.length; i++) {
+        b = 0.985 * b + 0.015 * (Math.random() * 2 - 1);
+        d[i] = b * 6;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 180;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      src.connect(lp).connect(gain).connect(ctx.destination);
+      src.start();
+      this.engine = { ctx, gain, src };
+    } catch {
+      this.engine = null;
+    }
   }
 
   private capTimer = 0;
-  private say(text: string): void {
-    this.caption.textContent = text;
+  private showCaption(text: string, secs: number): void {
+    this.caption.innerHTML = text;
     this.caption.style.opacity = '1';
-    this.capTimer = 4.5;
+    this.capTimer = secs;
   }
 
   toggleView(): void {
     this.view = this.view === 'cabin' ? 'outside' : 'cabin';
   }
 
-  /** Advance; places the LM. */
+  /** Position at time tt (world). */
+  private posAt(tt: number, out = new THREE.Vector3()): THREE.Vector3 {
+    out.copy(this.site).addScaledVector(this.east, range(tt));
+    out.y = this.site.y + pchip(tt);
+    return out;
+  }
+
+  /** Advance; places the LM and drives the sound. */
   update(dt: number): void {
     if (this.done) return;
     this.t += dt;
-    const s = state(this.t);
-    const pos = this.site.clone().addScaledVector(this.east, s.r);
-    pos.y = this.site.y + s.h;
+    // Keep the recording in step (it may start late on a slow load, or after a skip).
+    if (this.t > -AUDIO_OFFSET + 0.5) {
+      const want = this.t + AUDIO_OFFSET;
+      if (this.audio.paused && (!this.audio.duration || want < this.audio.duration - 1)) void this.audio.play().catch(() => undefined);
+      if (Math.abs(this.audio.currentTime - want) > 0.6 && this.audio.readyState >= 2) this.audio.currentTime = want;
+    }
+    const tt = Math.max(this.t, 0);
+    const pos = this.posAt(tt);
     this.lm.position.copy(pos);
-    // Thrust direction: the acceleration plus gravity (body +Y along it).
-    const acc = new THREE.Vector3(this.east.x * s.ar, s.ah + G_MOON, this.east.z * s.ar).normalize();
-    const align = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), acc);
-    this.lm.quaternion.copy(align).multiply(this.yawQ);
+    // Thrust direction from the motion: acceleration (finite differences) plus gravity.
+    const e = 0.5;
+    const p0 = this.posAt(tt - e), p1 = this.posAt(tt + e);
+    const acc = p1.clone().add(p0).addScaledVector(pos, -2).divideScalar(e * e);
+    const firing = this.t >= 0 && this.t < T_CONTACT;
+    // (The height is interpolated between callouts: keep the acceleration physical.)
+    acc.y = THREE.MathUtils.clamp(acc.y, -1.0, 2.0);
+    acc.x = THREE.MathUtils.clamp(acc.x, -0.5, 3.2);
+    const thrust = acc.clone().add(new THREE.Vector3(0, G_MOON, 0));
+    let Tt = thrust.lengthSq() > 1e-4 ? thrust.clone().normalize() : new THREE.Vector3(0, 1, 0);
+    // From high gate the guidance pitches the LM up by its own programme (the approach is
+    // flown for the view of the site): ~38 deg back at high gate, upright by low gate.
+    if (this.t >= T_P64 - 5) {
+      const pitch = THREE.MathUtils.degToRad(38) * (1 - THREE.MathUtils.smoothstep(this.t, T_P64, 652));
+      Tt = new THREE.Vector3(Math.sin(pitch), Math.cos(pitch), 0);
+    }
+    // The LM turns at a few degrees per second: the attitude follows, it does not jump.
+    if (this.Tsm.lengthSq() === 0 || this.snap) this.Tsm.copy(Tt);
+    else this.Tsm.lerp(Tt, 1 - Math.exp(-dt * 0.8)).normalize();
+    this.snap = false;
+    const T = this.Tsm.clone();
+    // Body axes: +Y along the thrust, +Z (the windows) in the plane of flight; windows down
+    // for the first 3 min, then a 180-degree yaw about the thrust axis to windows up.
+    // (The flight is in the x-y plane, westward: the side axis is z.)
+    const side = new THREE.Vector3(0, 0, 1);
+    const fwdUp = new THREE.Vector3().crossVectors(side, T).normalize();
+    // Windows-up: the forward axis points west (the way it flies) and up.
+    if (fwdUp.x > 0) fwdUp.negate();
+    const yaw = Math.PI * (1 - THREE.MathUtils.smoothstep(this.t, 180, 205));
+    const fwd = fwdUp.clone().applyAxisAngle(T, yaw);
+    const X = new THREE.Vector3().crossVectors(T, fwd).normalize();
+    this.q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, T, fwd));
+    this.lm.quaternion.copy(this.q);
+    // Engine: full throttle in braking, 57 % after throttle-down (7:22), then hover throttle.
+    if (this.engine) {
+      const thr = !firing ? 0 : this.t < 442 ? 1 : 0.45 + 0.15 * Math.min(1, thrust.length() / 4);
+      const k = this.view === 'cabin' ? 0.22 : 0;
+      this.engine.gain.gain.value += (thr * k - this.engine.gain.gain.value) * Math.min(1, dt * 4);
+    }
     // Dust: from ~60 ft down, thickening as the engine nears the ground; gone at cutoff
     // (no air: the grains fly ballistically and the sheet vanishes at once).
-    const amt = this.t < LANDING_T ? THREE.MathUtils.clamp(1 - (s.h - 2) / 18, 0, 1) : 0;
+    const h = pchip(tt);
+    const amt = firing ? THREE.MathUtils.clamp(1 - (h - 2) / 18, 0, 1) : 0;
     this.dustU.uAmt.value = amt;
     this.dustU.uTime.value += dt;
     this.dustU.uCenter.value.copy(this.site);
     this.dust.position.set(pos.x, this.terrain.height(pos.x, pos.z) + 0.35, pos.z);
     this.dust.visible = amt > 0.01;
-    // Telemetry (the DSKY and tapes the LMP read out).
-    const ft = Math.max(0, s.h * FT), rate = -s.vh * FT, fwd = -s.vr * FT;
-    const fuel = Math.max(0, 9.5 - this.t * 0.032);
-    this.tele.innerHTML = `<div style="color:#9fc;letter-spacing:.08em">FALCON · ${this.t < 95 ? 'P64' : this.t < LANDING_T ? 'P66' : 'P68'}</div>` +
-      `ALT &nbsp;<b>${Math.round(ft).toString().padStart(5)}</b> ft<br>ALT RATE <b>${rate.toFixed(1)}</b> ft/s<br>FWD VEL &nbsp;<b>${fwd.toFixed(0)}</b> ft/s<br>DESC PROP <b>${fuel.toFixed(1)}</b> %`;
-    // Callouts at altitudes.
-    for (const a of [5000, 3000, 2000, 1000, 500, 300, 200, 100, 60, 30]) {
-      if (ft <= a && !this.said.has(a)) {
-        this.said.add(a);
-        this.say(t('landCall').replace('{a}', String(a)).replace('{r}', rate.toFixed(0)).replace('{f}', fwd.toFixed(0)) + (a === 60 ? ` ${t('landDust')}` : ''));
-      }
+    // Telemetry.
+    const hdot = (pchip(tt + 0.5) - pchip(tt - 0.5)) * FT, vfwd = (range(tt - 0.5) - range(tt + 0.5)) * FT;
+    const prog = this.t < T_P64 ? 'P63' : h > 150 ? 'P64' : this.t < LANDING_T ? 'P66' : 'P68';
+    const get = 104 * 3600 + 30 * 60 + 12 + Math.floor(this.t);
+    const getS = `${Math.floor(get / 3600)}:${String(Math.floor(get / 60) % 60).padStart(2, '0')}:${String(get % 60).padStart(2, '0')}`;
+    this.tele.innerHTML = `<div style="color:#9fc;letter-spacing:.08em">FALCON · ${prog} · GET ${getS}</div>` +
+      `ALT &nbsp;<b>${Math.round(h * FT).toString().padStart(6)}</b> ft<br>ALT RATE <b>${hdot.toFixed(0)}</b> ft/s<br>FWD VEL &nbsp;<b>${vfwd.toFixed(0)}</b> ft/s<br>` +
+      `RANGE &nbsp;<b>${(range(tt) / 1852).toFixed(1)}</b> nmi`;
+    // Transcript of the loop, as it is heard.
+    while (this.lineIdx < this.lines.length && this.lines[this.lineIdx].t <= this.t) {
+      const l = this.lines[this.lineIdx++];
+      if (this.t - l.t < 3) this.showCaption(`<b style="color:#9fc">${l.who}:</b> ${l.text}`, 3.5 + l.text.length / 22);
     }
-    if (this.t >= LANDING_T - 1.2 && !this.said.has(-1)) {
-      this.said.add(-1);
-      this.say(t('landContact'));
-    }
-    if (this.t >= LANDING_T + 3 && !this.said.has(-2)) {
-      this.said.add(-2);
-      this.say(t('landFalcon'));
-    }
-    if (this.t >= LANDING_T + 9) this.finish();
+    if (this.t >= LANDING_T + 22) this.finish();
     this.capTimer -= dt;
     if (this.capTimer <= 0) this.caption.style.opacity = '0';
     this.windowSvg.style.display = this.view === 'cabin' ? '' : 'none';
@@ -203,54 +309,58 @@ export class Landing {
   camera(cam: THREE.PerspectiveCamera, dt: number): void {
     const lm = this.lm;
     lm.updateMatrixWorld(true);
+    const alt = lm.position.y - this.site.y;
     if (this.view === 'cabin') {
-      // Eye ~ 0.5 m left of the centre line, behind the forward windows (~5.1 m up).
+      // Eye ~0.5 m left of the centre line behind the forward windows (~5.1 m up), looking
+      // out through them: forward and ~25 deg down in the LM's own frame.
       const eye = new THREE.Vector3(0.45, 5.1, 1.05).applyMatrix4(lm.matrixWorld);
       cam.position.copy(eye);
-      // Looking where the LPD points: at the landing site, held in the lower window.
-      const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(lm.quaternion).setY(0).normalize();
-      const toSite = this.site.clone().sub(eye);
-      const look = toSite.lengthSq() > 25 ? toSite.normalize() : fwd.clone().setY(-0.6).normalize();
-      // Not straight at the site: a little above, as through the window over the LPD line.
-      const dir = look.clone().lerp(fwd, 0.25).normalize();
-      dir.y += 0.12;
-      // The windows look forward and down, not straight down: at most ~40 deg below the
-      // horizon (over the last metres the site is under the LM, out of sight).
-      const h = Math.hypot(dir.x, dir.z) || 1e-3;
-      const minY = -Math.tan(THREE.MathUtils.degToRad(40)) * h;
-      if (dir.y < minY) dir.y = minY;
-      cam.up.set(0, 1, 0);
+      const dir = new THREE.Vector3(0, -Math.sin(0.61), Math.cos(0.61)).applyQuaternion(lm.quaternion);
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(lm.quaternion);
+      cam.up.copy(up);
       cam.lookAt(eye.clone().add(dir));
       cam.fov = 62;
       cam.layers.disable(1);
     } else {
       this.orbit += dt * 0.06;
       const p = lm.position;
-      const d = 28 + Math.min(60, Math.max(0, (p.y - this.site.y) * 0.25));
-      const a = -0.9 + Math.sin(this.orbit) * 0.5;
-      cam.position.set(p.x + Math.sin(a) * d, p.y + 3 + Math.min(12, (p.y - this.site.y) * 0.1), p.z + Math.cos(a) * d);
+      const d = 26 + Math.min(260, Math.max(0, alt * 0.05));
+      const a = -0.9 + Math.sin(this.orbit) * 0.6;
+      cam.position.set(p.x + Math.sin(a) * d, p.y + 3 + Math.min(40, alt * 0.01), p.z + Math.cos(a) * d);
       const gy = this.terrain.height(cam.position.x, cam.position.z) + 1.5;
-      if (cam.position.y < gy) cam.position.y = gy;
+      if (alt < 3000 && cam.position.y < gy) cam.position.y = gy;
       cam.up.set(0, 1, 0);
       cam.lookAt(p.x, p.y + 3.5, p.z);
       cam.fov = 50;
       cam.layers.enable(1);
     }
-    cam.near = 0.1;
+    // Hundreds of km of ground in view from altitude: push the far plane out (and the
+    // near one with it, for depth precision).
+    cam.near = alt > 2000 ? 2 : 0.1;
+    cam.far = alt > 2000 ? 900000 : 120000;
     cam.updateProjectionMatrix();
   }
 
-  /** Skip to the touchdown. */
+  /** Skip ahead: to the pitchover (P64), then to the last seconds, then end. */
   skip(): void {
-    if (this.t < LANDING_T - 3) this.t = LANDING_T - 3;
+    if (this.t < T_P64 - 20) this.t = T_P64 - 20;
+    else if (this.t < LANDING_T - 30) this.t = LANDING_T - 30;
     else this.finish();
+    this.lineIdx = this.lines.findIndex((l) => l.t > this.t);
+    if (this.lineIdx < 0) this.lineIdx = this.lines.length;
+    this.snap = true;
   }
 
   finish(): void {
     if (this.done) return;
     this.done = true;
+    this.audio.pause();
+    if (this.engine) {
+      this.engine.src.stop();
+      void this.engine.ctx.close();
+    }
     this.lm.position.copy(this.site);
-    this.lm.quaternion.copy(this.yawQ);
+    this.lm.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
     this.lm.traverse((o) => o.layers.set(0));
     this.scene.remove(this.dust);
     this.dust.geometry.dispose();
