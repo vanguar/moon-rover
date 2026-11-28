@@ -648,14 +648,27 @@ float wr = (1.0 - smoothstep(0.025, 0.06, fp)) * sandy;
 float crestW = 0.0;
 if (wr > 0.0) {
   // Asymmetric wind ripples (gentle stoss, steep lee), wavelength ~12 cm, crests wander.
-  vec2 rd = vec2(0.94, 0.34);
-  float ph = dot(vWorldP.xz, rd) * 52.0 + lnoised(vWorldP.xz * 0.9).x * 7.0 + lnoised(vWorldP.xz * 3.1 + 4.0).x * 2.0;
+  // Not one ruled pattern: the trend turns from place to place (local winds, the lee of
+  // rocks), two trains cross and merge where it turns, crests bend and break, and over
+  // whole patches the ripples fade out (armoured flats, wind-scoured sand).
+  // (Each train has a fixed direction: turning one direction in space twists its phase
+  // into whorls far from the origin.)
+  float sel = lnoised(vWorldP.xz * 0.06 + 3.0).x * 0.75 + lnoised(vWorldP.xz * 0.23 + 8.0).x * 0.25;
+  float w1 = 1.0 - smoothstep(0.3, 0.5, sel), w3 = smoothstep(0.5, 0.7, sel), w2 = max(0.0, 1.0 - w1 - w3);
+  vec2 rd = vec2(0.94, 0.34), rd2 = vec2(0.62, 0.78), rd3 = vec2(0.99, -0.12);
+  float wav = 52.0;
+  vec2 q = vWorldP.xz;
+  float ph = dot(q, rd) * wav + lnoised(q * 0.9).x * 9.0 + lnoised(q * 3.1 + 4.0).x * 3.0;
+  float ph2 = dot(q, rd2) * wav * 0.9 + lnoised(q * 1.1 + 6.0).x * 9.0 + lnoised(q * 2.7 + 1.0).x * 3.0;
+  float ph3 = dot(q, rd3) * wav * 1.1 + lnoised(q * 0.8 + 12.0).x * 9.0 + lnoised(q * 3.3 + 7.0).x * 3.0;
   // Skewed sine: h = sin(φ + 0.55·sin φ) — gentle stoss, steeper lee, continuous slope (no steps).
-  float sk = ph + 0.55 * sin(ph);
-  float slopeR = cos(sk) * (1.0 + 0.55 * cos(ph));
-  grad += rd * slopeR * 0.1 * wr;
-  diffuseColor.rgb *= 1.0 + 0.04 * wr * sin(sk);
-  crestW = smoothstep(0.35, 0.95, sin(sk)) * wr;
+  float sk = ph + 0.55 * sin(ph), sk2 = ph2 + 0.55 * sin(ph2), sk3 = ph3 + 0.55 * sin(ph3);
+  float amp = smoothstep(0.25, 0.6, lnoised(q * 0.07 + 41.0).x) * (0.55 + 0.45 * lnoised(q * 1.7 + 9.0).x);
+  vec2 gr = rd * cos(sk) * (1.0 + 0.55 * cos(ph)) * w1 + rd2 * cos(sk2) * (1.0 + 0.55 * cos(ph2)) * 0.9 * w2 + rd3 * cos(sk3) * (1.0 + 0.55 * cos(ph3)) * 1.1 * w3;
+  grad += gr * 0.065 * wr * amp;
+  float crest = sin(sk) * w1 + sin(sk2) * w2 + sin(sk3) * w3;
+  diffuseColor.rgb *= 1.0 + 0.03 * wr * amp * crest;
+  crestW = smoothstep(0.35, 0.95, crest) * wr * amp;
 }
 // Coarse-grained regolith of the Jezero floor (Vaughan et al. 2023, JGR Planets): rounded
 // grey olivine-rich grains of 1-2 mm, rolled along by the impacts of saltating sand.
@@ -708,8 +721,9 @@ if (wsp > 0.0) diffuseColor.rgb *= 1.0 + (lnoised(mat2(0.8, 0.6, -0.6, 0.8) * vW
 // Each its own: dark basalt of varying tone, a fifth light-toned (altered, sulfate-
 // bearing), mottled inside, and a dust coat from thin to thick.
 vec3 basalt = vec3(0.075, 0.062, 0.055) * (0.55 + 0.9 * fract(pebH * 7.31)) * (0.75 + 0.5 * lnoised(vWorldP.xz * 45.0 + pebH * 61.0).x);
-vec3 lightRock = diffuseColor.rgb * vec3(1.25, 1.2, 1.12) * (0.85 + 0.3 * lnoised(vWorldP.xz * 30.0 + pebH * 17.0).x);
-vec3 rockC = mix(basalt, lightRock, step(0.8, pebH));
+// Light-toned ones: a little paler than the sand, not brighter (they read as glowing dots).
+vec3 lightRock = diffuseColor.rgb * vec3(0.98, 0.95, 0.9) * (0.85 + 0.2 * lnoised(vWorldP.xz * 30.0 + pebH * 17.0).x);
+vec3 rockC = mix(basalt, lightRock, step(0.9, pebH));
 float coat = 0.08 + 0.4 * fract(pebH * 13.7);
 diffuseColor.rgb = mix(diffuseColor.rgb, mix(rockC, diffuseColor.rgb, coat), pebbleMask * 0.95);
 #else

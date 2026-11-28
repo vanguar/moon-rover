@@ -1713,7 +1713,9 @@ export class Game {
     w.convection = THREE.MathUtils.smoothstep(this.sunDir.y, 0.2, 0.55);
     if (this.marsNight && this.nightState) {
       // Night: the stars come out as the Sun goes ~4-17 deg below the horizon.
-      const dark = 1 - THREE.MathUtils.smoothstep(this.sunDir.y, -0.29, -0.06);
+      let dark = 1 - THREE.MathUtils.smoothstep(this.sunDir.y, -0.29, -0.06);
+      // Lamps on: the eye is adapted to the lit ground - only the brighter stars remain.
+      if (this.rover.headlights && !this.heli) dark *= 0.35;
       this.marsNight.update(this.camera, this.nightState, this.nightFix, dark, w.tau);
     }
     const W = world();
@@ -1784,7 +1786,10 @@ export class Game {
     const dark = THREE.MathUtils.clamp(Math.pow(0.5 / Math.max(this.caveMeter, 1e-4), 0.9), 1, 300);
     const adaptT = 1 + (dark - 1) * THREE.MathUtils.smoothstep(deep, 2, 12);
     this.caveAdapt += (adaptT - this.caveAdapt) * (dt > 0 ? 1 - Math.exp(-dt * 0.5) : 1);
-    const target = THREE.MathUtils.clamp(1.45 * Math.pow(1.6 / Math.max(eTot, 0.05), 0.55), 0.8, 4.5) * this.caveAdapt;
+    // At night with the lamps on the eye (the camera) adapts to the lit ground: the patch is
+    // not burnt white, and the faint stars and sky grain drop below what it sees.
+    const lamps = this.rover.headlights && !this.heli && this.cameraMode !== 'top' ? 1 - THREE.MathUtils.smoothstep(this.sunDir.y, -0.05, 0.1) : 0;
+    const target = THREE.MathUtils.clamp(1.45 * Math.pow(1.6 / Math.max(eTot, 0.05), 0.55), 0.8, 4.5) * this.caveAdapt * (1 - 0.72 * lamps);
     // Through the solar filter (Phobos transit view) the sky goes dark around the disc.
     const filt = this.sunTrack && this.cameraMode === 'cabin' ? 0.03 : 1;
     this.renderer.toneMappingExposure += (target * filt - this.renderer.toneMappingExposure) * (dt > 0 ? 1 - Math.exp(-dt * (filt < 1 ? 6 : 0.8)) : 1);
