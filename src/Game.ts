@@ -1624,6 +1624,7 @@ export class Game {
 
   private nightFix = new THREE.Quaternion();
   private envDirty = false;
+  private envRefLum = 1;
   private nightState: ReturnType<typeof marsSkyState> | null = null;
 
   /**
@@ -1731,12 +1732,18 @@ export class Game {
     // Sky light: irradiance = π · (mean sky radiance); the sky dome is drawn with the same model.
     const bright = sunTop * 0.3;
     ms.uniforms.uBright.value = bright;
+    // The environment map is rebuilt only every few degrees of Sun motion; between rebuilds
+    // (and across them) its strength follows the sky's brightness every frame, so dusk
+    // darkens smoothly instead of in steps.
+    const skyNow = ms.colorAt(new THREE.Vector3(0, 1, 0), new THREE.Color()), skyLum = skyNow.r * 0.3 + skyNow.g * 0.59 + skyNow.b * 0.11;
     if (this.envDirty) {
       this.envDirty = false;
       const old = this.scene.environment;
       this.scene.environment = this.buildEnvironment();
       old?.dispose();
+      this.envRefLum = Math.max(skyLum, 1e-5);
     }
+    this.scene.environmentIntensity = THREE.MathUtils.clamp(skyLum / this.envRefLum, 0, 3);
     const c1 = ms.colorAt(new THREE.Vector3(0, 1, 0), new THREE.Color());
     const c2 = ms.colorAt(new THREE.Vector3(this.sunDir.x, 0.15, this.sunDir.z).normalize(), new THREE.Color());
     const c3 = ms.colorAt(new THREE.Vector3(-this.sunDir.x, 0.15, -this.sunDir.z).normalize(), new THREE.Color());
