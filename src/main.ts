@@ -456,6 +456,7 @@ function setupMenu(game: Game): void {
       /* storage unavailable */
     }
   });
+  let watchingLanding = false;
   const briefIfNew = () => {
     let seen = false;
     try {
@@ -463,7 +464,7 @@ function setupMenu(game: Game): void {
     } catch {
       /* storage unavailable */
     }
-    if (!seen) openBrief();
+    if (!seen && !watchingLanding) openBrief();
   };
 
   const showGameUi = (on: boolean) => {
@@ -513,6 +514,22 @@ function setupMenu(game: Game): void {
   };
 
   startBtn.addEventListener('click', play);
+  // Watch the LM land (Apollo 15), then play on from the landing site.
+  const landBtn = $<HTMLButtonElement>('#land-watch');
+  landBtn.classList.toggle('hidden', SITE.id !== 'apollo15');
+  landBtn.addEventListener('click', async () => {
+    // The mission briefing waits until the LM is down (it would pause the descent).
+    watchingLanding = true;
+    await play();
+    if (game.startLanding()) landBtn.classList.add('hidden');
+    else watchingLanding = false;
+  });
+  game.onLandingDone = () => {
+    watchingLanding = false;
+    game.toast(t('landDone'));
+    game.mission.render();
+    briefIfNew();
+  };
   restartBtn.addEventListener('click', () => {
     game.restart();
     void play();

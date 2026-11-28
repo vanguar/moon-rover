@@ -43,6 +43,7 @@ import { FarTerrain } from './terrain/FarTerrain';
 import { TerrainRenderer } from './terrain/TerrainRenderer';
 import { DetailTiles } from './terrain/DetailTiles';
 import { t } from './i18n';
+import { Landing } from './landing/Landing';
 import { site, world } from './world';
 
 /** Optional data for the scene; the centre orthophoto and the Milky Way map come later (setOrthoHi, setMilkyWay). */
@@ -155,6 +156,12 @@ export class Game {
   private caveAdapt = 1;
   private caveMeter = 1;
   private wallWarnAt = 0;
+  /** The landing being watched (Apollo 15), or null. */
+  private landing: Landing | null = null;
+  private lmObject: THREE.Object3D | null = null;
+  /** Things put out on the surface after landing (flag, ALSEP...): hidden while it is watched. */
+  private surfaceKit: THREE.Object3D[] = [];
+  onLandingDone?: () => void;
   private meterTick = 0;
   /** Small solid hardware (flag pole, ALSEP instruments): circles for the astronaut. */
   private solids: { x: number; z: number; r: number }[] = [];
@@ -756,6 +763,7 @@ export class Game {
       // Falcon landed facing roughly west; the +Z hatch side of the model faces the rille.
       nasa.rotation.y = -Math.PI / 2;
       this.scene.add(nasa);
+      this.lmObject = nasa;
       // The flag where it was surveyed (Apollo 17), else ~10 m north-east of the LM.
       const flag = this.terrain.meta.sites?.flag;
       this.addFlag(flag ? flag.x : x + 8, flag ? flag.z : z - 6);
@@ -864,6 +872,7 @@ export class Game {
     g.position.set(x, this.terrain.height(x, z) - 0.15, z);
     g.rotation.y = 0.5;
     this.scene.add(g);
+    this.surfaceKit.push(g);
   }
 
   private bindLook(el: HTMLElement): void {
@@ -1085,6 +1094,7 @@ export class Game {
     }
     this.time += dt;
     this.input.update(dt);
+    this.landing?.update(dt);
     const rover = this.rover;
     const parkedInput = { throttle: 0, brake: 0, steer: 0, handbrake: true };
     const drive = this.heli || this.eva ? parkedInput : this.autoDrive ? this.autopilot(dt) : this.input.drive;
@@ -1422,6 +1432,7 @@ export class Game {
     if (s.alsep) {
       const alsep = hw ? buildAlsep17(this.terrain, s.alsep.x, s.alsep.z, hw) : buildAlsep(this.terrain, s.alsep.x, s.alsep.z);
       this.scene.add(alsep);
+      this.surfaceKit.push(alsep);
       // Each instrument is solid for the rover and the astronaut.
       const R = this.physics.R;
       for (const o of alsep.userData.solids as Solid[]) {
@@ -1444,6 +1455,7 @@ export class Game {
       g.position.set(x, this.terrain.height(x, z) + 0.76, z);
       m.animate({ dt: 0.016, time: 0, speed: 0, steer: 0, lookYaw: 0, lookPitch: 0, parked: true, wheelLocal: m.wheels.map((w) => w.steer.position.clone()), preview: false });
       this.scene.add(g);
+      this.surfaceKit.push(g);
       const R = this.physics.R;
       this.physics.world.createCollider(R.ColliderDesc.cuboid(0.9, 0.35, 1.5).setTranslation(x, g.position.y - 0.2, z).setRotation(new THREE.Quaternion().setFromEuler(g.rotation)));
     }
@@ -1913,6 +1925,11 @@ export class Game {
   }
 
   private updateCamera(dt: number): void {
+    if (this.landing) {
+      this.landing.camera(this.camera, dt);
+      this.camera.updateMatrixWorld();
+      return;
+    }
     const rover = this.rover;
     if ((this.heli || this.eva) && !this.debugCam) {
       const h = (this.heli ?? this.eva)!;
@@ -2191,6 +2208,36 @@ export class Game {
   setMilkyWay(tex: THREE.Texture): void {
     this.sky?.setMilkyWayMap(tex);
     this.marsNight?.setMilkyWay(tex);
+  }
+
+  /**
+   * Watch the LM land (Apollo 15 for now): the rover, flag and instruments are not out
+   * yet; at touchdown they appear and the game goes on from there.
+   */
+  startLanding(): boolean {
+    if (!this.lmObject || this.landing || site().id !== 'apollo15') return false;
+    this.rover.object.visible = false;
+    for (const o of this.surfaceKit) o.visible = false;
+    document.body.classList.add('landing');
+    const l = new Landing(this.terrain, this.lmObject, this.scene, this.sun);
+    const keys = (e: KeyboardEvent) => {
+      if (e.code === 'KeyC') l.toggleView();
+      else if (e.code === 'Space' || e.code === 'Enter') l.skip();
+    };
+    window.addEventListener('keydown', keys);
+    l.onDone = () => {
+      window.removeEventListener('keydown', keys);
+      this.landing = null;
+      this.rover.object.visible = true;
+      for (const o of this.surfaceKit) o.visible = true;
+      document.body.classList.remove('landing');
+      this.camera.fov = this.baseFov;
+      this.camera.layers.disable(1);
+      this.camera.updateProjectionMatrix();
+      this.onLandingDone?.();
+    };
+    this.landing = l;
+    return true;
   }
 
   /** Restart at the landing site. */
