@@ -630,6 +630,33 @@ if (uFolds > 0.5) {
     );
   }
 
+  /**
+   * Seated on the LRV (local to its seat): thighs forward on the seat webbing, shins down
+   * to the footrest, leaning back a little against the backrest, hands on the thighs - the
+   * right hand of the commander on the T-handle controller. Static: no gait update.
+   */
+  seat(commander: boolean): void {
+    const [pelvis, spine, head, shL, elL, , shR, elR, , hipL, knL, anL, hipR, knR, anR] = this.bones;
+    pelvis.position.y = J.pelvis[1];
+    pelvis.rotation.set(-0.18, 0, 0);
+    spine.rotation.set(0.1, 0, 0);
+    head.rotation.set(0.12, commander ? 0 : -0.15, 0);
+    for (const [hip, knee, ankle, k] of [[hipL, knL, anL, 0.04], [hipR, knR, anR, -0.04]] as const) {
+      hip.rotation.set(-1.42, 0, k);
+      knee.rotation.x = 1.05;
+      ankle.rotation.x = 0.2;
+    }
+    shL.rotation.set(-0.75, 0, 0.12);
+    elL.rotation.x = -0.9;
+    shR.rotation.set(commander ? -0.95 : -0.75, 0, commander ? 0.32 : -0.12);
+    elR.rotation.x = commander ? -0.7 : -0.9;
+    this.bend.value.set(0.7, 0.7, 1, 1);
+    this.bend2.value.set(1, 1, 0.3, 0);
+    this.object.position.set(0, 0, 0);
+    this.object.rotation.set(0, 0, 0);
+    this.footY.value = -10;
+  }
+
   /** Seconds standing still (the camera may come round to the front). */
   get idleTime(): number {
     return this.idleT;

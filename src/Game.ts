@@ -157,6 +157,8 @@ export class Game {
   private caveAdapt = 1;
   private caveMeter = 1;
   private wallWarnAt = 0;
+  /** The astronauts seated on the LRV. */
+  private crew: { a: Astronaut; holder: THREE.Group; cdr: boolean }[] = [];
   /** The landing being watched (Apollo 15), or null. */
   private landing: Landing | null = null;
   private lmObject: THREE.Object3D | null = null;
@@ -424,6 +426,24 @@ export class Game {
     this.scene.add(r.object);
     r.isRock = (c) => this.rocks.sizeOf(c);
     r.setHeadlights(false);
+    // The LRV's crew on their seats (commander left, LMP right).
+    this.crew = [];
+    if (spec.id === 'lrv') {
+      for (const [sx, cdr] of [[0.4, true], [-0.4, false]] as const) {
+        const a = new Astronaut(this.terrain, () => 0, 0, 0, 0);
+        a.seat(cdr);
+        // Hip joint just above the seat webbing (y 0.2), over its middle.
+        const holder = new THREE.Group();
+        holder.position.set(sx, 0.2 + 0.13 - 0.94, -0.36);
+        holder.add(a.object);
+        a.object.traverse((o) => {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        });
+        r.object.add(holder);
+        this.crew.push({ a, holder, cdr });
+      }
+    }
     // Camera distances scale with the rover (Sojourner is 65 cm long, Curiosity 3 m).
     const len = Math.max(...spec.wheels.map((w) => Math.abs(w[1]))) * 2 + spec.wheelRadius * 2;
     this.sizeK = THREE.MathUtils.clamp(len / 3.3, 0.18, 1.2);
@@ -1938,6 +1958,9 @@ export class Game {
   }
 
   private updateCamera(dt: number): void {
+    // Crew: the commander is out on foot during an EVA; from the cabin view his own
+    // body is not drawn (the eye is in his helmet).
+    for (const c of this.crew) c.holder.visible = c.cdr ? !this.eva && this.cameraMode !== 'cabin' : true;
     if (this.landing) {
       this.landing.camera(this.camera, dt);
       // From altitude the ground is farther than the sky sphere (~9 km): enlarge the sky
