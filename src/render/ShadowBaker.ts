@@ -72,6 +72,14 @@ void main() {
   float d = 0.0;
   float step0 = uFarPass > 0.5 ? uFarTexel : uNearTexel.x;
   float ds = step0;
+  // Each texel starts its march at its own fraction of a step (exact integer hash): with
+  // the same step positions for all, the growing far steps land on the same occluder
+  // samples along the Sun's direction and the shadow breaks into parallel streaks.
+  uvec2 hv = uvec2(gl_FragCoord.xy) * uvec2(1664525u, 1013904223u);
+  hv.x += hv.y * 1664525u; hv.y += hv.x * 1013904223u; hv ^= hv >> 16u;
+  float jit = float(hv.x * 747796405u + hv.y) * (1.0 / 4294967295.0);
+  d = -ds * jit;
+  float jitK = 0.8 + 0.4 * fract(jit * 7.31);
   for (int i = 0; i < 220; i++) {
     d += ds;
     vec2 p = p0 + dir * d;
@@ -85,7 +93,7 @@ void main() {
     lit = min(lit, clamp(k, 0.0, 1.0));
     if (lit <= 0.0) break;
     // Fine steps near the point, longer ones far away (relative precision stays constant).
-    ds = max(step0, d * 0.025) * (near ? 1.0 : max(1.0, uFarTexel / step0 * 0.5));
+    ds = max(step0, d * 0.025 * jitK) * (near ? 1.0 : max(1.0, uFarTexel / step0 * 0.5));
     if (near) ds = min(ds, 24.0);
   }
   gl_FragColor = vec4(lit, lit, lit, 1.0);
