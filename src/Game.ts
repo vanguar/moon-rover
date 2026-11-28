@@ -1095,6 +1095,8 @@ export class Game {
       // The solar panel needs the Sun: none at night, in a cave, under the pit's rim.
       const sunUp = THREE.MathUtils.smoothstep(this.sunDir.y, 0.02, 0.15);
       this.heli.sunlight = sunUp * (this.cave ? this.cave.lightAt(this.heli.pos, this.sunDir).sun : 1);
+      // Its dust is lit by the Sun and sky only (no lamps on Ingenuity).
+      ((this.heli.dustObject as THREE.Points).material as THREE.ShaderMaterial).uniforms.uLight.value = Math.max(0.03, THREE.MathUtils.smoothstep(this.sunDir.y, -0.12, 0.25));
       this.heli.update(dt, { fwd: d.throttle - d.brake, yaw: d.steer, lift: this.input.lift }, true);
       // Under the cave roof the helicopter cannot climb through the rock.
       const hp = this.heli.pos;
@@ -1370,6 +1372,12 @@ export class Game {
       // Mars is 5–20 light-minutes away: no live voice loop there.
       if (this.sky) this.radio.say(finished ? 'missionDone' : 'nextStep', { repeat: true, delay: 0.3 });
       this.toast(finished ? t(`${this.mission.id}_done`) : `${t('newTask')}: ${t(key)}`);
+      // Between missions the team services the rover (the game's concession): wheels,
+      // chassis and electronics as new for the next one.
+      if (finished && (this.rover.wheelDamage.length || this.rover.bodyDamage > 0 || this.rover.electronics > 0)) {
+        this.rover.repair();
+        setTimeout(() => this.toast(t('roverServiced')), 3500);
+      }
       // The depth just measured by the laser altimeter, against the HiRISE value.
       if (key === 'sc_ring' && this.mission.depth > 0) {
         const m = this.mission;

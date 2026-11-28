@@ -209,17 +209,76 @@ export function buildPerseveranceGlb(): RoverModel | null {
     cockpitAnchor.position.set(0.05, PERSE_GLB_AXLE - PERSE_WHEEL_Y + 2.0, 0.45);
   }
   root.add(cockpitAnchor);
+  const work = workLights(root, cockpitAnchor.position);
   return {
     root,
     wheels,
     cockpitAnchor,
-    lights: [],
-    setHeadlights: () => undefined,
+    lights: work.lights,
+    setHeadlights: work.set,
     setSteering: () => undefined,
     animate(s: RoverAnimState) {
       if (s.preview) {
         for (const w of wheels) w.spin.rotation.x += s.dt * 0.8;
       }
+    },
+  };
+}
+
+/**
+ * Work lights for the night (a game concession: the real rover does not drive at night):
+ * two wide lamps low on the front of the deck and two long-throw ones on the mast, like
+ * a light bar - the ground is lit far ahead and the rover is seen from afar by its glow.
+ */
+function workLights(root: THREE.Object3D, mastHead: THREE.Vector3): { lights: THREE.SpotLight[]; set: (on: boolean) => void } {
+  root.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(root);
+  const front = bb.max.z - 0.1, deck = bb.min.y + (bb.max.y - bb.min.y) * 0.32;
+  const lamps: THREE.Mesh[] = [];
+  const lights: THREE.SpotLight[] = [];
+  const glowTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d')!;
+    const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grd.addColorStop(0, 'rgba(255,245,225,1)');
+    grd.addColorStop(0.25, 'rgba(255,235,200,0.45)');
+    grd.addColorStop(1, 'rgba(255,230,190,0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
+  const glows: THREE.Sprite[] = [];
+  const mk = (x: number, y: number, z: number, angle: number, dist: number, power: number, aimY: number, glow: boolean) => {
+    const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.035, 14), new THREE.MeshBasicMaterial({ color: 0x333333 }));
+    lamp.position.set(x, y, z);
+    root.add(lamp);
+    lamps.push(lamp);
+    const s = new THREE.SpotLight(0xfff0d6, 0, dist, angle, 0.45, 2);
+    s.position.set(x, y, z + 0.02);
+    s.target.position.set(x * 1.3, aimY, z + 20);
+    s.castShadow = false;
+    root.add(s, s.target);
+    s.userData.power = power;
+    lights.push(s);
+    const gl = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    gl.position.set(x, y, z + 0.04);
+    gl.scale.setScalar(0.3);
+    gl.visible = false;
+    if (glow) {
+      root.add(gl);
+      glows.push(gl);
+    }
+  };
+  for (const sx of [0.42, -0.42]) mk(sx, deck, front, 0.7, 60, 40, deck - 2.2, true);
+  // (No glow sprite on the mast lamps: they sit next to the camera.)
+  for (const sx of [0.16, -0.16]) mk(mastHead.x + sx, mastHead.y - 0.15, mastHead.z + 0.15, 0.3, 140, 260, -1.5, false);
+  return {
+    lights,
+    set(on: boolean) {
+      for (const l of lights) l.intensity = on ? l.userData.power : 0;
+      for (const m of lamps) (m.material as THREE.MeshBasicMaterial).color.setHex(on ? 0xfff6e8 : 0x333333);
+      for (const g of glows) g.visible = on;
     },
   };
 }

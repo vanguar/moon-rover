@@ -354,7 +354,7 @@ export function addLights(k: Kit, root: THREE.Object3D, mats: Mats, pts: [number
     k.box(0.07, 0.05, 0.04, mats.black, x, y, z - 0.02, root);
     const l = k.add(new THREE.CircleGeometry(0.022, 12), lampMat, x, y, z + 0.001, root);
     l.castShadow = false;
-    const s = new THREE.SpotLight(0xfff2d8, 0, 80, 0.55, 0.5, 2);
+    const s = new THREE.SpotLight(0xfff2d8, 0, 100, 0.6, 0.5, 2);
     s.position.set(x, y, z + 0.02);
     s.target.position.set(x * 1.5, y - 1.2, z + 18);
     s.castShadow = false;
@@ -364,7 +364,8 @@ export function addLights(k: Kit, root: THREE.Object3D, mats: Mats, pts: [number
   return {
     lights,
     set(on: boolean) {
-      for (const l of lights) l.intensity = on ? intensity : 0;
+      // Strong enough to drive by at night (the ground lit 20-40 m ahead).
+      for (const l of lights) l.intensity = on ? intensity * 2.5 : 0;
       lampMat.emissiveIntensity = on ? 6 : 0;
     },
   };
