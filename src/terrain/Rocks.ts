@@ -114,23 +114,93 @@ function rockGeometry(seed: number, detail: number, tint: RockTint, blocky = fal
  * points on an irregular, elongated body, so it has flat fracture faces and sharp
  * edges (flat shading), plus a few spalled-off corners.
  */
-function angularGeometry(seed: number, tint: RockTint): THREE.BufferGeometry {
+function angularGeometry(seed: number, tint: RockTint, tabular = false, detail = 3): THREE.BufferGeometry {
+  // A broken fragment: a lumpy body cut by fracture planes - flat faces, sharp-ish edges,
+  // corners and re-entrant spalls (the method that made the Pavonis roof blocks read as
+  // broken basalt). Tabular: two near-parallel faces, as the slabs on the Jezero floor.
+  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, detail);
+  g.deleteAttribute('uv');
+  g.deleteAttribute('normal');
+  g = mergeVertices(g);
   const rnd = mulberry32(seed);
   const n = noise3(seed);
-  const pts: THREE.Vector3[] = [];
-  const el = new THREE.Vector3(0.8 + rnd() * 0.5, 0.45 + rnd() * 0.45, 0.7 + rnd() * 0.5);
-  const count = 16 + Math.floor(rnd() * 14);
-  for (let i = 0; i < count; i++) {
-    const v = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).normalize();
-    v.multiplyScalar(0.75 + 0.35 * rnd()).multiply(el);
-    if (v.y < -0.25) v.y = -0.25 - (v.y + 0.25) * 0.3; // flatter base, resting on the soil
-    pts.push(v);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const planes: [THREE.Vector3, number][] = [];
+  if (tabular) {
+    const up = new THREE.Vector3(rnd() * 0.2 - 0.1, 1, rnd() * 0.2 - 0.1).normalize();
+    planes.push([up, 0.22 + rnd() * 0.15], [up.clone().negate(), 0.22 + rnd() * 0.12]);
+  } else planes.push([new THREE.Vector3(0, -1, 0), 0.4 + rnd() * 0.2]); // resting face
+  for (let k = 0; k < 7 + Math.floor(rnd() * 5); k++) {
+    const nn = new THREE.Vector3(rnd() * 2 - 1, (rnd() * 2 - 1) * 0.7, rnd() * 2 - 1).normalize();
+    planes.push([nn, 0.5 + rnd() * 0.38]);
   }
-  let g: THREE.BufferGeometry = new ConvexGeometry(pts);
-  g = g.index ? g.toNonIndexed() : g;
-  g.deleteAttribute('uv');
-  g.computeVertexNormals(); // non-indexed: one normal per face -> crisp facets
+  const el = new THREE.Vector3(0.85 + rnd() * 0.4, tabular ? 1 : 0.65 + rnd() * 0.35, 0.7 + rnd() * 0.4);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    v.multiplyScalar(1 + (fbm(n, v, 1.6, 2) - 0.0) * 0.18 + fbm(n, v, 5.5, 2) * 0.05);
+    for (const [nn, d] of planes) {
+      const k = v.dot(nn);
+      if (k > d) v.addScaledVector(nn, (d - k) * (0.94 + 0.06 * n(v.x * 9, v.y * 9, v.z * 9)));
+    }
+    v.multiply(el);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
   return colorize(g, n, tint);
+}
+
+/**
+ * Layered sedimentary block (cf. 'Bettys Rock', Perseverance Navcam PIA25658, and
+ * Curiosity's flaky streambed rocks PIA25368): 7-13 thin laminae, each its own outline -
+ * some stand out, some are eaten back by the wind - so the edges are stepped and flaky,
+ * thin dark partings between them, the whole stack dipping a little.
+ */
+function layeredGeometry(seed: number, tint: RockTint): THREE.BufferGeometry {
+  const rnd = mulberry32(seed);
+  const n = noise3(seed);
+  const parts: THREE.BufferGeometry[] = [];
+  // Laminae of uneven thickness (thin and thick beds), 5-9 of them.
+  const L = 5 + Math.floor(rnd() * 5), H = 1.15;
+  const ths = Array.from({ length: L }, () => 0.4 + rnd());
+  const tsum = ths.reduce((a, b) => a + b, 0);
+  const dipX = (rnd() - 0.5) * 0.35, dipZ = (rnd() - 0.5) * 0.35;
+  // Joints: vertical fractures through the whole stack - its outline is angular, and each
+  // bed is cut back from them by its own amount.
+  const joints = Array.from({ length: 4 + Math.floor(rnd() * 3) }, () => ({ a: rnd() * Math.PI * 2, d: 0.55 + rnd() * 0.35 }));
+  const elong = 0.6 + 0.3 * rnd();
+  const taper = 0.1 + 0.3 * rnd(), lean = (rnd() - 0.5) * 0.3;
+  let y = -H / 2;
+  for (let l = 0; l < L; l++) {
+    const t = l / (L - 1);
+    const th = (ths[l] / tsum) * H;
+    const y0 = y, y1 = y + th * (0.9 + 0.07 * rnd());
+    y += th;
+    const ero = (0.78 + 0.28 * rnd()) * (1 - taper * t);
+    const pts: THREE.Vector3[] = [];
+    const sides = 22;
+    for (let k = 0; k < sides; k++) {
+      const a = (k / sides) * Math.PI * 2;
+      // Outline: jointed (cut by the fractures), ragged where flakes broke off.
+      let r = 1.0;
+      for (const j of joints) {
+        const c = Math.cos(a - j.a);
+        if (c > 0.05) r = Math.min(r, (j.d * ero) / c);
+      }
+      r *= 0.88 + 0.2 * rnd() - (rnd() < 0.15 ? 0.2 * rnd() : 0);
+      const x = Math.cos(a) * r + lean * t, z = Math.sin(a) * r * elong;
+      // Top and bottom of a bed not quite flat.
+      pts.push(new THREE.Vector3(x, y0 + dipX * x + dipZ * z + th * 0.12 * rnd(), z), new THREE.Vector3(x * 0.96, y1 + dipX * x + dipZ * z - th * 0.12 * rnd(), z * 0.96));
+    }
+    let g: THREE.BufferGeometry = new ConvexGeometry(pts);
+    g = g.index ? g.toNonIndexed() : g;
+    g.deleteAttribute('uv');
+    g.computeVertexNormals();
+    parts.push(g);
+  }
+  // Sedimentary: lighter, buff-tan sandstone/mudstone, not the dark basalt.
+  const sed: RockTint = { base: new THREE.Color(0.2, 0.15, 0.11), dust: tint.dust };
+  return colorize(mergeGeometries(parts)!, n, sed, 0.6);
 }
 
 /**
@@ -294,7 +364,7 @@ export class Rocks {
       // vesicles as a bump map, mineral grains, darker pits, and (Moon) a fine dust
       // coat on the upper faces; (Mars) the ochre dust is handled by the vertex colour.
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vRockP;\nvarying vec3 vRockN;\nvarying float vRockSeed;\nvarying float vRockS;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRockP;\nvarying vec3 vRockN;\nvarying float vRockSeed;\nvarying float vRockS;\nvarying float vRockY;')
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
@@ -310,6 +380,7 @@ vRockN = normalize(mat3(modelMatrix) * objectNormal);
 vRockSeed = 0.5;
 #endif
 vRockP = position * rScale;
+vRockY = position.y;
 vRockS = rScale;`,
         );
       shader.fragmentShader = shader.fragmentShader
@@ -320,6 +391,7 @@ varying vec3 vRockP;
 varying vec3 vRockN;
 varying float vRockSeed;
 varying float vRockS;
+varying float vRockY;
 #if ROCK_PHOTO > 0
 uniform sampler2D uRockPhoto;
 // Real rover photographs of Martian rock (2 × 2 atlas), projected triplanarly. Stochastic
@@ -384,7 +456,7 @@ float tri(vec3 p, vec3 w) {
 // branching, of uneven width - no straight or parallel lines. Returns coverage 0..1,
 // faded where the veins would be finer than ~2 px (no moire). Only some rocks.
 // Small rocks only: on a metre-wide plate the fracture net reads as a grid of lines.
-float veined() { return step(fract(vRockSeed * 13.7), 0.2) * (1.0 - smoothstep(0.35, 0.6, vRockS)); }
+float veined() { return step(fract(vRockSeed * 13.7), 0.12) * (1.0 - smoothstep(0.2, 0.4, vRockS)); }
 // Cell hash (exact integers): jittered fracture-network nodes.
 vec2 vh2(vec2 c) {
   uvec2 v = uvec2(ivec2(c) + 1048576) * uvec2(1664525u, 1013904223u);
@@ -416,10 +488,10 @@ float veinNet(vec3 p, vec3 w, float fw) {
   vec2 wp = vec2(lnoised(p2 * 6.0).x, lnoised(p2 * 6.0 + 7.3).x) - 0.5;
   vec2 a2 = p2 * 4.5 + wp * 0.7;
   vec2 b2 = p2 * 14.0 + wp * 1.4 + 3.7;
-  float ea = fracture(a2, 0.38), eb = fracture(b2, 0.18);
+  float ea = fracture(a2, 0.25), eb = fracture(b2, 0.12);
   // Width pinches and swells along each vein (2-7 mm, fine set 1-3 mm).
-  float wa = 0.04 * (0.4 + 1.2 * lnoised(p2 * 11.0 + 2.0).x);
-  float wb = 0.035 * (0.3 + 1.0 * lnoised(p2 * 27.0 + 6.0).x);
+  float wa = 0.022 * (0.4 + 1.2 * lnoised(p2 * 11.0 + 2.0).x);
+  float wb = 0.02 * (0.3 + 1.0 * lnoised(p2 * 27.0 + 6.0).x);
   float va = (1.0 - smoothstep(wa, wa + fwidth(ea) + 1e-4, ea)) * (1.0 - smoothstep(0.1, 0.22, fw * 4.5));
   float vb = (1.0 - smoothstep(wb, wb + fwidth(eb) + 1e-4, eb)) * (1.0 - smoothstep(0.1, 0.22, fw * 14.0)) * 0.7;
   // Not every fracture was filled: the fine set comes and goes.
@@ -476,7 +548,14 @@ float rockH(vec3 p, vec3 w) {
   float pit = smoothstep(0.78, 0.92, tri(vRockP * 38.0 + 5.0, w));
 #if ROCK_PHOTO > 0
   // Colour, grain, dust patches and fractures from the photographs (their mean is 1).
+#if ROCK_MARS > 0
+  // Mars: the photographs give the texture (grain, flakes, pits) by brightness only - the
+  // colour is the rock's own: dusty light tops, darker grey-brown fresh sides.
+  float pl = dot(rockPhoto(vRockP, w), vec3(0.3, 0.59, 0.11)) / 0.5;
+  diffuseColor.rgb *= mix(1.0, pl, 0.6) * (1.0 + 0.3 * mott);
+#else
   diffuseColor.rgb *= rockPhoto(vRockP, w) / 0.5 * (1.0 + 0.3 * mott);
+#endif
 #else
   diffuseColor.rgb *= (1.0 + grains + mott) * (1.0 - 0.55 * pit * detail);
 #endif
@@ -494,6 +573,13 @@ float rockH(vec3 p, vec3 w) {
     } else diffuseColor.rgb *= mix(vec3(1.0), vec3(1.12, 0.94, 0.84), veined() * 0.6);
   }
 #endif
+#if ROCK_MARS > 0
+  // Sitting in the sand: darker toward the base (the soil shades it), and sand banked
+  // against the lowest part by the wind - no hard line where rock meets ground.
+  float base = smoothstep(-0.55, 0.05, vRockY);
+  diffuseColor.rgb *= mix(0.6, 1.0, base);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.29, 0.19), (1.0 - smoothstep(-0.5, -0.22, vRockY)) * 0.55);
+#endif
 #if ROCK_MARS == 0
   // Lunar rocks carry a thin coat of fine soil on their upper faces (zap pits, dust).
   float up = smoothstep(0.35, 0.9, normalize(vRockN).y) * (0.5 + 0.5 * tri(vRockP * 4.0, w));
@@ -507,10 +593,12 @@ float rockH(vec3 p, vec3 w) {
       // Mars: half the variants are rounded (delta cobbles, wind-worn), half angular
       // fresh fragments; the Moon gets angular ones too (impact fragments).
       // Moon: impact fragments - all blocky, with edges rounded by micrometeorites.
-      const angular = this.mars ? v >= VARIANTS / 2 : true;
-      const geo = angular
-        ? this.mars ? angularGeometry(100 + v * 7, tint) : rockGeometry(100 + v * 7, 3, tint, true)
-        : rockGeometry(100 + v * 7, 2, tint);
+      // Mars (Navcam frames of the Jezero floor and Gale): angular fragments, tabular
+      // slabs and small layered pieces - few rounded ones.
+      const angular = true;
+      const geo = this.mars
+        ? v === VARIANTS - 1 ? layeredGeometry(100 + v * 7, tint) : angularGeometry(100 + v * 7, tint, v % 2 === 0)
+        : rockGeometry(100 + v * 7, 3, tint, true);
       const m = new THREE.InstancedMesh(geo, mat, this.capacity());
       this.prep(m);
       this.meshes.push(m);
@@ -522,10 +610,11 @@ float rockH(vec3 p, vec3 w) {
     }
     for (let v = 0; v < BOULDER_VARIANTS; v++) {
       // Two rounded and two angular boulder shapes.
-      const ang = this.mars ? v >= BOULDER_VARIANTS / 2 : true;
-      const near = ang ? (this.mars ? angularGeometry(311 + v * 13, tint) : rockGeometry(311 + v * 13, 5, tint, true)) : rockGeometry(311 + v * 13, 4, tint);
+      // Mars boulders: an angular block, a tabular slab, two layered blocks.
+      const marsGeo = () => (v >= 2 ? layeredGeometry(311 + v * 13, tint) : angularGeometry(311 + v * 13, tint, v === 1, 4));
+      const near = this.mars ? marsGeo() : rockGeometry(311 + v * 13, 5, tint, true);
       this.boulderNear.push(new THREE.InstancedMesh(near, mat, 600));
-      const far = new THREE.InstancedMesh(ang ? (this.mars ? angularGeometry(311 + v * 13, tint) : rockGeometry(311 + v * 13, 2, tint, true)) : rockGeometry(311 + v * 13, 2, tint), mat, 2000);
+      const far = new THREE.InstancedMesh(this.mars ? near : rockGeometry(311 + v * 13, 2, tint, true), mat, 2000);
       // Far boulders are not drawn into the real-time shadow map (instanced meshes are not culled).
       this.boulderFar.push(far);
     }
