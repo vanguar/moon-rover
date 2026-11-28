@@ -115,9 +115,54 @@ function suitSdf(p: V3): number {
 const MC_RES = 96, MC_HALF = 1.05, MC_CY = 0.95, MC_CZ = -0.03;
 let suitGeometry: THREE.BufferGeometry | null = null;
 
+interface SuitArrays { pos: Float32Array; nor: Float32Array; si: Uint16Array; sw: Float32Array }
+
 /** One seamless suit surface (built once per page), skinned to the bone segments. */
 function buildSuitGeometry(): THREE.BufferGeometry {
   if (suitGeometry) return suitGeometry;
+  suitGeometry = suitFromArrays(suitArrays());
+  return suitGeometry;
+}
+
+function suitFromArrays(a: SuitArrays): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(a.pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(a.nor, 3));
+  g.setAttribute('skinIndex', new THREE.BufferAttribute(a.si, 4));
+  g.setAttribute('skinWeight', new THREE.BufferAttribute(a.sw, 4));
+  return g;
+}
+
+/**
+ * Build the suit surface in a worker (marching cubes take seconds): the game runs on
+ * meanwhile. Resolves when the geometry is ready (at once if it already is).
+ */
+let suitPromise: Promise<void> | null = null;
+export function prepareSuit(): Promise<void> {
+  if (suitGeometry) return Promise.resolve();
+  suitPromise ??= new Promise<void>((resolve) => {
+    try {
+      const w = new Worker(new URL('./suitWorker.ts', import.meta.url), { type: 'module' });
+      w.onmessage = (e: MessageEvent<SuitArrays>) => {
+        if (!suitGeometry) suitGeometry = suitFromArrays(e.data);
+        w.terminate();
+        resolve();
+      };
+      w.onerror = () => {
+        w.terminate();
+        buildSuitGeometry();
+        resolve();
+      };
+    } catch {
+      buildSuitGeometry();
+      resolve();
+    }
+  });
+  return suitPromise;
+}
+
+/** The suit surface's arrays (marching cubes + skin weights). */
+export function suitArrays(): SuitArrays {
   const mc = new MarchingCubes(MC_RES, new THREE.MeshBasicMaterial(), false, false, 120000);
   mc.isolation = 0;
   const n = MC_RES, f = mc.field;
@@ -142,9 +187,6 @@ function buildSuitGeometry(): THREE.BufferGeometry {
     nor.set([mc.normalArray[i * 3], mc.normalArray[i * 3 + 1], mc.normalArray[i * 3 + 2]], i * 3);
   }
   mc.geometry.dispose();
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   // Skin weights: inverse distance to each bone's segment (the 4 nearest), so the
   // cloth blends across a joint instead of folding at a seam.
   const segs: [number, V3, V3][] = [
@@ -175,10 +217,7 @@ function buildSuitGeometry(): THREE.BufferGeometry {
       sw[i * 4 + k] = w[k] / sum;
     });
   }
-  g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4));
-  g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
-  suitGeometry = g;
-  return g;
+  return { pos, nor, si, sw };
 }
 
 /** Bone indices in the skeleton. */

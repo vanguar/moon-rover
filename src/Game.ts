@@ -19,7 +19,7 @@ import { ShadowBaker } from './render/ShadowBaker';
 import { Rover } from './rover/Rover';
 import { buildLunarModule } from './rover/models/nasa';
 import { ROVERS, type RoverSpec } from './rover/specs';
-import { Astronaut } from './eva/Astronaut';
+import { Astronaut, prepareSuit } from './eva/Astronaut';
 import { EvaCamera } from './eva/EvaCamera';
 import { Cave, type CaveMeta } from './terrain/Cave';
 import { azElDir, marsSun } from './astro/marsSun';
@@ -159,6 +159,8 @@ export class Game {
   private wallWarnAt = 0;
   /** The astronauts seated on the LRV. */
   private crew: { a: Astronaut; holder: THREE.Group; cdr: boolean }[] = [];
+  private startedResolve!: () => void;
+  private started = new Promise<void>((r) => (this.startedResolve = r));
   /** The landing being watched (Apollo 15), or null. */
   private landing: Landing | null = null;
   private lmObject: THREE.Object3D | null = null;
@@ -426,23 +428,29 @@ export class Game {
     this.scene.add(r.object);
     r.isRock = (c) => this.rocks.sizeOf(c);
     r.setHeadlights(false);
-    // The LRV's crew on their seats (commander left, LMP right).
+    // The LRV's crew on their seats (commander left, LMP right): seated once the suit
+    // surface is built (in a worker, a few seconds).
+    for (const c of this.crew) c.a.dispose();
     this.crew = [];
     if (spec.id === 'lrv') {
-      for (const [sx, cdr] of [[0.4, true], [-0.4, false]] as const) {
-        const a = new Astronaut(this.terrain, () => 0, 0, 0, 0);
-        a.seat(cdr);
-        // Hip joint just above the seat webbing (y 0.2), over its middle.
-        const holder = new THREE.Group();
-        holder.position.set(sx, 0.2 + 0.13 - 0.94, -0.36);
-        holder.add(a.object);
-        a.object.traverse((o) => {
-          o.castShadow = true;
-          o.receiveShadow = true;
-        });
-        r.object.add(holder);
-        this.crew.push({ a, holder, cdr });
-      }
+      // Only once the game is running: during loading it would take the CPU from the terrain.
+      void this.started.then(() => prepareSuit()).then(() => {
+        if (this.rover !== r && this.rover) return;
+        for (const [sx, cdr] of [[0.4, true], [-0.4, false]] as const) {
+          const a = new Astronaut(this.terrain, () => 0, 0, 0, 0);
+          a.seat(cdr);
+          // Hip joint just above the seat webbing (y 0.2), over its middle.
+          const holder = new THREE.Group();
+          holder.position.set(sx, 0.2 + 0.13 - 0.94, -0.36);
+          holder.add(a.object);
+          a.object.traverse((o) => {
+            o.castShadow = true;
+            o.receiveShadow = true;
+          });
+          r.object.add(holder);
+          this.crew.push({ a, holder, cdr });
+        }
+      });
     }
     // Camera distances scale with the rover (Sojourner is 65 cm long, Curiosity 3 m).
     const len = Math.max(...spec.wheels.map((w) => Math.abs(w[1]))) * 2 + spec.wheelRadius * 2;
@@ -1053,6 +1061,7 @@ export class Game {
   }
 
   start(): void {
+    this.startedResolve();
     this.paused = false;
     this.clock.update();
     this.setCameraMode(this.cameraMode);
