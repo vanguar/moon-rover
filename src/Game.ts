@@ -45,6 +45,7 @@ import { DetailTiles } from './terrain/DetailTiles';
 import { t } from './i18n';
 import { Landing } from './landing/Landing';
 import { OrbitTerrain } from './landing/OrbitTerrain';
+import { MarsLanding } from './landing/MarsLanding';
 import { site, world } from './world';
 
 /** Optional data for the scene; the centre orthophoto and the Milky Way map come later (setOrthoHi, setMilkyWay). */
@@ -162,7 +163,7 @@ export class Game {
   private startedResolve!: () => void;
   private started = new Promise<void>((r) => (this.startedResolve = r));
   /** The landing being watched (Apollo 15), or null. */
-  private landing: Landing | null = null;
+  private landing: Landing | MarsLanding | null = null;
   private lmObject: THREE.Object3D | null = null;
   /** Things put out on the surface after landing (flag, ALSEP...): hidden while it is watched. */
   private surfaceKit: THREE.Object3D[] = [];
@@ -1810,7 +1811,7 @@ export class Game {
     // thickens smoothly with proximity (devilNear eases in from 3 radii), no edge.
     const inDevil = w.devilNear * w.devilNear * (3 - 2 * w.devilNear);
     fog.density = 6.5e-5 * Math.pow(w.tau / 0.62, 1.6) * (1 + inDevil * 60);
-    this.far?.setNearRadius(this.q.drawDistance - 250);
+    if (!this.landing) this.far?.setNearRadius(this.q.drawDistance - 250);
     // Camera auto-exposure (partial: storms still look dark).
     // Under the cave roof no weather is seen (devils, blowing sand belong outside).
     w.group.visible = !(this.cave && this.cave.depth(this.camera.position) > 12);
@@ -1977,9 +1978,12 @@ export class Game {
       this.sky?.group.scale.setScalar(this.camera.far > 200000 ? 90 : 1);
       // The near chunks follow the camera: far from the site they would be drawn as a
       // coarse patch under the LM. Only the far and orbit terrain out there.
-      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < 6000;
+      // Up high only the far (and orbit) terrain: the near chunks' edge would show as a
+      // straight line; the far terrain must then not cut its hole round the camera.
+      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < 450;
       this.terrainR.group.visible = inWin;
       this.rocks.group.visible = inWin;
+      this.far?.setNearRadius(inWin ? this.q.drawDistance - 250 : 0);
       this.camera.updateMatrixWorld();
       return;
     }
@@ -2268,6 +2272,7 @@ export class Game {
    * yet; at touchdown they appear and the game goes on from there.
    */
   async startLanding(): Promise<boolean> {
+    if (site().id === 'jezero') return this.startMarsLanding();
     if (!this.lmObject || this.landing || site().id !== 'apollo15') return false;
     // The ground under the whole descent (800 x 360 km), loaded now (~0.6 MB).
     const base = `${import.meta.env.BASE_URL}data/`;
@@ -2301,6 +2306,7 @@ export class Game {
       this.sky?.group.scale.setScalar(1);
       this.terrainR.group.visible = true;
       this.rocks.group.visible = true;
+      this.far?.setNearRadius(this.q.drawDistance - 250);
       this.camera.near = 0.1;
       this.camera.far = 60000;
       this.rover.object.visible = true;
@@ -2308,6 +2314,41 @@ export class Game {
       document.body.classList.remove('landing');
       this.camera.fov = this.baseFov;
       this.camera.layers.disable(1);
+      this.camera.updateProjectionMatrix();
+      this.onLandingDone?.();
+    };
+    this.landing = l;
+    return true;
+  }
+
+  /** Perseverance in Jezero: parachute to touchdown, then play on from there. */
+  private startMarsLanding(): boolean {
+    if (this.landing) return false;
+    const r = this.rover.object.position;
+    const l = new MarsLanding(this.terrain, this.rover.object, this.scene, new THREE.Vector3(r.x, this.terrain.height(r.x, r.z), r.z));
+    this.rover.object.visible = false;
+    document.body.classList.add('landing');
+    const keys = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      if (e.code === 'KeyC') l.toggleView();
+      else if (e.code === 'Space' || e.code === 'Enter') l.skip();
+      else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', keys, true);
+    l.onDone = () => {
+      window.removeEventListener('keydown', keys, true);
+      this.landing = null;
+      this.rover.object.visible = true;
+      this.terrainR.group.visible = true;
+      this.rocks.group.visible = true;
+      this.far?.setNearRadius(this.q.drawDistance - 250);
+      this.sky?.group.scale.setScalar(1);
+      document.body.classList.remove('landing');
+      this.camera.fov = this.baseFov;
+      this.camera.near = 0.1;
+      this.camera.far = 60000;
       this.camera.updateProjectionMatrix();
       this.onLandingDone?.();
     };
