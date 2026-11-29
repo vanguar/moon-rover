@@ -452,10 +452,23 @@ if (uFolds > 0.5) {
     add(new THREE.CylinderGeometry(0.16, 0.175, 0.06, 24), metal, spine, [0, 1.7, 0.01], J.spine);
     const hc: V3 = [0, 1.83, 0.02];
     add(new THREE.SphereGeometry(0.2, 26, 18), bubble, spine, hc, J.spine);
-    add(new THREE.SphereGeometry(0.215, 30, 20, Math.PI * 0.62, Math.PI * 1.76, 0, Math.PI * 0.72), this.fabric(0xe9e7e0, 0.4, 0.6, 0, false), spine, hc, J.spine);
-    this.visor = add(new THREE.SphereGeometry(0.212, 40, 24, Math.PI * 0.14, Math.PI * 0.72, Math.PI * 0.22, Math.PI * 0.42), gold, spine, hc, J.spine);
-    add(new THREE.SphereGeometry(0.219, 26, 8, Math.PI * 0.16, Math.PI * 0.68, Math.PI * 0.1, Math.PI * 0.12), betaShade, spine, hc, J.spine);
-    add(new THREE.TorusGeometry(0.219, 0.013, 6, 28, Math.PI * 0.9), red, spine, hc, J.spine).rotation.set(0, Math.PI / 2, Math.PI * 0.05);
+    // LEVA (cf. AS17-134-20384): a white hard shell over the back and top, round-edged,
+    // framing a big gold visor that runs from the brow nearly to the chin and wraps a
+    // good way round the sides; the bubble shows only below the shell's rim.
+    const shellM = this.fabric(0xe9e7e0, 0.4, 0.6, 0, false);
+    add(new THREE.SphereGeometry(0.228, 36, 22, Math.PI * 0.9, Math.PI * 1.2, 0, Math.PI * 0.74), shellM, spine, hc, J.spine);
+    add(new THREE.SphereGeometry(0.228, 30, 8, Math.PI * 0.1, Math.PI * 0.8, 0, Math.PI * 0.16), shellM, spine, hc, J.spine);
+    // The shell's rolled edge round the visor opening.
+    for (const [a0, a1, t0, t1] of [[0.1, 0.9, 0.16, 0.16], [0.1, 0.1, 0.16, 0.7], [0.9, 0.9, 0.16, 0.7]] as const) {
+      const pts: THREE.Vector3[] = [];
+      for (let k = 0; k <= 16; k++) {
+        const ph = Math.PI * (a0 + (a1 - a0) * (k / 16)), th = Math.PI * (t0 + (t1 - t0) * (k / 16));
+        pts.push(new THREE.Vector3(-Math.cos(ph) * Math.sin(th), Math.cos(th), Math.sin(ph) * Math.sin(th)).multiplyScalar(0.229));
+      }
+      add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 24, 0.011, 6), shellM, spine, hc, J.spine);
+    }
+    this.visor = add(new THREE.SphereGeometry(0.222, 48, 28, Math.PI * 0.1, Math.PI * 0.8, Math.PI * 0.16, Math.PI * 0.54), gold, spine, hc, J.spine);
+    add(new THREE.TorusGeometry(0.231, 0.008, 6, 28, Math.PI * 0.75), red, spine, hc, J.spine).rotation.set(0, Math.PI / 2, Math.PI * 0.12);
     // PLSS with the OPS on top, harness straps, VHF antenna.
     // PLSS snug against the back plate (back of the suit at z ≈ -0.21), OPS on top.
     add(new RoundedBoxGeometry(0.5, 0.64, 0.25, 3, 0.05), pack, spine, [0, 1.46, -0.335], J.spine);

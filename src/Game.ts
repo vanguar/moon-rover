@@ -771,13 +771,16 @@ export class Game {
     s.camera.right = r;
     s.camera.top = r;
     s.camera.bottom = -r;
-    s.camera.near = 10;
-    s.camera.far = 4200;
+    // Depth range kept tight (1.6 km): the depth bias is a fraction of it, and over 4.2 km
+    // it came to ~0.8 m along the sunbeam - the shadow left the feet by that much
+    // ("peter-panning"); now ~5 cm.
+    s.camera.near = 1;
+    s.camera.far = 1600;
     // Sun's angular diameter 0.53° gives a penumbra of ~1 cm per metre of
     // occluder distance: keep PCF filtering tight for hard lunar shadows.
     // Hard but anti-aliased: the solar disc's penumbra is ~1 cm per metre to the occluder.
     s.radius = 1.5;
-    s.bias = -0.0002;
+    s.bias = -0.00003;
     s.normalBias = 0.015;
     s.camera.updateProjectionMatrix();
     if (s.map) {
@@ -1913,7 +1916,7 @@ export class Game {
     c.y = Math.round(c.y / this.sunTexel) * this.sunTexel;
     c.applyMatrix4(lightRot);
     this.sun.target.position.copy(c);
-    this.sun.position.copy(c).addScaledVector(dir, 2000);
+    this.sun.position.copy(c).addScaledVector(dir, 800);
     this.sun.target.updateMatrixWorld();
   }
 
