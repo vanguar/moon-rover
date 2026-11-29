@@ -414,8 +414,9 @@ export class MarsLanding {
       this.shotT -= dt;
       if (h < 60) {
         if (this.shotT > -1000) {
+          // ~50 m off on a small rise above the ground (at 2 m a hummock hid the rover).
           const x = this.site.x + 42, z = this.site.z + 30;
-          this.shotCam.set(x, this.terrain.height(x, z) + 2.2, z);
+          this.shotCam.set(x, Math.max(this.terrain.height(x, z), this.site.y) + 7, z);
           this.shotT = -2000;
         }
       } else if (this.shotT <= 0) {

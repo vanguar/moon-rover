@@ -10,7 +10,7 @@ import type { TerrainData } from './TerrainData';
  */
 export class FarTerrain {
   readonly mesh: THREE.Mesh;
-  private uniforms = { uNearR: { value: 3000 }, uFarShadow: { value: null as THREE.Texture | null } };
+  private uniforms = { uNearR: { value: 3000 }, uFarShadow: { value: null as THREE.Texture | null }, uFarK: { value: 1 } };
 
   constructor(terrain: TerrainData, farShadow: THREE.Texture | undefined, mobile: boolean, farAlbedo?: THREE.Texture, ortho?: THREE.Texture) {
     const f = terrain.far!;
@@ -71,7 +71,7 @@ export class FarTerrain {
       u.uFarShadow.value = u.uFarShadow.value ?? farShadow ?? null;
       Object.assign(shader.uniforms, {
         uFarShadow: u.uFarShadow, uNearR: u.uNearR, uHasShadow: { value: farShadow ? 1 : 0 }, uFarAlb: { value: farAlbedo ?? null },
-        uOrtho: { value: ortho ?? null }, uMapSize: { value: new THREE.Vector2(terrain.meta.sizeX, terrain.meta.sizeZ) },
+        uOrtho: { value: ortho ?? null }, uMapSize: { value: new THREE.Vector2(terrain.meta.sizeX, terrain.meta.sizeZ) }, uFarK: u.uFarK,
       });
       shader.defines = { ...(shader.defines ?? {}), FAR_ALB: farAlbedo ? 1 : 0, ORTHO: ortho && !mars ? 1 : 0 };
       shader.vertexShader = shader.vertexShader
@@ -85,6 +85,7 @@ varying vec2 vFarUv;
 varying vec3 vWN;
 uniform sampler2D uFarShadow;
 uniform sampler2D uFarAlb;
+uniform float uFarK;
 uniform float uHasShadow;
 uniform float uNearR;
 uniform sampler2D uOrtho;
@@ -129,9 +130,14 @@ vec3 nB = lnoised(vWP.xz * 0.011 + 5.0);
 float alt = smoothstep(150.0, 1800.0, vWP.y);
 #if FAR_ALB > 0
 // Mars: CTX 6 m albedo mosaic, tinted like the near terrain.
-float fa = texture2D(uFarAlb, vFarUv).r * (0.92 + 0.12 * nB.x);
+// (uFarK: the CTX mosaic's brightness matched to the HiRISE photo over their overlap -
+// from above, the window's edge showed as a light patch on darker ground.)
+float fa = texture2D(uFarAlb, vFarUv).r * uFarK * (0.92 + 0.12 * nB.x);
 fa = clamp(0.13 + (fa - 0.13) * 1.3, 0.015, 1.0);
-diffuseColor.rgb = fa * mix(vec3(0.8, 0.6, 0.48), vec3(1.3, 0.8, 0.5), smoothstep(0.05, 0.3, fa)) * 1.9;
+// Same palette as the near ground (PIA24264-calibrated soil/dust mix): with its own
+// orange ramp the far mosaic met the near photo at a visible light-on-dark edge.
+float fDust = 0.15 + 0.35 * smoothstep(0.9, 1.15, fa / max(textureLod(uFarAlb, vFarUv, 6.0).r * uFarK, 0.01));
+diffuseColor.rgb = fa * 0.9 * mix(vec3(0.58, 0.585, 0.575), vec3(1.08, 0.86, 0.69), fDust) * 1.9;
 #elif ORTHO > 0
 // Same albedo as the near terrain (orthophoto inside the 8 km window, its mean outside),
 // so the hand-over from the near chunks is seamless. Highland massifs (anorthositic)
@@ -181,11 +187,35 @@ normal = normalize((viewMatrix * vec4(nWf, 0.0)).xyz);`)
           ),
         );
     });
+    if (farAlbedo && ortho && mars) this.matchAlbedo(farAlbedo, ortho, terrain);
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.receiveShadow = false;
     this.mesh.castShadow = false;
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = -1;
+  }
+
+  /** Ratio of mean brightness, near photo / far mosaic, over the near window. */
+  private matchAlbedo(far: THREE.Texture, ortho: THREE.Texture, terrain: TerrainData): void {
+    try {
+      const mean = (img: CanvasImageSource & { width: number; height: number }, x0: number, y0: number, w: number, h: number) => {
+        const N = 64, c = new OffscreenCanvas(N, N), g = c.getContext('2d', { willReadFrequently: true })!;
+        g.drawImage(img, x0 * img.width, y0 * img.height, w * img.width, h * img.height, 0, 0, N, N);
+        const d = g.getImageData(0, 0, N, N).data;
+        let s = 0;
+        for (let i = 0; i < d.length; i += 4) s += d[i];
+        return s / (N * N);
+      };
+      const f = terrain.far!;
+      const fs = (f.n - 1) * f.spacing;
+      const wx = terrain.meta.sizeX / fs, wz = terrain.meta.sizeZ / fs;
+      const mf = mean(far.image as never, 0.5 - wx / 2, 0.5 - wz / 2, wx, wz);
+      const mo = mean(ortho.image as never, 0, 0, 1, 1);
+      // The near photo goes through its own tint (~x1.9 there too): compare raw means.
+      if (mf > 1) this.uniforms.uFarK.value = THREE.MathUtils.clamp(mo / mf, 0.5, 2.5);
+    } catch {
+      /* image not readable: keep 1 */
+    }
   }
 
   setShadowMap(t: THREE.Texture): void {

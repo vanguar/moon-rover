@@ -1993,7 +1993,7 @@ export class Game {
       // coarse patch under the LM. Only the far and orbit terrain out there.
       // Up high only the far (and orbit) terrain: the near chunks' edge would show as a
       // straight line; the far terrain must then not cut its hole round the camera.
-      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < 2500;
+      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < (this.marsSky ? 1300 : 2500);
       this.terrainR.group.visible = inWin;
       this.rocks.group.visible = inWin;
       // No hole in the far terrain while a landing plays: it is cut round the camera, the
