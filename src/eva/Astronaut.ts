@@ -235,6 +235,20 @@ export function suitArrays(): SuitArrays {
       si[i * 4 + k] = segs[s][0];
       sw[i * 4 + k] = w[k] / sum;
     });
+    // The boot is stiff (a moulded lunar overshoe over the pressure boot): below the ankle
+    // it moves with the foot alone, so it stays on its sole when the ankle turns.
+    const boot = y < 0.2 ? Math.min(1, (0.2 - y) / 0.08) : 0;
+    if (boot > 0) {
+      const ankle = x > 0 ? BONE.ankleL : BONE.ankleR;
+      let k0 = order.findIndex((s) => segs[s][0] === ankle);
+      if (k0 < 0) {
+        k0 = 3;
+        si[i * 4 + 3] = ankle;
+        sw[i * 4 + 3] = 0;
+      }
+      for (let k = 0; k < 4; k++) sw[i * 4 + k] *= 1 - boot;
+      sw[i * 4 + k0] += boot;
+    }
   }
   return { pos, nor, si, sw };
 }
@@ -432,7 +446,7 @@ if (uFolds > 0.5) {
       return m;
     };
     const beta = this.fabric(0xe9e7e0), betaShade = this.fabric(0xd6d3cb, 0.5, 0.92, 0, false), pack = this.fabric(0xe4e2db, 0.2, 0.92, 0, false);
-    const red = plain(0xa3291f, 0.75), sole = plain(0x86b6da, 0.6), glove = this.fabric(0x9ea6af, 0.6, 0.8, 0, false);
+    const red = plain(0xa3291f, 0.75), sole = plain(0x7f97aa, 0.75), glove = this.fabric(0x9ea6af, 0.6, 0.8, 0, false);
     const tips = plain(0x30508a, 0.6), dark = plain(0x2b2d32, 0.55), metal = plain(0xbcc0c6, 0.3, 0.85);
     // LEVA gold visor: a vacuum-deposited gold film (bronze-gold, mirror-smooth) under a
     // clear protective coat that adds its own white glint of the Sun.
@@ -555,10 +569,22 @@ if (uFolds > 0.5) {
       this.hands.push({ s, j: hand });
     }
     this.curl(0.45, 0.45);
-    // Overshoe soles: light-blue ribbed silicone, 33.6 × 15.2 cm, 8 ribs.
+    // Overshoe soles: blue-grey ribbed silicone under the boot, following its outline (a
+    // rounded heel, a wider ball, a rounded toe) - no plank sticking out of the boot.
+    const outline = new THREE.Shape();
+    const pts: [number, number][] = [];
+    for (let k = 0; k < 28; k++) {
+      const a = (k / 28) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+      // Length along z (heel −0.12 .. toe +0.17), width wider toward the ball.
+      const zz = 0.025 + 0.145 * sn, half = 0.058 + 0.012 * Math.max(0, sn);
+      pts.push([c * half, zz]);
+    }
+    outline.setFromPoints(pts.map(([x, z]) => new THREE.Vector2(x, z)));
+    const soleGeo = new THREE.ExtrudeGeometry(outline, { depth: 0.02, bevelEnabled: true, bevelThickness: 0.005, bevelSize: 0.005, bevelSegments: 2, curveSegments: 4 });
+    soleGeo.rotateX(Math.PI / 2); // shape's y → +z, extrusion downward
     for (const [an, at] of [[anL, J.ankle], [anR, mir(J.ankle)]] as const) {
-      add(new THREE.BoxGeometry(0.152, 0.022, 0.336), sole, an, [at[0], 0.011, 0.045], at);
-      for (let k = 0; k < 8; k++) add(new THREE.BoxGeometry(0.13, 0.008, 0.02), sole, an, [at[0], -0.003, -0.1 + k * 0.041], at);
+      add(soleGeo, sole, an, [at[0], 0.02, 0], at);
+      for (let k = 0; k < 7; k++) add(new THREE.BoxGeometry(0.1, 0.006, 0.016), sole, an, [at[0], -0.003, -0.09 + k * 0.042], at);
     }
     // The flag on the left upper arm.
     const flag = add(new THREE.PlaneGeometry(0.1, 0.065), plain(0xffffff), shL, [0.47, 1.5, 0.0], J.shoulder);
@@ -726,8 +752,33 @@ if (uFolds > 0.5) {
         }
       }
       if (f.react) {
-        f.s += dt / 0.42;
+        f.s += dt / (phaseMode ? 0.26 : 0.42);
         if (f.s >= 1) plant(f, true);
+      }
+    }
+    // Catch-up: a planted foot the body has left too far (after a landing, a sudden start,
+    // a sharp turn) steps at once - a leg is never stretched into a split.
+    if (!this.feet.some((f) => f.swing && f.react)) {
+      const lim = 0.32 + 0.4 * this.lope;
+      const nm = new THREE.Vector3();
+      let worst: Foot | null = null, worstD = lim;
+      for (const f of this.feet) {
+        if (f.swing) continue;
+        nominal(f.side, nm);
+        const d = Math.hypot(f.at.x - nm.x, f.at.z - nm.z);
+        if (d > worstD) {
+          worstD = d;
+          worst = f;
+        }
+      }
+      if (worst) {
+        worst.swing = true;
+        worst.react = true;
+        worst.s = 0;
+        worst.from.copy(worst.at);
+        worst.fromYaw = worst.yaw;
+        nominal(worst.side, worst.to, along * 0.3);
+        worst.toYaw = this.yaw;
       }
     }
     if (!phaseMode) {
@@ -767,19 +818,13 @@ if (uFolds > 0.5) {
       return { p, yaw: f.fromYaw + angleDiff(f.toYaw, f.fromYaw) * e, pitch: 0.35 * Math.sin(Math.PI * Math.min(1, s * 1.6)) * (1 - s) };
     });
     // Drop the pelvis when a foot is lower than the leg reaches (stepping down, a slope).
-    this.object.updateMatrixWorld(true);
-    const reach = 0.82;
+    // (A foot far out horizontally only straightens the leg; the body does not sink for it.)
     let drop = 0;
-    const hp = new THREE.Vector3(), tp = new THREE.Vector3();
-    for (const [k, hip] of [[0, hipL], [1, hipR]] as const) {
-      hip.getWorldPosition(hp);
-      tp.copy(foot[k].p).setY(foot[k].p.y + 0.1);
-      drop = Math.max(drop, hp.distanceTo(tp) - reach);
-    }
+    for (const f of foot) drop = Math.max(drop, this.pos.y - f.p.y - 0.02);
     if (drop > 0) {
-      pelvis.position.y -= Math.min(drop, 0.25);
-      this.object.updateMatrixWorld(true);
+      pelvis.position.y -= Math.min(drop, 0.2);
     }
+    this.object.updateMatrixWorld(true);
     const fwdW = new THREE.Vector3(fx, 0, fz), leftW = new THREE.Vector3(lx, 0, lz), up = new THREE.Vector3(0, 1, 0);
     for (const [k, hip, knee, ankle] of [[0, hipL, knL, anL], [1, hipR, knR, anR]] as const) {
       const f = foot[k];
@@ -792,6 +837,9 @@ if (uFolds > 0.5) {
         .multiply(new THREE.Quaternion().setFromAxisAngle(up, f.yaw))
         .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), f.pitch));
       ankle.quaternion.copy(knee.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(want));
+      // The pressurised boot bends at the ankle only ~25°.
+      const ang = 2 * Math.acos(Math.min(1, Math.abs(ankle.quaternion.w)));
+      if (ang > 0.45) ankle.quaternion.slerp(new THREE.Quaternion(), 1 - 0.45 / ang);
       ankle.updateMatrixWorld(true);
     }
     // Cloth folds at the knees and hips follow the solved legs.
@@ -917,13 +965,16 @@ if (uFolds > 0.5) {
       const p = ph + off, sw = Math.sin(p);
       // The leg leans back with the body so the feet stay under the centre of mass;
       // it stays vertical under a banked or swaying pelvis.
-      hip.rotation.x = air ? -0.3 - 0.4 * Math.max(0, -this.squatV) : -sw * hipA - 0.05 - this.lean * 0.9 - sq * 0.5;
+      // In the air (by the vertical speed vy): legs extended just after the push-off, knees
+      // drawn a little up through the apex, reaching down and slightly forward to land.
+      const vy = this.vel.y, up = THREE.MathUtils.clamp(vy / 1.3, -1, 1), apex = 1 - Math.abs(up);
+      hip.rotation.x = air ? -0.12 - 0.25 * apex - 0.12 * Math.max(0, -up) : -sw * hipA - 0.05 - this.lean * 0.9 - sq * 0.5;
       // (The leg IK leaves twists in y/z: cleared, the in-air pose is set by angles.)
       hip.rotation.y = 0;
       hip.rotation.z = this.bank - sway;
       knee.rotation.y = knee.rotation.z = ankle.rotation.y = ankle.rotation.z = 0;
-      knee.rotation.x = air ? 0.55 : 0.1 + kneeA * Math.max(0, Math.cos(p - 0.6)) + 0.08 * amp + sq;
-      ankle.rotation.x = air ? -0.15 : -hip.rotation.x - knee.rotation.x - this.lean;
+      knee.rotation.x = air ? 0.12 + 0.35 * apex + 0.1 * Math.max(0, -up) : 0.1 + kneeA * Math.max(0, Math.cos(p - 0.6)) + 0.08 * amp + sq;
+      ankle.rotation.x = air ? 0.25 * Math.max(0, up) - 0.1 * apex : -hip.rotation.x - knee.rotation.x - this.lean;
     }
     // Arms: held out and bent by the pressurised suit; running, the forearms come up and
     // forward for balance; a small counter-swing; raised a little in the air.
@@ -933,7 +984,7 @@ if (uFolds > 0.5) {
     this.armV += (-25 * this.arm - 2 * 0.35 * 5 * this.armV - this.acc * 2.2) * dt;
     this.arm = THREE.MathUtils.clamp(this.arm + this.armV * dt, -0.5, 0.5);
     for (const [sh, el, off] of arms) {
-      sh.rotation.x = -0.12 * Math.sin(ph + off + Math.PI) * amp - 0.15 - 0.2 * lope - (air ? 0.25 : 0) + this.arm;
+      sh.rotation.x = -0.12 * Math.sin(ph + off + Math.PI) * amp - 0.15 - 0.2 * lope - (air ? 0.3 * Math.max(0, this.vel.y / 1.3) + 0.1 : 0) + this.arm;
       el.rotation.x = -0.45 - 0.45 * lope - 0.15 * skip - 0.3 * this.squat;
     }
     // Cloth folds follow the joints.
