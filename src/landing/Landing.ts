@@ -44,7 +44,7 @@ const pchip = (() => {
   for (let i = 0; i < n - 1; i++) d.push((y[i + 1] - y[i]) / (x[i + 1] - x[i]));
   m[0] = d[0];
   m[n - 1] = d[n - 2];
-  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (3 * (x[i + 1] - x[i - 1])) / ((2 * x[i + 1] - x[i] - x[i - 1]) / d[i - 1] + (x[i + 1] - 2 * x[i] + x[i - 1]) / d[i]);
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (3 * (x[i + 1] - x[i - 1])) / ((2 * x[i + 1] - x[i] - x[i - 1]) / d[i - 1] + (x[i + 1] + x[i] - 2 * x[i - 1]) / d[i]);
   return (tt: number) => {
     const q = Math.min(Math.max(tt, x[0]), x[n - 1]);
     let i = 0;
@@ -91,9 +91,17 @@ export class Landing {
   private lineIdx = 0;
   private audio: HTMLAudioElement;
   private engine: { ctx: AudioContext; gain: GainNode; src: AudioBufferSourceNode } | null = null;
-  private orbit = 0;
   private q = new THREE.Quaternion();
   private Tsm = new THREE.Vector3();
+  private att = [0.002, -0.001, 0.0015];
+  private attW = [0.0012, -0.0009, 0.001];
+  private rcsKick = 0;
+  private throttle = 0;
+  private plume: THREE.Sprite;
+  private shotT = 0;
+  private shotCam = new THREE.Vector3();
+  private shotFixed = false;
+  private shakeT = 0;
   snap = true;
   onDone?: () => void;
 
@@ -135,6 +143,21 @@ export class Landing {
     this.dust.renderOrder = 3;
     this.dust.visible = false;
     scene.add(this.dust);
+    // Engine glow under the descent stage.
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g2 = c.getContext('2d')!;
+    const grd = g2.createRadialGradient(32, 32, 0, 32, 32, 32);
+    grd.addColorStop(0, 'rgba(255,235,210,1)');
+    grd.addColorStop(0.3, 'rgba(255,200,150,0.35)');
+    grd.addColorStop(1, 'rgba(255,180,120,0)');
+    g2.fillStyle = grd;
+    g2.fillRect(0, 0, 64, 64);
+    this.plume = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    this.plume.scale.set(2.2, 3.2, 1);
+    this.plume.position.set(0, 0.2, 0);
+    this.plume.layers.set(1);
+    lm.add(this.plume);
 
     // The real air-to-ground loop (ALSJ, public domain), and its transcript.
     this.audio = new Audio(dataUrl(`${base}a15_descent.mp3`));
@@ -175,6 +198,20 @@ export class Landing {
     const hint = document.createElement('div');
     hint.style.cssText = 'position:absolute;left:24px;bottom:24px;background:rgba(0,0,0,0.55);padding:6px 10px;border-radius:8px;color:#ddd;font:500 13px system-ui,sans-serif';
     hint.textContent = t('landHint');
+    // Buttons too (the keys can be taken by the browser or the game when focus moves).
+    hint.style.pointerEvents = 'auto';
+    const btn = (label: string, fn: () => void) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.style.cssText = 'margin-left:10px;padding:4px 10px;border-radius:6px;border:1px solid #556;background:#1c2128;color:#eee;font:600 13px system-ui;cursor:pointer';
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fn();
+      });
+      hint.appendChild(b);
+    };
+    btn(t('landViewBtn'), () => this.toggleView());
+    btn(t('landSkipBtn'), () => this.skip());
     this.overlay.append(this.windowSvg, this.tele, this.caption, hint);
     document.body.appendChild(this.overlay);
     this.showCaption(t('landStart'), 6);
@@ -216,6 +253,8 @@ export class Landing {
 
   toggleView(): void {
     this.view = this.view === 'cabin' ? 'outside' : 'cabin';
+    this.shotT = 0;
+    this.shotFixed = false;
   }
 
   /** Position at time tt (world). */
@@ -270,7 +309,26 @@ export class Landing {
     const fwd = fwdUp.clone().applyAxisAngle(T, yaw);
     const X = new THREE.Vector3().crossVectors(T, fwd).normalize();
     this.q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, T, fwd));
+    // Attitude hold is not rigid: the autopilot lets the LM drift inside a deadband and
+    // knocks it back with RCS pulses (a slow saw-tooth rocking of a fraction of a degree);
+    // in P66 Scott flies the attitude by hand - larger, irregular corrections.
+    const hNow = pchip(tt);
+    const db = THREE.MathUtils.degToRad(hNow < 150 && firing ? 1.6 : 0.5);
+    for (let k = 0; k < 3; k++) {
+      this.att[k] += this.attW[k] * dt;
+      if (Math.abs(this.att[k]) > db) {
+        this.attW[k] = -Math.sign(this.att[k]) * THREE.MathUtils.degToRad(0.15 + Math.random() * 0.35) * (hNow < 150 ? 3 : 1);
+        this.att[k] = Math.sign(this.att[k]) * db;
+        this.rcsKick = 1;
+      }
+    }
+    this.rcsKick *= Math.exp(-dt * 12);
+    this.q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.att[0], this.att[1] * 0.6, this.att[2])));
     this.lm.quaternion.copy(this.q);
+    this.throttle = !firing ? 0 : this.t < 442 ? 1 : 0.5;
+    // The engine's glow: faint (the DPS exhaust is nearly invisible in vacuum).
+    this.plume.visible = firing && this.view === 'outside';
+    (this.plume.material as THREE.SpriteMaterial).opacity = 0.18 + 0.12 * this.throttle;
     // Engine: full throttle in braking, 57 % after throttle-down (7:22), then hover throttle.
     if (this.engine) {
       const thr = !firing ? 0 : this.t < 442 ? 1 : 0.45 + 0.15 * Math.min(1, thrust.length() / 4);
@@ -312,26 +370,60 @@ export class Landing {
     const alt = lm.position.y - this.site.y;
     if (this.view === 'cabin') {
       // Eye ~0.5 m left of the centre line behind the forward windows (~5.1 m up), looking
-      // out through them: forward and ~25 deg down in the LM's own frame.
+      // out through the lower window: forward and ~35 deg down in the LM's own frame.
       const eye = new THREE.Vector3(0.45, 5.1, 1.05).applyMatrix4(lm.matrixWorld);
       cam.position.copy(eye);
       const dir = new THREE.Vector3(0, -Math.sin(0.61), Math.cos(0.61)).applyQuaternion(lm.quaternion);
       const up = new THREE.Vector3(0, 1, 0).applyQuaternion(lm.quaternion);
       cam.up.copy(up);
       cam.lookAt(eye.clone().add(dir));
+      // The crew stood in harnesses: the engine's buzz comes through the structure and the
+      // floor (a fine, fast tremble), each RCS pulse a small knock.
+      this.shakeT += dt;
+      const a1 = THREE.MathUtils.degToRad(0.06) * this.throttle + THREE.MathUtils.degToRad(0.25) * this.rcsKick;
+      const st = this.shakeT;
+      cam.rotateX((Math.sin(st * 61) * 0.6 + Math.sin(st * 37.3 + 1) * 0.4) * a1);
+      cam.rotateY((Math.sin(st * 53.1 + 2) * 0.6 + Math.sin(st * 29.7) * 0.4) * a1);
+      cam.position.addScaledVector(up, Math.sin(st * 47) * 0.004 * this.throttle);
       cam.fov = 62;
       cam.layers.disable(1);
     } else {
-      this.orbit += dt * 0.06;
+      // Outside: a series of shots from fixed points along the path, as a camera on
+      // another spacecraft or on the ground would see it - the LM comes in, passes, goes
+      // on; the ground and the horizon stay put. In the last ~150 m: a camera on the plain.
       const p = lm.position;
-      const d = 26 + Math.min(260, Math.max(0, alt * 0.05));
-      const a = -0.9 + Math.sin(this.orbit) * 0.6;
-      cam.position.set(p.x + Math.sin(a) * d, p.y + 3 + Math.min(40, alt * 0.01), p.z + Math.cos(a) * d);
-      const gy = this.terrain.height(cam.position.x, cam.position.z) + 1.5;
-      if (alt < 3000 && cam.position.y < gy) cam.position.y = gy;
+      this.shotT -= dt;
+      if (alt < 150) {
+        if (!this.shotFixed) {
+          this.shotFixed = true;
+          const x = this.site.x + 55, z = this.site.z + 38;
+          this.shotCam.set(x, this.terrain.height(x, z) + 1.7, z);
+        }
+      } else if (this.shotT <= 0 || cam.position.distanceTo(p) > 900) {
+        this.shotFixed = false;
+        this.shotT = 14;
+        // A point ~8 s ahead on the path but at most ~600 m on, off to the side and a little
+        // above (the ground in view below the LM), 40-260 m away.
+        const tt0 = Math.max(this.t, 0);
+        let k = 8;
+        while (k > 0.5 && this.posAt(tt0 + k).distanceTo(p) > 600) k *= 0.8;
+        const ahead = this.posAt(tt0 + k);
+        const side = THREE.MathUtils.clamp(40 + alt * 0.015, 40, 260);
+        const sgn = Math.random() < 0.5 ? -1 : 1;
+        this.shotCam.set(ahead.x, ahead.y + side * (0.15 + Math.random() * 0.35), ahead.z + sgn * side);
+        const gy = this.terrain.height(this.shotCam.x, this.shotCam.z) + 2;
+        if (this.shotCam.y < gy) this.shotCam.y = gy;
+      }
+      cam.position.copy(this.shotCam);
       cam.up.set(0, 1, 0);
-      cam.lookAt(p.x, p.y + 3.5, p.z);
-      cam.fov = 50;
+      const dist = cam.position.distanceTo(p);
+      // A long lens on a distant LM (it fills ~1/6 of the frame), wider close by; a hand-
+      // held tremble on the tracking camera.
+      cam.fov = THREE.MathUtils.clamp(2 * THREE.MathUtils.radToDeg(Math.atan(5 * 4 / Math.max(dist, 1))), 8, 55);
+      cam.lookAt(p.x, p.y + 3, p.z);
+      this.shakeT += dt;
+      cam.rotateX(Math.sin(this.shakeT * 2.1) * 0.0015 + Math.sin(this.shakeT * 5.3) * 0.0007);
+      cam.rotateY(Math.sin(this.shakeT * 1.7 + 1) * 0.0015);
       cam.layers.enable(1);
     }
     // Hundreds of km of ground in view from altitude: push the far plane out (and the
@@ -361,6 +453,7 @@ export class Landing {
     }
     this.lm.position.copy(this.site);
     this.lm.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
+    this.lm.remove(this.plume);
     this.lm.traverse((o) => o.layers.set(0));
     this.scene.remove(this.dust);
     this.dust.geometry.dispose();

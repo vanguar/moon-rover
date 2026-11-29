@@ -547,11 +547,17 @@ function setupMenu(game: Game): void {
 
   game.input.onAction((a) => {
     if (a !== 'pause') return;
+    // Watching the landing: Esc ends it (the menu is hidden meanwhile and would only pause it).
+    if (watchingLanding) {
+      game.endLanding();
+      return;
+    }
     if (menu.classList.contains('hidden')) openMenu();
     else if (started) void play();
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && menu.classList.contains('hidden')) openMenu();
+    // (Not while the landing is watched: switching windows, a screenshot, must not freeze it.)
+    if (document.hidden && menu.classList.contains('hidden') && !watchingLanding) openMenu();
   });
 }
 

@@ -2280,13 +2280,18 @@ export class Game {
     for (const o of this.surfaceKit) o.visible = false;
     document.body.classList.add('landing');
     const l = new Landing(this.terrain, this.lmObject, this.scene, this.sun, base);
+    // Capture phase, before the game's own key handling (C is also its camera key).
     const keys = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       if (e.code === 'KeyC') l.toggleView();
       else if (e.code === 'Space' || e.code === 'Enter') l.skip();
+      else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
     };
-    window.addEventListener('keydown', keys);
+    window.addEventListener('keydown', keys, true);
     l.onDone = () => {
-      window.removeEventListener('keydown', keys);
+      window.removeEventListener('keydown', keys, true);
       this.landing = null;
       if (orbit) {
         this.scene.remove(orbit.mesh);
@@ -2308,6 +2313,11 @@ export class Game {
     };
     this.landing = l;
     return true;
+  }
+
+  /** End the landing being watched (Esc). */
+  endLanding(): void {
+    this.landing?.finish();
   }
 
   /** Restart at the landing site. */
