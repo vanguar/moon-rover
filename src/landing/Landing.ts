@@ -410,7 +410,8 @@ export class Landing {
         const ahead = this.posAt(tt0 + k);
         const side = THREE.MathUtils.clamp(40 + alt * 0.015, 40, 260);
         const sgn = Math.random() < 0.5 ? -1 : 1;
-        this.shotCam.set(ahead.x, ahead.y + side * (0.15 + Math.random() * 0.35), ahead.z + sgn * side);
+        // (Above the LM's present height: looking down on it, with the ground behind.)
+        this.shotCam.set(ahead.x, Math.max(ahead.y, p.y) + side * (0.2 + Math.random() * 0.35), ahead.z + sgn * side);
         const gy = this.terrain.height(this.shotCam.x, this.shotCam.z) + 2;
         if (this.shotCam.y < gy) this.shotCam.y = gy;
       }

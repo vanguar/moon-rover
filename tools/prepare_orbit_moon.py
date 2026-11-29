@@ -94,6 +94,17 @@ def main():
     hgt, lo, la, res = fetch("lola", lat0, lat1, lon0, lon1)
     hgt *= 0.5  # LDEM 118 m: DN x 0.5 m
     h = resample(hgt, lo, la, res, clat, clon, 1000.0)
+    # Relief along the track at LOLA's own ~120 m: a normal map (RG = slope x, z) for the
+    # shading the 1 km mesh cannot carry (crater walls, ridges, the massif flanks), and a
+    # coarser one (360 m) for the whole area.
+    def nmap(box, step, name):
+        hh = resample(hgt, lo, la, res, clat, clon, step, box).astype(np.float64)
+        gz, gx = np.gradient(hh, step)
+        rg = np.stack([np.clip(gx * 0.5 + 0.5, 0, 1), np.clip(gz * 0.5 + 0.5, 0, 1), np.full_like(gx, 0.5)], -1)
+        Image.fromarray((rg * 255).round().astype(np.uint8)).save(os.path.join(OUT, name), optimize=True)
+        print(name, hh.shape)
+    nmap((-12000.0, 600000.0, -26000.0, 26000.0), 120.0, "orbit_track_n.png")
+    nmap((XMIN, XMAX, ZMIN, ZMAX), 360.0, "orbit_n.png")
     hmin, hmax = float(h.min()), float(h.max())
     Image.fromarray(np.round((h - hmin) / (hmax - hmin) * 65535).astype(np.uint16), mode="I;16").save(os.path.join(OUT, "orbit_height.png"), optimize=True)
     alb, lo, la, res = fetch("wac", lat0, lat1, lon0, lon1)

@@ -29,6 +29,14 @@ export class OrbitTerrain {
       track.anisotropy = 16;
       track.flipY = false;
       const tb = info.track as number[];
+      // Slopes from LOLA at ~120 m along the track, ~360 m elsewhere (normal maps, RG).
+      const ld = (f: string) => new THREE.TextureLoader().loadAsync(dataUrl(`${base}${f}`)).then((x) => {
+        x.flipY = false;
+        x.colorSpace = THREE.NoColorSpace;
+        x.anisotropy = 8;
+        return x;
+      });
+      const [trackN, areaN] = await Promise.all([ld('orbit_track_n.png'), ld('orbit_n.png')]);
       const nx = png.width, nz = png.height, st = info.step as number;
       const hs = (info.hmax - info.hmin) / 65535;
       const H = new Float32Array(nx * nz);
@@ -78,6 +86,9 @@ export class OrbitTerrain {
         shader.uniforms.uFarHalf = { value: farHalf };
         shader.uniforms.uTrack = { value: track };
         shader.uniforms.uTrackBox = { value: new THREE.Vector4(tb[0], tb[1], tb[2], tb[3]) };
+        shader.uniforms.uTrackN = { value: trackN };
+        shader.uniforms.uAreaN = { value: areaN };
+        shader.uniforms.uAreaBox = { value: new THREE.Vector4(info.xmin, info.xmax, info.zmin, info.zmax) };
         shader.vertexShader = shader.vertexShader
           // The local vertical tilts with the curvature (16 deg 480 km east): the Sun stands
           // higher there than over the site. Tilt the normals the same way.
@@ -90,9 +101,42 @@ varying vec3 vOW;
 uniform float uFarHalf;
 uniform sampler2D uTrack;
 uniform vec4 uTrackBox;
-${NOISE_GLSL}`)
+uniform sampler2D uTrackN, uAreaN;
+uniform vec4 uAreaBox;
+${NOISE_GLSL}
+vec2 slopeAt(sampler2D t, vec2 uv) { return (texture2D(t, uv).rg - 0.5) * 2.0; }
+// Small degraded craters below the DTM's resolution (soft bowls, irregular, sparse).
+vec2 oCraters(vec2 p, float cell, float px) {
+  vec2 c = floor(p / cell), g = vec2(0.0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 id = c + vec2(float(i), float(j));
+    uvec2 v = uvec2(ivec2(id) + 1048576) * uvec2(1664525u, 1013904223u);
+    v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u;
+    vec3 h = vec3(vec2(v), float(v.x * 747796405u + v.y)) * (1.0 / 4294967295.0);
+    if (h.z > 0.3) continue;
+    vec2 d = p - (id + 0.15 + 0.7 * h.xy) * cell;
+    float R = cell * (0.12 + 0.33 * fract(h.x * 7.31 + h.z));
+    float r = length(d) / R;
+    if (r > 1.6) continue;
+    float dh = r < 1.0 ? 0.6 * sin(r * 3.14159) * (0.4 + 0.8 * h.y) : -0.2 * exp(-(r - 1.0) * 3.0);
+    g += d / max(length(d), 1e-4) * dh * (1.0 - smoothstep(0.25, 0.6, px / R));
+  }
+  return g;
+}`)
           .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 if (max(abs(vOW.x), abs(vOW.z)) < uFarHalf) discard;`)
+          .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+{
+  vec2 auv = (vOW.xz - uAreaBox.xz) / (uAreaBox.yw - uAreaBox.xz);
+  vec2 tuv2 = (vOW.xz - uTrackBox.xz) / (uTrackBox.yw - uTrackBox.xz);
+  float inT2 = smoothstep(0.0, 0.04, min(tuv2.y, 1.0 - tuv2.y)) * step(0.0, tuv2.x) * step(tuv2.x, 1.0);
+  vec2 sl = mix(slopeAt(uAreaN, auv), slopeAt(uTrackN, clamp(tuv2, 0.0, 1.0)), inT2);
+  float px = length(fwidth(vOW.xz));
+  sl += oCraters(vOW.xz, 900.0, px) * 0.7 + oCraters(vOW.xz + 331.0, 260.0, px) * 0.6 + oCraters(vOW.xz + 77.0, 80.0, px) * 0.5;
+  // The local vertical tilts with the curvature.
+  vec3 nW = normalize(vec3(-sl.x, 1.0, -sl.y) + vec3(vOW.x, 0.0, vOW.z) / 1737400.0);
+  normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+}`)
           // The WAC mosaic is photographed at mid incidence: its shading is a little
           // baked in; take its brightness as albedo.
           .replace('#include <map_fragment>', `#include <map_fragment>
