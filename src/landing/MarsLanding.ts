@@ -111,6 +111,10 @@ export class MarsLanding {
   private ride = 1;
   private sound: { ctx: AudioContext; wind: GainNode; eng: GainNode; src: AudioBufferSourceNode[] } | null = null;
   onDone?: () => void;
+  /** What the view is about (the terrain is built round it). */
+  get focus(): THREE.Vector3 {
+    return this.rover.position;
+  }
 
   constructor(private terrain: TerrainData, roverModel: THREE.Object3D, private scene: THREE.Scene, site: THREE.Vector3) {
     this.site = site.clone();

@@ -1174,7 +1174,9 @@ export class Game {
     const p = rover.object.position;
     this.physics.updatePatch(p.x, p.z);
     // Where the player is: the rover, the helicopter or the astronaut on foot.
-    const fp = this.heli ? this.heli.pos : this.eva ? this.eva.pos : p;
+    // (While a landing plays: the terrain is built round the descending craft, not the
+    // parked rover at the site - from up there the chunks' edge showed as a straight line.)
+    const fp = this.landing ? this.landing.focus : this.heli ? this.heli.pos : this.eva ? this.eva.pos : p;
     this.rocks.update(fp);
     this.updateCamera(dt);
     this.terrainR.update(this.camera.position, fp);
@@ -1661,6 +1663,7 @@ export class Game {
 
   private nightFix = new THREE.Quaternion();
   private envDirty = false;
+  private detailW0 = -1;
   private envRefLum = 1;
   private nightState: ReturnType<typeof marsSkyState> | null = null;
 
@@ -1990,10 +1993,17 @@ export class Game {
       // coarse patch under the LM. Only the far and orbit terrain out there.
       // Up high only the far (and orbit) terrain: the near chunks' edge would show as a
       // straight line; the far terrain must then not cut its hole round the camera.
-      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < (this.marsSky ? 450 : 2500);
+      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < 2500;
       this.terrainR.group.visible = inWin;
       this.rocks.group.visible = inWin;
-      this.far?.setNearRadius(inWin ? this.q.drawDistance - 250 : 0);
+      // No hole in the far terrain while a landing plays: it is cut round the camera, the
+      // near chunks are built round the craft. It lies under them anyway (polygon offset).
+      this.far?.setNearRadius(0);
+      // The fine detail tiles (a few hundred metres round the focus) show as a patchwork
+      // of squares from high up while they stream in: only in the last few hundred metres.
+      const du = this.terrainR.uniforms.uDetRect.value;
+      if (this.detailW0 < 0) this.detailW0 = du.w;
+      du.w = cp.y - this.terrain.height(cp.x, cp.z) < 300 ? this.detailW0 : 0;
       this.camera.updateMatrixWorld();
       return;
     }
@@ -2281,14 +2291,24 @@ export class Game {
    * Watch the LM land (Apollo 15 for now): the rover, flag and instruments are not out
    * yet; at touchdown they appear and the game goes on from there.
    */
-  async startLanding(): Promise<boolean> {
+  startLanding(): boolean {
     if (site().id === 'jezero') return this.startMarsLanding();
     const a17 = site().id === 'apollo17';
     if (!this.lmObject || this.landing || (site().id !== 'apollo15' && !a17)) return false;
     // The ground under the whole descent (800 x 360 km), loaded now.
     const base = `${import.meta.env.BASE_URL}${site().dataDir}`;
-    const orbit = await OrbitTerrain.load(base, this.terrain);
-    if (orbit) this.scene.add(orbit.mesh);
+    // The landing starts at once; the ground along the track streams in meanwhile (on a
+    // slow line the game would otherwise go on under the menu, the LM parked at the site).
+    let orbit: OrbitTerrain | null = null;
+    let ended = false;
+    void OrbitTerrain.load(base, this.terrain).then((o) => {
+      if (!o) return;
+      if (ended) o.dispose();
+      else {
+        orbit = o;
+        this.scene.add(o.mesh);
+      }
+    });
     // Real time, from the epoch of the landing (contact at 22:16:29 UT) less the 12:17 burn.
     const savedScale = this.timeScale;
     // (Apollo 17: contact at 19:54:58 UT on 11 December 1972, 12:07 after PDI.)
@@ -2310,6 +2330,7 @@ export class Game {
     l.onDone = () => {
       window.removeEventListener('keydown', keys, true);
       this.landing = null;
+      ended = true;
       if (orbit) {
         this.scene.remove(orbit.mesh);
         orbit.dispose();
@@ -2321,6 +2342,7 @@ export class Game {
       this.terrainR.group.visible = true;
       this.rocks.group.visible = true;
       this.far?.setNearRadius(this.q.drawDistance - 250);
+      if (this.detailW0 >= 0) this.terrainR.uniforms.uDetRect.value.w = this.detailW0;
       this.camera.near = 0.1;
       this.camera.far = 60000;
       this.rover.object.visible = true;
@@ -2358,6 +2380,7 @@ export class Game {
       this.terrainR.group.visible = true;
       this.rocks.group.visible = true;
       this.far?.setNearRadius(this.q.drawDistance - 250);
+      if (this.detailW0 >= 0) this.terrainR.uniforms.uDetRect.value.w = this.detailW0;
       this.sky?.group.scale.setScalar(1);
       const cel2 = (this.sky as unknown as { celestial?: THREE.Object3D } | null)?.celestial;
       if (cel2) cel2.visible = true;

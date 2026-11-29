@@ -521,7 +521,7 @@ function setupMenu(game: Game): void {
     // The mission briefing waits until the LM is down (it would pause the descent).
     watchingLanding = true;
     await play();
-    if (await game.startLanding()) landBtn.classList.add('hidden');
+    if (game.startLanding()) landBtn.classList.add('hidden');
     else watchingLanding = false;
   });
   game.onLandingDone = () => {

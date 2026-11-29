@@ -141,6 +141,10 @@ export class Landing {
   private chasing = false;
   snap = true;
   onDone?: () => void;
+  /** What the view is about (the terrain is built round it). */
+  get focus(): THREE.Vector3 {
+    return this.lm.position;
+  }
   private pchip: (t: number) => number;
   private range: (t: number) => number;
   private T_CONTACT: number;
@@ -164,6 +168,8 @@ export class Landing {
       uniforms: this.dustU,
       transparent: true,
       depthWrite: false,
+      // Sunlit dust only adds light (a grey alpha veil darkened the ground).
+      blending: THREE.AdditiveBlending,
       vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
       fragmentShader: /* glsl */ `
         varying vec3 vW; uniform float uTime, uAmt; uniform vec3 uCenter;
@@ -177,12 +183,17 @@ export class Landing {
           // A thin translucent sheet streaming outward fast: soft, wandering streaks (the
           // flow is turbulent - they bend and break), over a general haze.
           float warp = 1.6 * (hn(vec2(r * 0.07, a * 3.0 + 1.0)) - 0.5) + 0.8 * (hn(vec2(r * 0.25, a * 9.0)) - 0.5);
-          float u = a * 14.0 + warp * 4.0;
+          float u = a * 9.0 + warp * 5.0;
           float s = hn(vec2(u, r * 0.05 - uTime * 2.2)) * 0.55 + hn(vec2(u * 2.7 + 5.0, r * 0.14 - uTime * 4.5)) * 0.45;
-          float streak = smoothstep(0.3, 0.9, s);
+          float streak = s * s;
           float haze = 0.35 + 0.65 * hn(vec2(a * 5.0 + 9.0, r * 0.03 - uTime * 1.2));
-          float dens = mix(haze, streak, 0.55) * smoothstep(1.5, 7.0, r) * (1.0 - smoothstep(12.0, 18.0 + 45.0 * uAmt, r));
-          gl_FragColor = vec4(vec3(0.62, 0.6, 0.57), dens * uAmt * 0.8);
+          // Ragged outer edge (jets reach out unevenly), the haze thin between the jets.
+          float reach = (14.0 + 34.0 * uAmt) * (0.6 + 0.8 * hn(vec2(a * 2.5 + 4.0, uTime * 0.2)));
+          float dens = mix(haze * 0.4, streak, 0.7) * smoothstep(1.5, 7.0, r) * (1.0 - smoothstep(reach * 0.4, reach, r));
+          // Sunlit fine grains, forward-scattering: lighter than the soil, never a dark veil.
+          gl_FragColor = vec4(vec3(1.0, 0.98, 0.94) * dens * uAmt * 0.03, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
         }`,
     });
     this.dust = new THREE.Mesh(new THREE.CircleGeometry(160, 96).rotateX(-Math.PI / 2), mat);
@@ -212,6 +223,7 @@ export class Landing {
       uniforms: this.dustU,
       transparent: true,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       vertexShader: 'varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: /* glsl */ `
@@ -222,17 +234,25 @@ export class Landing {
           return mix(mix(H(vec2(0,0)), H(vec2(1,0)), f.x), mix(H(vec2(0,1)), H(vec2(1,1)), f.x), f.y); }
         void main() {
           float a = atan(vL.z, vL.x), r = length(vL.xz);
-          float streak = hn(vec2(a * 16.0, r * 0.08 - uTime * 2.5)) * 0.6 + hn(vec2(a * 41.0 + 3.0, r * 0.2 - uTime * 5.0)) * 0.4;
-          float d = smoothstep(0.2, 0.8, streak) * (1.0 - smoothstep(0.3, 1.0, (vL.y + 1.5) / 4.6)) * smoothstep(3.0, 7.0, r) * (1.0 - smoothstep(14.0, 20.0 + 15.0 * uAmt, r));
+          // Turbulent: the jets bend and break, a haze between them - not a ruled sunburst.
+          float warp = (hn(vec2(r * 0.09, a * 3.0 + uTime * 0.3)) - 0.5) * 2.2 + (hn(vec2(r * 0.3 + 5.0, a * 7.0)) - 0.5) * 0.8;
+          float aa = a + warp * 0.12;
+          float streak = hn(vec2(aa * 9.0, r * 0.06 - uTime * 2.5)) * 0.55 + hn(vec2(aa * 23.0 + 3.0, r * 0.15 - uTime * 4.0)) * 0.45;
+          float haze = hn(vec2(a * 4.0 + 11.0, r * 0.05 - uTime * 1.3));
+          float d = mix(0.35 * haze, streak * streak, 0.6) * (1.0 - smoothstep(0.3, 1.0, (vL.y + 1.5) / 4.6)) * smoothstep(3.0, 7.0, r) * (1.0 - smoothstep(8.0, 16.0 + 10.0 * uAmt + 4.0 * (hn(vec2(a * 3.0, 2.0)) - 0.5), r));
           // Fine grains in full sunlight, forward-scattering: brighter than the soil.
-          gl_FragColor = vec4(vec3(1.0, 0.98, 0.94) * 1.6, clamp(d * uAmt * 0.85, 0.0, 0.8));
+          gl_FragColor = vec4(vec3(1.0, 0.98, 0.94) * clamp(d * uAmt * 0.06, 0.0, 0.06), 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }`,
     });
     // The sheet hugs ground that the coarse distant terrain mesh can cover: drawn last,
     // over it (it is the nearest thing between the LM and the camera at its base anyway).
-    skirtMat.depthTest = false;
+    // Depth-tested (the LM in front hides it), pulled toward the camera by a polygon
+    // offset so the coarse distant ground mesh does not swallow it.
+    skirtMat.polygonOffset = true;
+    skirtMat.polygonOffsetFactor = -2;
+    skirtMat.polygonOffsetUnits = -60;
     const sk = new THREE.Mesh(skirt, skirtMat);
     sk.renderOrder = 4;
     sk.frustumCulled = false;
@@ -309,6 +329,8 @@ export class Landing {
     this.overlay.append(this.windowSvg, this.tele, this.caption, hint);
     document.body.appendChild(this.overlay);
     this.showCaption(t(prof.startKey), 6);
+    // In place from the first frame (not parked at the site until the first update).
+    this.update(0);
   }
 
   /** The descent engine as heard in the cabin: a low rumble through the structure. */
