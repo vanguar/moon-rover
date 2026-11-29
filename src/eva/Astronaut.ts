@@ -63,6 +63,22 @@ const mir = (p: V3): V3 => [-p[0], p[1], p[2]];
 /** Palm centre from the wrist joint (rest pose), and straight down. */
 const GRIP = new THREE.Vector3(0, -0.115, 0.004);
 const DOWN = new THREE.Vector3(0, -1, 0);
+/** a - b wrapped to (-pi, pi]. */
+const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+
+interface Foot {
+  side: number;
+  at: THREE.Vector3;
+  yaw: number;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  fromYaw: number;
+  toYaw: number;
+  s: number;
+  swing: boolean;
+  react: boolean;
+  init: boolean;
+}
 
 // ------------------------------------------------------------------ suit surface (SDF)
 function smin(a: number, b: number, k: number): number {
@@ -239,7 +255,6 @@ export class Astronaut {
 
   private bones: THREE.Bone[] = [];
   private gaitPhase = 0;
-  private lastHalf = 0;
   private bob = 0;
   private lean = 0;
   private acc = 0;
@@ -259,6 +274,20 @@ export class Astronaut {
   private bend = { value: new THREE.Vector4() };
   private bend2 = { value: new THREE.Vector4() };
   private mesh: THREE.SkinnedMesh;
+  private leanV = 0;
+  private arm = 0;
+  private armV = 0;
+  private lope = 0;
+  private stepLen = 0.4;
+  private wasAir = false;
+  /**
+   * Feet: where each one stands (world, sole on the ground) and its yaw; while it swings,
+   * from where to where. side +1 left, -1 right.
+   */
+  private feet: Foot[] = [1, -1].map((side) => ({
+    side, at: new THREE.Vector3(), yaw: 0, from: new THREE.Vector3(), to: new THREE.Vector3(),
+    fromYaw: 0, toYaw: 0, s: 1, swing: false, react: false, init: false,
+  }));
   /** Finger joints of each hand (base, middle × 4 fingers, then the thumb); s: +1 left. */
   private hands: { s: number; j: THREE.Object3D[] }[] = [];
   private materials: THREE.Material[] = [];
@@ -620,6 +649,204 @@ if (uFolds > 0.5) {
     this.prevAlong = along;
     this.animate(dt, along);
     this.sync();
+    this.legs(dt, along);
+  }
+
+  /**
+   * Legs: planted feet and inverse kinematics, as legged robots and game characters are
+   * animated - a foot on the ground does not move; a swinging foot flies on an arc to the
+   * place the step planner chose; hip-knee-ankle are solved to reach it.
+   *  - Moving: the gait phase sets when each foot lifts and lands (stance 60 % of the cycle
+   *    walking, 30 % loping - both feet are off the ground in the float). The landing spot
+   *    is where the body will be at touchdown plus half the stance travel, 14 cm aside.
+   *  - Standing, shuffling round, stopping: reactive steps - a foot steps when it is left
+   *    more than ~15 cm from under its hip or twisted more than ~20° from the heading, one
+   *    foot at a time (balance by stepping, as a robot steps to its capture point).
+   * The pelvis drops when a foot is lower than the leg reaches; a planted sole lies on the
+   * slope; footprints are left where the soles actually come down.
+   */
+  private legs(dt: number, along: number): void {
+    const [pelvis, , , , , , , , , hipL, knL, anL, hipR, knR, anR] = this.bones;
+    const v = Math.abs(along);
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    const lx = Math.cos(this.yaw), lz = -Math.sin(this.yaw); // the body's +x (left) in the world
+    const nominal = (side: number, out: THREE.Vector3, ahead = 0) =>
+      out.set(this.pos.x + lx * side * 0.14 + fx * ahead, 0, this.pos.z + lz * side * 0.14 + fz * ahead);
+    const plant = (f: Foot, emit: boolean) => {
+      f.at.copy(f.to);
+      f.at.y = this.ground(f.at.x, f.at.z);
+      f.yaw = f.toYaw;
+      f.swing = false;
+      f.react = false;
+      f.s = 1;
+      if (emit) this.onStep?.(f.at.x, f.at.z, f.yaw, Math.max(v, 0.2), f.side);
+    };
+    for (const f of this.feet) {
+      if (!f.init) {
+        nominal(f.side, f.at);
+        f.at.y = this.ground(f.at.x, f.at.z);
+        f.yaw = this.yaw;
+        f.init = true;
+      }
+    }
+    if (!this.onGround) {
+      // In the air: the tucked legs of animate(); the feet go with the body and are set
+      // down where they are at the landing.
+      for (const f of this.feet) {
+        nominal(f.side, f.to, 0.05);
+        f.toYaw = this.yaw;
+        f.swing = false;
+      }
+      this.wasAir = true;
+      return;
+    }
+    if (this.wasAir) {
+      this.wasAir = false;
+      for (const f of this.feet) plant(f, false);
+    }
+    const phaseMode = v > 0.12;
+    const swingFrac = 0.4 + 0.3 * this.lope;
+    const cycleT = (2 * this.stepLen) / Math.max(v, 0.15);
+    for (const f of this.feet) {
+      if (phaseMode && !f.react) {
+        // Left lands at phase 0, right half a cycle later.
+        const u = (((this.gaitPhase + (f.side > 0 ? 0 : 0.5)) % 1) + 1) % 1;
+        const inSwing = u >= 1 - swingFrac;
+        if (inSwing && !f.swing) {
+          f.swing = true;
+          f.from.copy(f.at);
+          f.fromYaw = f.yaw;
+          const tLand = (1 - u) * cycleT, stanceT = (1 - swingFrac) * cycleT;
+          nominal(f.side, f.to, along * (tLand + stanceT * 0.5));
+          f.toYaw = this.yaw + this.omega * (tLand + stanceT * 0.5);
+        }
+        if (f.swing) {
+          if (inSwing) f.s = (u - (1 - swingFrac)) / swingFrac;
+          else plant(f, true);
+        }
+      }
+      if (f.react) {
+        f.s += dt / 0.42;
+        if (f.s >= 1) plant(f, true);
+      }
+    }
+    if (!phaseMode) {
+      // A swing begun at walking pace ends as a reactive step; then step to rebalance.
+      for (const f of this.feet) if (f.swing && !f.react) f.react = true;
+      if (!this.feet.some((f) => f.swing)) {
+        let worst: Foot | null = null, worstE = 0;
+        const nm = new THREE.Vector3();
+        for (const f of this.feet) {
+          nominal(f.side, nm);
+          const e = Math.hypot(f.at.x - nm.x, f.at.z - nm.z) / 0.15 + Math.abs(angleDiff(f.yaw, this.yaw)) / 0.35;
+          if (e > worstE) {
+            worstE = e;
+            worst = f;
+          }
+        }
+        if (worst && worstE > 1) {
+          worst.swing = true;
+          worst.react = true;
+          worst.s = 0;
+          worst.from.copy(worst.at);
+          worst.fromYaw = worst.yaw;
+          nominal(worst.side, worst.to);
+          worst.toYaw = this.yaw;
+        }
+      }
+    }
+    // Where each sole is now.
+    const lift = 0.05 + 0.09 * this.lope;
+    const foot = this.feet.map((f) => {
+      if (!f.swing) return { p: f.at.clone(), yaw: f.yaw, pitch: 0 };
+      const s = THREE.MathUtils.clamp(f.s, 0, 1), e = s * s * (3 - 2 * s);
+      const p = f.from.clone().lerp(f.to, e);
+      const gy = this.ground(p.x, p.z);
+      p.y = Math.max(THREE.MathUtils.lerp(f.from.y, this.ground(f.to.x, f.to.z), e), gy) + lift * Math.sin(Math.PI * s);
+      // Toe off, then the sole levels out for the landing.
+      return { p, yaw: f.fromYaw + angleDiff(f.toYaw, f.fromYaw) * e, pitch: 0.35 * Math.sin(Math.PI * Math.min(1, s * 1.6)) * (1 - s) };
+    });
+    // Drop the pelvis when a foot is lower than the leg reaches (stepping down, a slope).
+    this.object.updateMatrixWorld(true);
+    const reach = 0.82;
+    let drop = 0;
+    const hp = new THREE.Vector3(), tp = new THREE.Vector3();
+    for (const [k, hip] of [[0, hipL], [1, hipR]] as const) {
+      hip.getWorldPosition(hp);
+      tp.copy(foot[k].p).setY(foot[k].p.y + 0.1);
+      drop = Math.max(drop, hp.distanceTo(tp) - reach);
+    }
+    if (drop > 0) {
+      pelvis.position.y -= Math.min(drop, 0.25);
+      this.object.updateMatrixWorld(true);
+    }
+    const fwdW = new THREE.Vector3(fx, 0, fz), leftW = new THREE.Vector3(lx, 0, lz), up = new THREE.Vector3(0, 1, 0);
+    for (const [k, hip, knee, ankle] of [[0, hipL, knL, anL], [1, hipR, knR, anR]] as const) {
+      const f = foot[k];
+      // Knee forward and a little out.
+      const pole = fwdW.clone().addScaledVector(leftW, (k ? -1 : 1) * 0.15);
+      this.ik2(hip, knee, ankle, f.p.clone().setY(f.p.y + 0.1), pole);
+      // The sole: on the ground's slope when planted, turned to its own yaw.
+      const n = this.feet[k].swing ? up : this.groundNormal(f.p.x, f.p.z);
+      const want = new THREE.Quaternion().setFromUnitVectors(up, n)
+        .multiply(new THREE.Quaternion().setFromAxisAngle(up, f.yaw))
+        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), f.pitch));
+      ankle.quaternion.copy(knee.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(want));
+      ankle.updateMatrixWorld(true);
+    }
+    // Cloth folds at the knees and hips follow the solved legs.
+    const b = this.bend.value, b2 = this.bend2.value;
+    b.z = THREE.MathUtils.clamp(this.flex(hipL, knL, anL) / 0.9, 0, 1);
+    b.w = THREE.MathUtils.clamp(this.flex(hipR, knR, anR) / 0.9, 0, 1);
+    b2.x = THREE.MathUtils.clamp(this.hipFlex(hipL, knL) / 0.7, 0, 1);
+    b2.y = THREE.MathUtils.clamp(this.hipFlex(hipR, knR) / 0.7, 0, 1);
+  }
+
+  /** Bend at the middle joint of a chain, rad. */
+  private flex(a: THREE.Bone, b: THREE.Bone, c: THREE.Bone): number {
+    const pa = a.getWorldPosition(new THREE.Vector3()), pb = b.getWorldPosition(new THREE.Vector3()), pc = c.getWorldPosition(new THREE.Vector3());
+    return pb.clone().sub(pa).angleTo(pc.sub(pb));
+  }
+
+  /** Thigh angle from the vertical, rad. */
+  private hipFlex(hip: THREE.Bone, knee: THREE.Bone): number {
+    const h = hip.getWorldPosition(new THREE.Vector3());
+    return knee.getWorldPosition(new THREE.Vector3()).sub(h).angleTo(new THREE.Vector3(0, -1, 0));
+  }
+
+  private groundNormal(x: number, z: number): THREE.Vector3 {
+    const e = 0.15;
+    const dx = this.ground(x + e, z) - this.ground(x - e, z), dz = this.ground(x, z + e) - this.ground(x, z - e);
+    const n = new THREE.Vector3(-dx / (2 * e), 1, -dz / (2 * e)).normalize();
+    // A sole does not follow a pebble's edge: the tilt is limited to ~20°.
+    if (n.y < 0.94) {
+      const hz = Math.hypot(n.x, n.z), k = Math.sqrt(1 - 0.94 * 0.94) / hz;
+      n.set(n.x * k, 0.94, n.z * k);
+    }
+    return n;
+  }
+
+  /** Two-bone IK (hip-knee-ankle): the end joint to `target`, the knee toward `pole` (world). */
+  private ik2(a: THREE.Bone, b: THREE.Bone, c: THREE.Bone, target: THREE.Vector3, pole: THREE.Vector3): void {
+    const d1 = b.position.clone(), d2 = c.position.clone();
+    const l1 = d1.length(), l2 = d2.length();
+    a.quaternion.identity();
+    a.updateWorldMatrix(true, false);
+    const S = a.getWorldPosition(new THREE.Vector3());
+    const D = target.clone().sub(S);
+    const dist = THREE.MathUtils.clamp(D.length(), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-3);
+    const u = D.normalize();
+    const pv = pole.clone().addScaledVector(u, -pole.dot(u));
+    if (pv.lengthSq() < 1e-6) pv.set(0, 0, 1);
+    pv.normalize();
+    const ca = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, l1 * l1 - ca * ca));
+    const E = S.clone().addScaledVector(u, ca).addScaledVector(pv, h), T = S.clone().addScaledVector(u, dist);
+    const pq = a.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+    a.quaternion.setFromUnitVectors(d1.normalize(), E.clone().sub(S).normalize().applyQuaternion(pq));
+    a.updateWorldMatrix(false, false);
+    const aq = a.getWorldQuaternion(new THREE.Quaternion()).invert();
+    b.quaternion.setFromUnitVectors(d2.normalize(), T.clone().sub(E).normalize().applyQuaternion(aq));
+    b.updateWorldMatrix(false, true);
   }
 
   /**
@@ -642,14 +869,8 @@ if (uFolds > 0.5) {
     else this.gaitPhase += (Math.round(this.gaitPhase * 2) / 2 - this.gaitPhase) * Math.min(1, dt * 4);
     const ph = this.gaitPhase * Math.PI * 2;
     const amp = Math.max(Math.min(1, v / 0.35), shuffle * 0.35);
-    // A foot comes down at the start of each step.
-    const half = Math.floor(this.gaitPhase * 2);
-    if (half !== this.lastHalf && this.onGround && (v > 0.05 || shuffle > 0.05)) {
-      const side = half % 2 === 0 ? 1 : -1;
-      const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
-      this.onStep?.(this.pos.x - fz * side * 0.14 + fx * 0.12, this.pos.z + fx * side * 0.14 + fz * 0.12, this.yaw, Math.max(v, 0.2), side);
-    }
-    this.lastHalf = half;
+    this.lope = lope;
+    this.stepLen = stepLen;
     // Vertical motion of the body: a ballistic float at the end of each lope step,
     // t_f = FLIGHT·L/v, apex g·t_f²/8; the stance leg flexes under the weight.
     const stepT = (this.gaitPhase * 2) % 1;
@@ -675,13 +896,17 @@ if (uFolds > 0.5) {
     // Balance: the body leans by atan(a/g) (forward to speed up, back to stop), plus a
     // slight standing stoop against the PLSS; it banks into a turn by atan(v·ω/g).
     const targetLean = 0.06 + Math.atan(THREE.MathUtils.clamp(this.acc, -1.2, 1.2) / G) + 0.06 * Math.min(1, v / VMAX) + 0.6 * this.squat;
-    this.lean += (targetLean - this.lean) * Math.min(1, dt * 4);
+    // A sprung balance (omega ~5.5 rad/s, damping ~0.6): it overshoots a little and settles,
+    // as a body catching its balance does - not a smooth glide to the new angle.
+    this.leanV += (30 * (targetLean - this.lean) - 2 * 0.6 * Math.sqrt(30) * this.leanV) * dt;
+    this.lean += this.leanV * dt;
     const targetBank = this.onGround ? Math.atan((v * this.omega) / G) * 0.8 : this.bank;
     this.bank += (THREE.MathUtils.clamp(targetBank, -0.35, 0.35) - this.bank) * Math.min(1, dt * 5);
     const [pelvis, spine, , shL, elL, , shR, elR, , hipL, knL, anL, hipR, knR, anR] = this.bones;
     pelvis.position.y = J.pelvis[1] + this.bob - this.squat + breath * 0.5;
     pelvis.rotation.set(this.lean, 0, -this.bank + sway);
-    spine.rotation.set(breath * 0.8, 0.05 * Math.sin(ph) * amp, -sway * 0.6);
+    // The shoulders counter-rotate against the hips each step and lead into a turn.
+    spine.rotation.set(breath * 0.8, 0.05 * Math.sin(ph) * amp + THREE.MathUtils.clamp(this.omega * 0.12, -0.15, 0.15), -sway * 0.6);
     const air = !this.onGround;
     const hipA = (0.2 + 0.25 * lope) * amp, kneeA = (0.3 + 0.5 * lope) * amp;
     // The skip: the trailing leg follows ~0.35 of a cycle after the lead (not half).
@@ -693,15 +918,22 @@ if (uFolds > 0.5) {
       // The leg leans back with the body so the feet stay under the centre of mass;
       // it stays vertical under a banked or swaying pelvis.
       hip.rotation.x = air ? -0.3 - 0.4 * Math.max(0, -this.squatV) : -sw * hipA - 0.05 - this.lean * 0.9 - sq * 0.5;
+      // (The leg IK leaves twists in y/z: cleared, the in-air pose is set by angles.)
+      hip.rotation.y = 0;
       hip.rotation.z = this.bank - sway;
+      knee.rotation.y = knee.rotation.z = ankle.rotation.y = ankle.rotation.z = 0;
       knee.rotation.x = air ? 0.55 : 0.1 + kneeA * Math.max(0, Math.cos(p - 0.6)) + 0.08 * amp + sq;
       ankle.rotation.x = air ? -0.15 : -hip.rotation.x - knee.rotation.x - this.lean;
     }
     // Arms: held out and bent by the pressurised suit; running, the forearms come up and
     // forward for balance; a small counter-swing; raised a little in the air.
     const arms: [THREE.Bone, THREE.Bone, number][] = [[shL, elL, 0], [shR, elR, Math.PI]];
+    // The arms (~7 kg each with the sleeve) lag behind the body's changes of speed and swing
+    // on after a stop: a lightly damped pendulum on the shoulder.
+    this.armV += (-25 * this.arm - 2 * 0.35 * 5 * this.armV - this.acc * 2.2) * dt;
+    this.arm = THREE.MathUtils.clamp(this.arm + this.armV * dt, -0.5, 0.5);
     for (const [sh, el, off] of arms) {
-      sh.rotation.x = -0.12 * Math.sin(ph + off + Math.PI) * amp - 0.15 - 0.2 * lope - (air ? 0.25 : 0);
+      sh.rotation.x = -0.12 * Math.sin(ph + off + Math.PI) * amp - 0.15 - 0.2 * lope - (air ? 0.25 : 0) + this.arm;
       el.rotation.x = -0.45 - 0.45 * lope - 0.15 * skip - 0.3 * this.squat;
     }
     // Cloth folds follow the joints.
