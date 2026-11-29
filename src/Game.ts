@@ -160,6 +160,8 @@ export class Game {
   private wallWarnAt = 0;
   /** The astronauts seated on the LRV. */
   private crew: { a: Astronaut; holder: THREE.Group; cdr: boolean }[] = [];
+  private tmpGrip = new THREE.Vector3();
+  private tmpUp = new THREE.Vector3();
   private startedResolve!: () => void;
   private started = new Promise<void>((r) => (this.startedResolve = r));
   /** The landing being watched (Apollo 15), or null. */
@@ -1980,6 +1982,13 @@ export class Game {
     // Crew: the commander is out on foot during an EVA; from the cabin view his own
     // body is not drawn (the eye is in his helmet).
     for (const c of this.crew) c.holder.visible = c.cdr ? !this.eva && this.cameraMode !== 'cabin' : true;
+    // The commander's right hand stays on the T-handle as it is pushed over.
+    const grip = this.rover?.model.handGrip;
+    for (const c of this.crew) {
+      if (!c.cdr || !c.holder.visible || !grip) continue;
+      grip.updateWorldMatrix(true, false);
+      c.a.holdControl(grip.getWorldPosition(this.tmpGrip), this.tmpUp.set(0, 1, 0).applyQuaternion(this.rover.object.quaternion));
+    }
     if (this.landing) {
       this.landing.camera(this.camera, dt);
       // From altitude the ground is farther than the sky sphere (~9 km): enlarge the sky

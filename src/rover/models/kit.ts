@@ -38,6 +38,8 @@ export interface RoverModel {
   cockpitAnchor: THREE.Object3D;
   lights: THREE.SpotLight[];
   panel?: InstrumentPanel;
+  /** LRV: where the commander's palm rests on the T-handle hand controller (moves with it). */
+  handGrip?: THREE.Object3D;
   setHeadlights(on: boolean): void;
   setSteering(a: number): void;
   animate(s: RoverAnimState): void;

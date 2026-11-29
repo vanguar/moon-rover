@@ -179,6 +179,9 @@ export function buildLrvModel(): RoverModel {
   add(new THREE.CylinderGeometry(0.014, 0.014, 0.2), black, 0, 0.1, 0, stick);
   const tbar = add(new THREE.CylinderGeometry(0.016, 0.016, 0.14), black, 0, 0.2, 0, stick);
   tbar.rotation.z = Math.PI / 2;
+  const handGrip = new THREE.Object3D();
+  handGrip.position.set(0, 0.24, -0.012);
+  stick.add(handGrip);
 
   // ---- Control & Display Console on its post, angled toward the crew.
   tube(V(0, -0.08, 0.6), V(0, 0.72, 0.52), 0.025, alu);
@@ -304,6 +307,7 @@ export function buildLrvModel(): RoverModel {
     cockpitAnchor,
     lights,
     panel,
+    handGrip,
     setHeadlights(on: boolean) {
       for (const l of lights) l.intensity = on ? 140 : 0;
       lampMat.emissiveIntensity = on ? 6 : 0;

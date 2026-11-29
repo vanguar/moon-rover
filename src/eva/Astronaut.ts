@@ -60,6 +60,9 @@ const J = {
 } as const;
 type V3 = readonly [number, number, number];
 const mir = (p: V3): V3 => [-p[0], p[1], p[2]];
+/** Palm centre from the wrist joint (rest pose), and straight down. */
+const GRIP = new THREE.Vector3(0, -0.115, 0.004);
+const DOWN = new THREE.Vector3(0, -1, 0);
 
 // ------------------------------------------------------------------ suit surface (SDF)
 function smin(a: number, b: number, k: number): number {
@@ -256,6 +259,8 @@ export class Astronaut {
   private bend = { value: new THREE.Vector4() };
   private bend2 = { value: new THREE.Vector4() };
   private mesh: THREE.SkinnedMesh;
+  /** Finger joints of each hand (base, middle × 4 fingers, then the thumb); s: +1 left. */
+  private hands: { s: number; j: THREE.Object3D[] }[] = [];
   private materials: THREE.Material[] = [];
   /**
    * The gold visor mirrors the real surroundings (as in the famous visor reflections
@@ -483,15 +488,44 @@ if (uFolds > 0.5) {
     for (const [cx, m, cy] of [[0.17, red, 1.4], [0.17, blue, 1.32], [-0.17, red, 1.4], [-0.17, blue, 1.32]] as const) {
       add(new THREE.CylinderGeometry(0.024, 0.024, 0.05, 12), m, spine, [cx, cy, 0.19], J.spine).rotation.x = Math.PI / 2;
     }
-    // Gloves: wrist disconnect ring, gauntlet, hand with the thumb apart, blue fingertips.
+    // Gloves (A7L-B EV glove): wrist disconnect ring, gauntlet, a flat palm and pressurised
+    // fingers in two segments with the blue silicone fingertips, the thumb apart. The
+    // palm faces the body's midline in the rest pose; the fingers curl towards it.
     for (const [wr, at] of [[wrL, J.wrist], [wrR, mir(J.wrist)]] as const) {
+      const s = Math.sign(at[0]);
       add(new THREE.CylinderGeometry(0.083, 0.083, 0.05, 18), metal, wr, [at[0], at[1] + 0.02, at[2]], at);
-      add(new THREE.CylinderGeometry(0.08, 0.072, 0.08, 16), glove, wr, [at[0], at[1] - 0.04, at[2]], at);
-      const palm = add(new THREE.SphereGeometry(1, 16, 12), glove, wr, [at[0], at[1] - 0.13, at[2] + 0.01], at);
-      palm.scale.set(0.052, 0.075, 0.04);
-      add(new THREE.SphereGeometry(1, 12, 8), tips, wr, [at[0], at[1] - 0.2, at[2] + 0.015], at).scale.set(0.046, 0.03, 0.036);
-      add(new THREE.SphereGeometry(1, 10, 8), glove, wr, [at[0] - Math.sign(at[0]) * 0.045, at[1] - 0.11, at[2] + 0.04], at).scale.set(0.018, 0.036, 0.018);
+      add(new THREE.CylinderGeometry(0.08, 0.066, 0.08, 16), glove, wr, [at[0], at[1] - 0.04, at[2]], at);
+      add(new THREE.SphereGeometry(1, 16, 12), glove, wr, [at[0], at[1] - 0.115, at[2] + 0.004], at).scale.set(0.03, 0.058, 0.05);
+      const hand: THREE.Object3D[] = [];
+      const seg = (r: number, len: number) => new THREE.CapsuleGeometry(r, len, 3, 8).translate(0, -len / 2 - r * 0.5, 0);
+      for (const [k, fz] of [[0, 0.034], [1, 0.012], [2, -0.01], [3, -0.03]] as const) {
+        const len = [0.04, 0.045, 0.042, 0.034][k];
+        const base = new THREE.Object3D();
+        base.position.set(0, -0.162 - (k === 0 || k === 3 ? -0.006 : 0), fz + 0.004);
+        wr.add(base);
+        const p1 = new THREE.Mesh(seg(0.0115, len), glove);
+        const mid = new THREE.Object3D();
+        mid.position.y = -len - 0.006;
+        const p2 = new THREE.Mesh(seg(0.0108, len * 0.7), tips);
+        base.add(p1, mid);
+        mid.add(p2);
+        for (const m of [p1, p2]) m.castShadow = m.receiveShadow = true;
+        hand.push(base, mid);
+      }
+      // Thumb: from the heel of the palm, forward and towards the palm side.
+      const tb = new THREE.Object3D();
+      tb.position.set(-s * 0.014, -0.095, 0.045);
+      tb.rotation.set(-0.55, 0, -s * 0.35);
+      wr.add(tb);
+      const t1 = new THREE.Mesh(seg(0.0125, 0.035), glove), tm = new THREE.Object3D(), t2 = new THREE.Mesh(seg(0.0115, 0.026), tips);
+      tm.position.y = -0.042;
+      tb.add(t1, tm);
+      tm.add(t2);
+      for (const m of [t1, t2]) m.castShadow = m.receiveShadow = true;
+      hand.push(tb, tm);
+      this.hands.push({ s, j: hand });
     }
+    this.curl(0.45, 0.45);
     // Overshoe soles: light-blue ribbed silicone, 33.6 × 15.2 cm, 8 ribs.
     for (const [an, at] of [[anL, J.ankle], [anR, mir(J.ankle)]] as const) {
       add(new THREE.BoxGeometry(0.152, 0.022, 0.336), sole, an, [at[0], 0.011, 0.045], at);
@@ -684,11 +718,13 @@ if (uFolds > 0.5) {
 
   /**
    * Seated on the LRV (local to its seat): thighs forward on the seat webbing, shins down
-   * to the footrest, leaning back a little against the backrest, hands on the thighs - the
-   * right hand of the commander on the T-handle controller. Static: no gait update.
+   * to the footrest, leaning back a little against the backrest, the forearms resting on
+   * the thighs with the hands palm-down near the knees, elbows out (the pressurised suit
+   * keeps them from the body). The commander's right hand is put on the T-handle hand
+   * controller each frame by `holdControl`. No gait update.
    */
   seat(commander: boolean): void {
-    const [pelvis, spine, head, shL, elL, , shR, elR, , hipL, knL, anL, hipR, knR, anR] = this.bones;
+    const [pelvis, spine, head, , , wrL, , , wrR, hipL, knL, anL, hipR, knR, anR] = this.bones;
     pelvis.position.y = J.pelvis[1];
     pelvis.rotation.set(-0.18, 0, 0);
     spine.rotation.set(0.1, 0, 0);
@@ -698,15 +734,92 @@ if (uFolds > 0.5) {
       knee.rotation.x = 1.05;
       ankle.rotation.x = 0.2;
     }
-    shL.rotation.set(-0.75, 0, 0.12);
-    elL.rotation.x = -0.9;
-    shR.rotation.set(commander ? -0.95 : -0.75, 0, commander ? 0.32 : -0.12);
-    elR.rotation.x = commander ? -0.7 : -0.9;
-    this.bend.value.set(0.7, 0.7, 1, 1);
-    this.bend2.value.set(1, 1, 0.3, 0);
     this.object.position.set(0, 0, 0);
     this.object.rotation.set(0, 0, 0);
+    this.object.updateMatrixWorld(true);
+    // Each hand on its thigh, a little past the middle, palm down; the fingers drape.
+    for (const [side, hip, knee, f, dx] of [[0, hipL, knL, commander ? 0.6 : 0.66, 0.0], [1, hipR, knR, commander ? 0.62 : 0.56, -0.01]] as const) {
+      const h = hip.getWorldPosition(new THREE.Vector3()), k = knee.getWorldPosition(new THREE.Vector3());
+      const p = this.object.worldToLocal(h.lerp(k, f)).add(new THREE.Vector3(dx, 0.155, 0));
+      this.reach(side, this.object.localToWorld(p), DOWN);
+      (side ? wrR : wrL).rotation.set(0.12, 0, 0);
+    }
+    this.curl(0.4, 0.4);
+    this.bend.value.z = this.bend.value.w = 1;
+    this.bend2.value.set(1, 1, 0.3, 0);
     this.footY.value = -10;
+  }
+
+  /**
+   * The commander's right hand round the T-handle (world point of the grip, the rover's
+   * up): palm on top of the handle, fingers closed round its front. Called every frame,
+   * so the hand follows the stick as it is pushed over.
+   */
+  holdControl(grip: THREE.Vector3, up: THREE.Vector3): void {
+    this.object.updateWorldMatrix(true, false);
+    const down = up.clone().negate().applyQuaternion(this.object.getWorldQuaternion(new THREE.Quaternion()).invert());
+    // The forearm lies along the armrest: the elbow hangs low, under the shoulder.
+    this.reach(1, grip, down, -4);
+    this.bones[8].rotation.set(0.15, 0, 0);
+    this.curl(this.curlL, 1.25);
+  }
+
+  private curlL = 0.45;
+
+  /** Curl of the fingers (0 straight … ~1.3 a closed grip), left and right hands. */
+  private curl(l: number, r: number): void {
+    this.curlL = l;
+    for (const h of this.hands) {
+      const c = h.s > 0 ? l : r;
+      for (let k = 0; k < 8; k += 2) {
+        h.j[k].rotation.z = -h.s * c * (0.85 + k * 0.03);
+        h.j[k + 1].rotation.z = -h.s * c * 1.05;
+      }
+      h.j[9].rotation.z = -h.s * c * 0.5;
+    }
+  }
+
+  /**
+   * Two-bone IK: the palm of arm `side` (0 left, 1 right) to the world point `target`,
+   * the elbow out and back (as the suit holds it), the forearm turned so the palm faces
+   * `palm` (a direction local to the astronaut).
+   */
+  private reach(side: number, target: THREE.Vector3, palm: THREE.Vector3, poleUp = -0.25): void {
+    const sh = this.bones[side ? 6 : 3], el = this.bones[side ? 7 : 4], wr = this.bones[side ? 8 : 5];
+    const s = side ? -1 : 1;
+    wr.quaternion.identity();
+    const q = this.object.getWorldQuaternion(new THREE.Quaternion());
+    const d1 = el.position.clone(), g = wr.position.clone().add(GRIP);
+    const l1 = d1.length(), l2 = g.length();
+    sh.updateWorldMatrix(true, false);
+    const S = sh.getWorldPosition(new THREE.Vector3());
+    const D = target.clone().sub(S);
+    const dist = THREE.MathUtils.clamp(D.length(), Math.abs(l1 - l2) + 1e-3, l1 + l2 - 1e-3);
+    const u = D.normalize();
+    const pole = new THREE.Vector3(s * 0.75, poleUp, -0.5).applyQuaternion(q);
+    const v = pole.addScaledVector(u, -pole.dot(u)).normalize();
+    const a = (l1 * l1 - l2 * l2 + dist * dist) / (2 * dist), h = Math.sqrt(Math.max(0, l1 * l1 - a * a));
+    const E = S.clone().addScaledVector(u, a).addScaledVector(v, h), T = S.clone().addScaledVector(u, dist);
+    const pq = sh.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+    sh.quaternion.setFromUnitVectors(d1.normalize(), E.clone().sub(S).normalize().applyQuaternion(pq));
+    sh.updateWorldMatrix(false, false);
+    const sq = sh.getWorldQuaternion(new THREE.Quaternion()), sqi = sq.clone().invert();
+    const ax = T.clone().sub(E).normalize();
+    el.quaternion.setFromUnitVectors(g.normalize(), ax.clone().applyQuaternion(sqi));
+    // Pronation: turn the forearm about its own axis until the palm faces `palm`.
+    const n = new THREE.Vector3(-s, 0, 0).applyQuaternion(sq.clone().multiply(el.quaternion));
+    const want = palm.clone().applyQuaternion(q);
+    n.addScaledVector(ax, -n.dot(ax));
+    want.addScaledVector(ax, -want.dot(ax));
+    if (n.lengthSq() > 1e-8 && want.lengthSq() > 1e-8) {
+      const ang = Math.atan2(n.clone().cross(want).dot(ax), n.dot(want));
+      const tw = new THREE.Quaternion().setFromAxisAngle(ax, ang);
+      el.quaternion.copy(sqi.multiply(tw).multiply(sq).multiply(el.quaternion));
+    }
+    el.updateWorldMatrix(false, true);
+    // Cloth folds at the elbow follow its bend.
+    const flex = E.clone().sub(S).normalize().angleTo(ax);
+    this.bend.value.setComponent(side, THREE.MathUtils.clamp(flex / 1.1, 0, 1));
   }
 
   /** Seconds standing still (the camera may come round to the front). */
