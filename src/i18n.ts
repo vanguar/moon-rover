@@ -570,9 +570,39 @@ export function detectLang(): Lang {
 export function t(key: string): string {
   for (const variant of variants) {
     const v = DICTS[current][key + variant] ?? DICTS.en[key + variant];
-    if (v !== undefined) return v;
+    if (v !== undefined) return touch ? forTouch(v, key) : v;
   }
-  return DICTS[current][key] ?? DICTS.en[key] ?? key;
+  const v = DICTS[current][key] ?? DICTS.en[key] ?? key;
+  return touch ? forTouch(v, key) : v;
+}
+
+/**
+ * On a phone or tablet there is no keyboard: the key hints in the texts, "(F)", name the
+ * on-screen button with that icon instead (button tooltips just drop them).
+ */
+let touch = false;
+
+export function setTouch(on: boolean): void {
+  touch = on;
+}
+
+const TOUCH_KEYS: Record<Lang, Record<string, string>> = {
+  ru: { F: 'кнопка с фотоаппаратом', G: 'кнопка «A» с рулём', E: 'кнопка с человечком', M: 'кнопка с флажком', S: 'педаль «ТОРМОЗ»', T: 'кнопка с вертолётом' },
+  uk: { F: 'кнопка з фотоапаратом', G: 'кнопка «A» з кермом', E: 'кнопка з чоловічком', M: 'кнопка з прапорцем', S: 'педаль «ГАЛЬМО»', T: 'кнопка з гелікоптером' },
+  en: { F: 'camera button', G: '"A" wheel button', E: 'figure button', M: 'flag button', S: 'BRAKE pedal', T: 'helicopter button' },
+  de: { F: 'Kamera-Taste', G: 'Lenkrad-Taste „A“', E: 'Figur-Taste', M: 'Fahnen-Taste', S: 'BREMS-Pedal', T: 'Hubschrauber-Taste' },
+  ar: { F: 'زر الكاميرا', G: 'زر المقود A', E: 'زر الشخص', M: 'زر العلم', S: 'دواسة الفرامل', T: 'زر المروحية' },
+  zh: { F: '相机按钮', G: '方向盘“A”按钮', E: '小人按钮', M: '旗帜按钮', S: '刹车踏板', T: '直升机按钮' },
+};
+
+function forTouch(v: string, key: string): string {
+  if (!v.includes('(')) return v;
+  // Tooltips of the toolbar buttons ("bPhoto": "Photo (F)") and keyboard-only labels.
+  if (/^b[A-Z]/.test(key)) return v.replace(/\s*\((?:[A-Z0-9+−-]|Esc)\)/g, '');
+  return v.replace(/\s*\(([A-Z])\)/g, (_m, k: string) => {
+    const name = TOUCH_KEYS[current][k] ?? TOUCH_KEYS.en[k];
+    return name ? ` (${name})` : '';
+  });
 }
 
 export function lang(): Lang {

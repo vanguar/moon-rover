@@ -681,7 +681,7 @@ export class Game {
     el.innerHTML =
       `<b>${t('evaTitle')}</b><br>` +
       `${t('evaSpeed')} <b>${(a.speed * 3.6).toFixed(1)}</b> ${t('evaKmh')} · ${t('evaToRover')} <b>${d.toFixed(0)}</b> ${t('hM')} · O₂ <b>${fmtHM(this.o2)}</b>` +
-      `<div class="hk">${t(d < 4 ? 'evaKeysNear' : 'evaKeys')}</div>`;
+      `<div class="hk">${t((d < 4 ? 'evaKeysNear' : 'evaKeys') + (isMobile ? 'Touch' : ''))}</div>`;
   }
 
   /** Swap the rover in place (menu selection), keeping position and heading. */
@@ -1166,7 +1166,9 @@ export class Game {
     }
     if (this.eva) {
       const d = this.input.drive;
-      this.eva.update(dt, { fwd: d.throttle - d.brake, turn: d.steer, jump: d.handbrake });
+      // On a touch screen both pedals at once are the jump (there is no Space bar).
+      const both = isMobile && d.throttle > 0.5 && d.brake > 0.5;
+      this.eva.update(dt, { fwd: both ? 0 : d.throttle - d.brake, turn: d.steer, jump: d.handbrake || both });
       this.updateEvaHud();
     }
     rover.onContacts(this.physics.takeContacts());

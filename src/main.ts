@@ -4,7 +4,7 @@ import './ui/garage.css';
 import { autoQuality, isMobile, loadSettings, makeQuality, saveSettings, type QualityLevel } from './config';
 import { Game } from './Game';
 import type { WeatherMode } from './fx/MarsWeather';
-import { detectLang, LANGS, setLang, setVariant, t, type Lang } from './i18n';
+import { detectLang, LANGS, setLang, setTouch, setVariant, t, type Lang } from './i18n';
 import type { Action } from './input/Input';
 import { fetchBlob } from './net';
 import { loadNasaModel } from './rover/models/nasa';
@@ -119,6 +119,20 @@ const W = setWorld(settings.world);
 const SITE = setSite(new URLSearchParams(location.search).get('site') ?? settings.site[W.id]);
 document.body.classList.add(`world-${W.id}`);
 setVariant(W.id, SITE.id);
+setTouch(isMobile);
+// The touch help lists every toolbar button by its icon (photo, cameras, EVA, ...).
+for (const b of document.querySelectorAll<HTMLButtonElement>('#toolbar .tb:not(.zoom):not(.desk):not(.heli-only)')) {
+  const row = document.createElement('div');
+  row.className = 'krow';
+  for (const c of ['mars-only', 'moon-only']) if (b.classList.contains(c)) row.classList.add(c);
+  const icon = document.createElement('span');
+  icon.className = 'keys ticon';
+  icon.append(b.querySelector('svg')!.cloneNode(true));
+  const label = document.createElement('span');
+  label.dataset.i18n = b.dataset.i18nTitle!;
+  row.append(icon, label);
+  $('.tabpane[data-pane="tc"]').append(row);
+}
 setLang(settings.lang ?? detectLang());
 
 const loadBar = $<HTMLDivElement>('#load-bar');
