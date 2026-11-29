@@ -90,7 +90,7 @@ export class Physics {
     if (p.col <= n) return;
     const desc = this.R.ColliderDesc.heightfield(n, n, p.heights, { x: PATCH_SIZE, y: 1, z: PATCH_SIZE })
       .setTranslation(p.cx, 0, p.cz)
-      .setFriction(0.7)
+      .setFriction(1.0)
       .setRestitution(0.05);
     const next = this.world.createCollider(desc);
     if (this.patch) this.world.removeCollider(this.patch, false);

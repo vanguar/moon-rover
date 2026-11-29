@@ -23,7 +23,9 @@ export interface Knock {
 }
 
 const MOTOR_EFF = 0.75;
-const MU_REGOLITH = 0.7;
+// Set so the rovers climb what the real ones did (~25-30°): the solver on the uneven
+// heightfield delivers well under the nominal friction (with the old throttle-as-brake bug they slid at ~20°).
+const MU_REGOLITH = 1.0;
 
 // Collision groups: chassis and wheels don't collide with each other.
 const G_CHASSIS = 0x0002, G_WHEEL = 0x0004;
@@ -165,8 +167,10 @@ export class Rover {
     this.springK = perWheel / (0.4 * spec.travel);
     this.damperC = 2 * 0.42 * Math.sqrt((this.springK * mass) / n);
     this.maxSpeed = spec.maxSpeed;
-    // Stall torque to climb ~30° (skid steering needs extra to scrub sideways).
-    this.stallTorque = ((0.62 * (mass * g * spec.wheelRadius)) / n) * (spec.skid ? 1.9 : 1);
+    // Stall torque: enough for ~30° with the losses of sinkage in loose soil and the
+    // torque-speed droop (0.62 left the LRV and Perseverance sliding back at ~20°; they
+    // were built for 25° and 30°). Skid steering needs extra to scrub sideways.
+    this.stallTorque = ((0.95 * (mass * g * spec.wheelRadius)) / n) * (spec.skid ? 1.9 : 1);
     const scale = (mass * g) / (620 * 1.62);
     this.brakeDamp = 60 * scale * (spec.wheelRadius / 0.41);
     this.steerK = 3000 * scale;
@@ -340,7 +344,10 @@ export class Rover {
     if (this.stall > 0) {
       // Motor controllers rebooting: no drive, the brakes hold.
     } else if (input.throttle > 0.01) {
-      if (speed < -0.3 * vmax / 6) brake = input.throttle;
+      // Throttle always drives forward: rolling back on a slope, the motors push against
+      // it (it used to apply the brakes instead - the rover hung on the hill or slid).
+      // Only a fast reverse is braked before the drive takes over.
+      if (speed < -0.6 * vmax / 6 && !this.uphill()) brake = input.throttle;
       else drive = input.throttle;
     }
     if (input.brake > 0.01 && this.stall <= 0) {
@@ -634,6 +641,11 @@ export class Rover {
   brushDust(): void {
     this.dustCoat *= 0.25;
     this.panelDust *= 0.3;
+  }
+
+  /** The nose points up a slope (more than ~6°). */
+  private uphill(): boolean {
+    return this.forwardVector(this.tv).y > 0.1;
   }
 
   setHeadlights(on: boolean): void {

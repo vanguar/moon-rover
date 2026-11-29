@@ -1129,6 +1129,7 @@ export class Game {
     this.input.update(dt);
     this.landing?.update(dt);
     const rover = this.rover;
+    this.explainStall(dt);
     const parkedInput = { throttle: 0, brake: 0, steer: 0, handbrake: true };
     const drive = this.heli || this.eva ? parkedInput : this.autoDrive ? this.autopilot(dt) : this.input.drive;
     const alpha = this.physics.step(dt, (h) => rover.step(h, drive));
@@ -2358,6 +2359,35 @@ export class Game {
     };
     this.landing = l;
     return true;
+  }
+
+  private stallT = 0;
+  private stallSaid = 0;
+  /**
+   * Full throttle and the rover hardly moves: say why (once every few seconds) - too
+   * steep, motors hot, a wheel damaged, the battery flat, the electronics rebooting.
+   */
+  private explainStall(dt: number): void {
+    const r = this.rover, d = this.input.drive;
+    if (this.heli || this.eva || this.landing || this.autoDrive || d.throttle < 0.6 || Math.abs(r.speed) > 0.25) {
+      this.stallT = 0;
+      return;
+    }
+    this.stallT += dt;
+    if (this.stallT < 2.5 || performance.now() - this.stallSaid < 6000) return;
+    this.stallSaid = performance.now();
+    const up = r.upVector(new THREE.Vector3()), fwd = r.forwardVector(new THREE.Vector3());
+    const pitch = Math.asin(THREE.MathUtils.clamp(fwd.y, -1, 1)) * 57.3;
+    const tilt = Math.acos(THREE.MathUtils.clamp(up.y, -1, 1)) * 57.3;
+    const worst = r.wheelDamage.reduce((m, v, i) => (v > (r.wheelDamage[m] ?? 0) ? i : m), 0);
+    let msg: string;
+    if (r.battery <= 0.01) msg = t('stallBatt');
+    else if (r.stall > 0) msg = t('stallReboot');
+    else if (Math.max(...r.motorTemp) > 120) msg = t('stallHot');
+    else if ((r.wheelDamage[worst] ?? 0) > 0.5) msg = t('stallWheel').replace('{n}', String(worst + 1));
+    else if (pitch > 15 || tilt > 18) msg = t('stallSteep').replace('{a}', Math.round(Math.max(pitch, tilt)).toString());
+    else msg = t('stallStuck');
+    this.toast(msg);
   }
 
   /** End the landing being watched (Esc). */
