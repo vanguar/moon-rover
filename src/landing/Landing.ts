@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LandingDust } from './LandingDust';
 import type { TerrainData } from '../terrain/TerrainData';
 import { t } from '../i18n';
 import { dataUrl } from '../version';
@@ -119,8 +120,10 @@ export class Landing {
   private tele: HTMLDivElement;
   private caption: HTMLDivElement;
   private windowSvg: SVGSVGElement;
-  private dust: THREE.Mesh;
-  private dustU: { uTime: { value: number }; uAmt: { value: number }; uCenter: { value: THREE.Vector3 } };
+  private dust: THREE.Object3D;
+  private dustFx: LandingDust;
+  private sunV = new THREE.Vector3();
+  private bodyV = new THREE.Vector3();
   private lines: Line[] = [];
   private lineIdx = 0;
   private audio: HTMLAudioElement;
@@ -151,7 +154,7 @@ export class Landing {
   private LANDING_T: number;
   private T_P64: number;
 
-  constructor(private terrain: TerrainData, private lm: THREE.Object3D, private scene: THREE.Scene, sun: THREE.DirectionalLight, base: string, private prof: LandingProfile = A15) {
+  constructor(private terrain: TerrainData, private lm: THREE.Object3D, private scene: THREE.Scene, private sun: THREE.DirectionalLight, base: string, private prof: LandingProfile = A15) {
     this.pchip = makeHeight(prof);
     this.range = makeRange(prof, this.pchip);
     this.T_CONTACT = prof.tContact;
@@ -162,101 +165,10 @@ export class Landing {
     // casts its shadow: it goes on layer 1, which the shadow camera sees.
     lm.traverse((o) => o.layers.set(1));
     sun.shadow.camera.layers.enable(1);
-    // The dust sheet: blown radially from under the engine at a grazing angle.
-    this.dustU = { uTime: { value: 0 }, uAmt: { value: 0 }, uCenter: { value: new THREE.Vector3() } };
-    const mat = new THREE.ShaderMaterial({
-      uniforms: this.dustU,
-      transparent: true,
-      depthWrite: false,
-      // Sunlit dust only adds light (a grey alpha veil darkened the ground).
-      blending: THREE.AdditiveBlending,
-      vertexShader: 'varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
-      fragmentShader: /* glsl */ `
-        varying vec3 vW; uniform float uTime, uAmt; uniform vec3 uCenter;
-        uint hu(uvec2 v) { v = v * 1664525u + 1013904223u; v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u; return v.x * 747796405u + v.y; }
-        float hn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          #define H(o) (float(hu(uvec2(ivec2(i + o) + 4096))) * (1.0 / 4294967295.0))
-          return mix(mix(H(vec2(0,0)), H(vec2(1,0)), f.x), mix(H(vec2(0,1)), H(vec2(1,1)), f.x), f.y); }
-        void main() {
-          vec2 d = vW.xz - uCenter.xz;
-          float r = length(d), a = atan(d.y, d.x);
-          // A thin translucent sheet streaming outward fast: soft, wandering streaks (the
-          // flow is turbulent - they bend and break), over a general haze.
-          float warp = 1.6 * (hn(vec2(r * 0.07, a * 3.0 + 1.0)) - 0.5) + 0.8 * (hn(vec2(r * 0.25, a * 9.0)) - 0.5);
-          float u = a * 9.0 + warp * 5.0;
-          float s = hn(vec2(u, r * 0.05 - uTime * 2.2)) * 0.55 + hn(vec2(u * 2.7 + 5.0, r * 0.14 - uTime * 4.5)) * 0.45;
-          float streak = s * s;
-          float haze = 0.35 + 0.65 * hn(vec2(a * 5.0 + 9.0, r * 0.03 - uTime * 1.2));
-          // Ragged outer edge (jets reach out unevenly), the haze thin between the jets.
-          float reach = (14.0 + 34.0 * uAmt) * (0.6 + 0.8 * hn(vec2(a * 2.5 + 4.0, uTime * 0.2)));
-          float dens = mix(haze * 0.4, streak, 0.7) * smoothstep(1.5, 7.0, r) * (1.0 - smoothstep(reach * 0.4, reach, r));
-          // Sunlit fine grains, forward-scattering: lighter than the soil, never a dark veil.
-          gl_FragColor = vec4(vec3(1.0, 0.98, 0.94) * dens * uAmt * 0.03, 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    });
-    this.dust = new THREE.Mesh(new THREE.CircleGeometry(160, 96).rotateX(-Math.PI / 2), mat);
-    this.dust.frustumCulled = false;
-    this.dust.renderOrder = 3;
-    this.dust.visible = false;
+    // Dust scoured by the exhaust (src/landing/LandingDust.ts).
+    this.dustFx = new LandingDust(terrain);
+    this.dust = this.dustFx.group;
     scene.add(this.dust);
-    // Two thinner sheets above: the sheet is a layer a metre or two thick, seen edge-on
-    // from the side it must still read.
-    for (const [y, k] of [[0.8, 0.6], [1.7, 0.35]] as const) {
-      const m2 = (this.dust.material as THREE.ShaderMaterial).clone();
-      m2.uniforms = { ...this.dustU, uK: { value: k } } as never;
-      m2.fragmentShader = m2.fragmentShader.replace('uniform vec3 uCenter;', 'uniform vec3 uCenter; uniform float uK;').replace('dens * uAmt * 0.8', 'dens * uAmt * 0.8 * uK');
-      const l = new THREE.Mesh(this.dust.geometry, m2);
-      l.position.y = y;
-      l.renderOrder = 3;
-      l.frustumCulled = false;
-      this.dust.add(l);
-    }
-    // Seen from the side: a low skirt of blown dust round the base - a flat cone from the
-    // nozzle's footprint out to ~35 m, under 3 m high, streaky, thinning outward and up.
-    // (From -1.5 m: from afar the ground is drawn at a coarser level of detail, up to
-    // a metre or two above its true height - the skirt must still rise out of it.)
-    const skirt = new THREE.CylinderGeometry(35, 3, 4.6, 96, 6, true);
-    skirt.translate(0, 0.8, 0);
-    const skirtMat = new THREE.ShaderMaterial({
-      uniforms: this.dustU,
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-      vertexShader: 'varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: /* glsl */ `
-        varying vec3 vL; uniform float uTime, uAmt;
-        uint hu(uvec2 v) { v = v * 1664525u + 1013904223u; v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u; return v.x * 747796405u + v.y; }
-        float hn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          #define H(o) (float(hu(uvec2(ivec2(i + o) + 4096))) * (1.0 / 4294967295.0))
-          return mix(mix(H(vec2(0,0)), H(vec2(1,0)), f.x), mix(H(vec2(0,1)), H(vec2(1,1)), f.x), f.y); }
-        void main() {
-          float a = atan(vL.z, vL.x), r = length(vL.xz);
-          // Turbulent: the jets bend and break, a haze between them - not a ruled sunburst.
-          float warp = (hn(vec2(r * 0.09, a * 3.0 + uTime * 0.3)) - 0.5) * 2.2 + (hn(vec2(r * 0.3 + 5.0, a * 7.0)) - 0.5) * 0.8;
-          float aa = a + warp * 0.12;
-          float streak = hn(vec2(aa * 9.0, r * 0.06 - uTime * 2.5)) * 0.55 + hn(vec2(aa * 23.0 + 3.0, r * 0.15 - uTime * 4.0)) * 0.45;
-          float haze = hn(vec2(a * 4.0 + 11.0, r * 0.05 - uTime * 1.3));
-          float d = mix(0.35 * haze, streak * streak, 0.6) * (1.0 - smoothstep(0.3, 1.0, (vL.y + 1.5) / 4.6)) * smoothstep(3.0, 7.0, r) * (1.0 - smoothstep(8.0, 16.0 + 10.0 * uAmt + 4.0 * (hn(vec2(a * 3.0, 2.0)) - 0.5), r));
-          // Fine grains in full sunlight, forward-scattering: brighter than the soil.
-          gl_FragColor = vec4(vec3(1.0, 0.98, 0.94) * clamp(d * uAmt * 0.06, 0.0, 0.06), 1.0);
-          #include <tonemapping_fragment>
-          #include <colorspace_fragment>
-        }`,
-    });
-    // The sheet hugs ground that the coarse distant terrain mesh can cover: drawn last,
-    // over it (it is the nearest thing between the LM and the camera at its base anyway).
-    // Depth-tested (the LM in front hides it), pulled toward the camera by a polygon
-    // offset so the coarse distant ground mesh does not swallow it.
-    skirtMat.polygonOffset = true;
-    skirtMat.polygonOffsetFactor = -2;
-    skirtMat.polygonOffsetUnits = -60;
-    const sk = new THREE.Mesh(skirt, skirtMat);
-    sk.renderOrder = 4;
-    sk.frustumCulled = false;
-    this.dust.add(sk);
     // Engine glow under the descent stage.
     const c = document.createElement('canvas');
     c.width = c.height = 64;
@@ -458,11 +370,11 @@ export class Landing {
     // (no air: the grains fly ballistically and the sheet vanishes at once).
     const h = this.pchip(tt);
     const amt = firing ? THREE.MathUtils.clamp(1 - (h - 2) / 18, 0, 1) : 0;
-    this.dustU.uAmt.value = amt;
-    this.dustU.uTime.value += dt;
-    this.dustU.uCenter.value.copy(this.site);
-    this.dust.position.set(pos.x, this.terrain.height(pos.x, pos.z) + 0.35, pos.z);
-    this.dust.visible = amt > 0.01;
+    // The sheet reaches out ~15 m at first, ~50 m as the engine comes down to a few feet.
+    // Toward the Sun (the light's position relative to its target); the descent stage's
+    // centre ~2 m above the LM's origin.
+    this.sunV.copy(this.sun.position).sub(this.sun.target.position);
+    this.dustFx.update(dt, pos, amt, 15 + 35 * amt, this.sunV, this.bodyV.set(0, 2.2, 0).applyMatrix4(this.lm.matrixWorld));
     // Telemetry.
     const hdot = (this.pchip(tt + 0.5) - this.pchip(tt - 0.5)) * FT, vfwd = (this.range(tt - 0.5) - this.range(tt + 0.5)) * FT;
     const prog = this.t < this.T_P64 ? 'P63' : h > 150 ? 'P64' : this.t < this.LANDING_T ? 'P66' : 'P68';
@@ -620,7 +532,7 @@ export class Landing {
     this.lm.remove(this.plume);
     this.lm.traverse((o) => o.layers.set(0));
     this.scene.remove(this.dust);
-    this.dust.geometry.dispose();
+    this.dustFx.dispose();
     this.overlay.remove();
     this.onDone?.();
   }
