@@ -1979,11 +1979,15 @@ export class Game {
       // From altitude the ground is farther than the sky sphere (~9 km): enlarge the sky
       // so the stars stay behind the Moon.
       this.sky?.group.scale.setScalar(this.camera.far > 200000 ? 90 : 1);
+      // Sunlit ground and LM in view: the exposure leaves the sky black, as in every frame
+      // the crews shot by day (and a long lens only magnified the Milky Way's grain).
+      const cel = (this.sky as unknown as { celestial?: THREE.Object3D } | null)?.celestial;
+      if (cel) cel.visible = false;
       // The near chunks follow the camera: far from the site they would be drawn as a
       // coarse patch under the LM. Only the far and orbit terrain out there.
       // Up high only the far (and orbit) terrain: the near chunks' edge would show as a
       // straight line; the far terrain must then not cut its hole round the camera.
-      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < 450;
+      const cp = this.camera.position, inWin = Math.max(Math.abs(cp.x), Math.abs(cp.z)) < (this.terrain.far?.half ?? 30000) && cp.y - this.terrain.height(cp.x, cp.z) < (this.marsSky ? 450 : 2500);
       this.terrainR.group.visible = inWin;
       this.rocks.group.visible = inWin;
       this.far?.setNearRadius(inWin ? this.q.drawDistance - 250 : 0);
@@ -2309,6 +2313,8 @@ export class Game {
       }
       this.timeScale = savedScale;
       this.sky?.group.scale.setScalar(1);
+      const cel2 = (this.sky as unknown as { celestial?: THREE.Object3D } | null)?.celestial;
+      if (cel2) cel2.visible = true;
       this.terrainR.group.visible = true;
       this.rocks.group.visible = true;
       this.far?.setNearRadius(this.q.drawDistance - 250);
@@ -2350,6 +2356,8 @@ export class Game {
       this.rocks.group.visible = true;
       this.far?.setNearRadius(this.q.drawDistance - 250);
       this.sky?.group.scale.setScalar(1);
+      const cel2 = (this.sky as unknown as { celestial?: THREE.Object3D } | null)?.celestial;
+      if (cel2) cel2.visible = true;
       document.body.classList.remove('landing');
       this.camera.fov = this.baseFov;
       this.camera.near = 0.1;
@@ -2388,6 +2396,11 @@ export class Game {
     else if (pitch > 15 || tilt > 18) msg = t('stallSteep').replace('{a}', Math.round(Math.max(pitch, tilt)).toString());
     else msg = t('stallStuck');
     this.toast(msg);
+  }
+
+  /** A landing is playing. */
+  get isLanding(): boolean {
+    return !!this.landing;
   }
 
   /** End the landing being watched (Esc). */

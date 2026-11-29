@@ -442,10 +442,14 @@ float microLit = 1.0;
 vec2 mapUv = (vWorldP.xz + 0.5 * uMapSize) / uMapSize;
 // Inside the DTM window: 1; outside (SLDEM terrain): 0, with a 150 m blend.
 vec2 edgeD = 0.5 * uMapSize - abs(vWorldP.xz);
-float wIn = uHasFar > 0.5 ? smoothstep(0.0, 150.0, min(edgeD.x, edgeD.y)) : 1.0;
+// (Wide and wandering: seen from altitude a straight 150 m seam read as a ruled line.)
+float edgeW = min(edgeD.x, edgeD.y) + (lnoised(vWorldP.xz * 0.004 + 7.0).x - 0.5) * 260.0;
+float wIn = uHasFar > 0.5 ? smoothstep(0.0, 450.0, edgeW) : 1.0;
 // Orthophoto is a high-sun image: its brightness is mostly albedo.
 // Outside the window use its mean (top mip) as a neutral mare albedo.
-float outside = uHasFarAlb > 0.5 ? texture2D(uFarAlb, (vWorldP.xz + uFarHalf) / (2.0 * uFarHalf)).r : textureLod(uOrtho, vec2(0.5), 12.0).r;
+// (Moon: the photo's edge, blurred, relaxing to its mean - not a flat mean right at the edge.)
+float outside = uHasFarAlb > 0.5 ? texture2D(uFarAlb, (vWorldP.xz + uFarHalf) / (2.0 * uFarHalf)).r
+  : mix(textureLod(uOrtho, clamp(mapUv, 0.02, 0.98), 8.0).r, textureLod(uOrtho, vec2(0.5), 12.0).r, smoothstep(0.0, 1500.0, -min(edgeD.x, edgeD.y)));
 float ortho = mix(outside, texBicubic(uOrtho, mapUv).r, wIn);
 if (uHi.w > 0.5) {
   vec2 hu = (vWorldP.xz - uHi.xy) / uHi.z;

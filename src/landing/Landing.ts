@@ -136,6 +136,9 @@ export class Landing {
   private shotCam = new THREE.Vector3();
   private shotFixed = false;
   private shakeT = 0;
+  private chaseA = 0.4;
+  private camRel = new THREE.Vector3();
+  private chasing = false;
   snap = true;
   onDone?: () => void;
   private pchip: (t: number) => number;
@@ -179,7 +182,7 @@ export class Landing {
           float streak = smoothstep(0.3, 0.9, s);
           float haze = 0.35 + 0.65 * hn(vec2(a * 5.0 + 9.0, r * 0.03 - uTime * 1.2));
           float dens = mix(haze, streak, 0.55) * smoothstep(1.5, 7.0, r) * (1.0 - smoothstep(12.0, 18.0 + 45.0 * uAmt, r));
-          gl_FragColor = vec4(vec3(0.6, 0.58, 0.55), dens * uAmt * 0.5);
+          gl_FragColor = vec4(vec3(0.62, 0.6, 0.57), dens * uAmt * 0.8);
         }`,
     });
     this.dust = new THREE.Mesh(new THREE.CircleGeometry(160, 96).rotateX(-Math.PI / 2), mat);
@@ -187,6 +190,53 @@ export class Landing {
     this.dust.renderOrder = 3;
     this.dust.visible = false;
     scene.add(this.dust);
+    // Two thinner sheets above: the sheet is a layer a metre or two thick, seen edge-on
+    // from the side it must still read.
+    for (const [y, k] of [[0.8, 0.6], [1.7, 0.35]] as const) {
+      const m2 = (this.dust.material as THREE.ShaderMaterial).clone();
+      m2.uniforms = { ...this.dustU, uK: { value: k } } as never;
+      m2.fragmentShader = m2.fragmentShader.replace('uniform vec3 uCenter;', 'uniform vec3 uCenter; uniform float uK;').replace('dens * uAmt * 0.8', 'dens * uAmt * 0.8 * uK');
+      const l = new THREE.Mesh(this.dust.geometry, m2);
+      l.position.y = y;
+      l.renderOrder = 3;
+      l.frustumCulled = false;
+      this.dust.add(l);
+    }
+    // Seen from the side: a low skirt of blown dust round the base - a flat cone from the
+    // nozzle's footprint out to ~35 m, under 3 m high, streaky, thinning outward and up.
+    // (From -1.5 m: from afar the ground is drawn at a coarser level of detail, up to
+    // a metre or two above its true height - the skirt must still rise out of it.)
+    const skirt = new THREE.CylinderGeometry(35, 3, 4.6, 96, 6, true);
+    skirt.translate(0, 0.8, 0);
+    const skirtMat = new THREE.ShaderMaterial({
+      uniforms: this.dustU,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: 'varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: /* glsl */ `
+        varying vec3 vL; uniform float uTime, uAmt;
+        uint hu(uvec2 v) { v = v * 1664525u + 1013904223u; v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u; return v.x * 747796405u + v.y; }
+        float hn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          #define H(o) (float(hu(uvec2(ivec2(i + o) + 4096))) * (1.0 / 4294967295.0))
+          return mix(mix(H(vec2(0,0)), H(vec2(1,0)), f.x), mix(H(vec2(0,1)), H(vec2(1,1)), f.x), f.y); }
+        void main() {
+          float a = atan(vL.z, vL.x), r = length(vL.xz);
+          float streak = hn(vec2(a * 16.0, r * 0.08 - uTime * 2.5)) * 0.6 + hn(vec2(a * 41.0 + 3.0, r * 0.2 - uTime * 5.0)) * 0.4;
+          float d = smoothstep(0.2, 0.8, streak) * (1.0 - smoothstep(0.3, 1.0, (vL.y + 1.5) / 4.6)) * smoothstep(3.0, 7.0, r) * (1.0 - smoothstep(14.0, 20.0 + 15.0 * uAmt, r));
+          // Fine grains in full sunlight, forward-scattering: brighter than the soil.
+          gl_FragColor = vec4(vec3(1.0, 0.98, 0.94) * 1.6, clamp(d * uAmt * 0.85, 0.0, 0.8));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    // The sheet hugs ground that the coarse distant terrain mesh can cover: drawn last,
+    // over it (it is the nearest thing between the LM and the camera at its base anyway).
+    skirtMat.depthTest = false;
+    const sk = new THREE.Mesh(skirt, skirtMat);
+    sk.renderOrder = 4;
+    sk.frustumCulled = false;
+    this.dust.add(sk);
     // Engine glow under the descent stage.
     const c = document.createElement('canvas');
     c.width = c.height = 64;
@@ -297,6 +347,7 @@ export class Landing {
 
   toggleView(): void {
     this.view = this.view === 'cabin' ? 'outside' : 'cabin';
+    this.camRel.set(0, 0, 0);
     this.shotT = 0;
     this.shotFixed = false;
   }
@@ -372,7 +423,9 @@ export class Landing {
     this.throttle = !firing ? 0 : this.t < 442 ? 1 : 0.5;
     // The engine's glow: faint (the DPS exhaust is nearly invisible in vacuum).
     this.plume.visible = firing && this.view === 'outside';
-    (this.plume.material as THREE.SpriteMaterial).opacity = 0.18 + 0.12 * this.throttle;
+    // (Only the hot nozzle and the base of the flow glow, faintly; the exhaust itself is
+    // invisible in vacuum - no Apollo film shows a flame.)
+    (this.plume.material as THREE.SpriteMaterial).opacity = 0.35 + 0.25 * this.throttle;
     // Engine: full throttle in braking, 57 % after throttle-down (7:22), then hover throttle.
     if (this.engine) {
       const thr = !firing ? 0 : this.t < 442 ? 1 : 0.45 + 0.15 * Math.min(1, thrust.length() / 4);
@@ -474,7 +527,35 @@ export class Landing {
           this.shotCam.y += 60;
         }
       }
-      cam.position.copy(this.shotCam);
+      // Fast (in the braking phase, up to 1.7 km/s): no fixed point can keep it in view -
+      // a camera flying alongside, like a chase plane, its angle drifting slowly; the ground
+      // streams by below. Slower: the fixed shots above.
+      const tq = Math.max(this.t, 0);
+      const speed = this.posAt(tq + 0.5).distanceTo(this.posAt(tq - 0.5));
+      // Hysteresis: in at 70 m/s, out at 50 (it flickered between the two at the edge).
+      if (this.chasing && (speed < 50 || alt < 25)) {
+        this.chasing = false;
+        // Leave the chase where the camera is: it becomes the first fixed shot.
+        this.shotCam.copy(p).add(this.camRel);
+        this.shotT = 10;
+      } else if (!this.chasing && speed > 70 && alt >= 25) this.chasing = true;
+      const chase = this.chasing;
+      if (chase) {
+        this.chaseA += dt * 0.025;
+        const r = 70 + Math.min(80, alt * 0.004);
+        const off = new THREE.Vector3(Math.cos(this.chaseA) * 0.8 + 0.6, 0.35 + 0.15 * Math.sin(this.chaseA * 0.7), Math.sin(this.chaseA) * 1.0).normalize().multiplyScalar(r);
+        this.shotCam.copy(p).add(off);
+        this.shotT = 0;
+      }
+      // A new shot is reached by a quick, smooth move of the camera (~1.5 s), not a cut.
+      // The camera's offset from the LM eases toward the shot's (~1 s): a new shot comes
+      // in by a quick move, not a cut. In the chase the offset itself drifts slowly.
+      const rel = this.shotCam.clone().sub(p);
+      // (Snap only for the very first frame; the chase keeps a fixed offset that drifts
+      // slowly, so easing there costs nothing and covers the hand-over to fixed shots.)
+      const k = this.camRel.lengthSq() === 0 ? 1 : 1 - Math.exp(-dt * (chase ? 6 : 2.5));
+      this.camRel.lerp(rel, k);
+      cam.position.copy(p).add(this.camRel);
       cam.up.set(0, 1, 0);
       const dist = cam.position.distanceTo(p);
       // A long lens on a distant LM (it fills ~1/6 of the frame), wider close by; a hand-
@@ -501,6 +582,7 @@ export class Landing {
     this.lineIdx = this.lines.findIndex((l) => l.t > this.t);
     if (this.lineIdx < 0) this.lineIdx = this.lines.length;
     this.snap = true;
+    this.camRel.set(0, 0, 0);
   }
 
   finish(): void {
