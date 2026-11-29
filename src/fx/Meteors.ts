@@ -21,13 +21,14 @@ import type { TerrainData } from '../terrain/TerrainData';
  *  - large fragments leave slower and land closer, fine grains fly faster and farther.
  *
  * Rate: on the real Moon a crater ≥ 1 m forms somewhere in an 8 × 8 km area only
- * every few years; the game shows one every couple of minutes (sizes 0.6-12 m, power
- * law: small ones far more often), always in view - a game liberty, as is the short
- * bright streak of the falling body (in vacuum it would not glow): both in docs/REALISM.md.
+ * every few years; the game shows one every minute or two, always in view, often close
+ * (20-250 m: sizes 0.3-8 m, power law - small ones far more often) - a game liberty
+ * (docs/REALISM.md). The impactor itself is not seen: in vacuum it does not glow, and at
+ * 20+ km/s it crosses the field of view in a few milliseconds. The first sign is the flash.
  */
-const N = 4000;
+const N = 14000;
 /** Visible fall of the impactor before it strikes, s. */
-const FALL_TIME = 0.3;
+const FALL_TIME = 0.05;
 
 export interface FreshCrater {
   x: number;
@@ -114,7 +115,86 @@ export class Meteors {
     this.heads.frustumCulled = false;
   }
 
+  readonly curtains = new THREE.Group();
+  private curtainList: { m: THREE.Mesh; u: { uT: { value: number }; uR: { value: number }; uV: { value: number } }; t: number; T: number }[] = [];
+  private light = new THREE.Color(0.5, 0.49, 0.47);
+
+  private addCurtain(x: number, z: number, r: number, rays: { a: number; w: number; k: number }[], down: number, asym: number): void {
+    const g = 1.62, v = Math.sqrt(g * r * 2) * 1.6;
+    // Unit cone: y 0..1 (base -> rim), radius 1 + y; scaled in the vertex shader.
+    const geo = new THREE.CylinderGeometry(2, 1, 1, 96, 6, true);
+    geo.translate(0, 0.5, 0);
+    const u = { uT: { value: 0 }, uR: { value: r }, uV: { value: v } };
+    const rayA = new Float32Array(12), rayW = new Float32Array(12);
+    rays.slice(0, 12).forEach((q, k) => { rayA[k] = q.a; rayW[k] = q.w * 2 + 0.05; });
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { ...u, uLight: { value: this.light }, uRayA: { value: rayA }, uRayW: { value: rayW }, uNR: { value: Math.min(12, rays.length) }, uDown: { value: down }, uAsym: { value: asym } },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: /* glsl */ `
+        uniform float uT, uR, uV; varying float vY; varying float vA; varying float vFace;
+        void main() {
+          // Base radius: the ejecta front; height: the curtain's top, rising then falling.
+          float rb = uR + uV * 0.7 * uT;
+          float H = max(0.0, uV * 0.7 * uT - 0.5 * 1.62 * uT * uT * 0.35);
+          vec3 p = position;
+          vY = p.y; vA = atan(p.z, p.x);
+          float rad = mix(rb, rb + H, p.y);
+          vec3 rdir = normalize(vec3(p.x, 0.0, p.z) + 1e-5);
+          vec4 wp = modelMatrix * vec4(rdir * rad + vec3(0.0, p.y * H, 0.0), 1.0);
+          // The sheet's normal (a 45-degree cone) against the view: seen edge-on it is thin.
+          vec3 nrm = normalize(rdir - vec3(0.0, 1.0, 0.0));
+          vFace = abs(dot(nrm, normalize(cameraPosition - wp.xyz)));
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform float uT, uR, uV; uniform vec3 uLight; uniform float uRayA[12]; uniform float uRayW[12]; uniform float uNR; uniform float uDown, uAsym;
+        varying float vY; varying float vA; varying float vFace;
+        void main() {
+          // Thicker in the rays and downrange, ragged at the rim, thinning with time.
+          float ray = 0.35;
+          for (int k = 0; k < 12; k++) { if (float(k) >= uNR) break; float d = abs(mod(vA - uRayA[k] + 3.14159, 6.28318) - 3.14159); ray += exp(-d * d / (uRayW[k] * uRayW[k])) * 0.9; }
+          ray *= 1.0 + uAsym * cos(vA - uDown);
+          float T = 2.0 * uV * 0.7 / 1.62 * 1.4;
+          float fade = 1.0 - smoothstep(0.15 * T, T, uT);
+          // Streaky (grain jets along the curtain) and ragged at the top: the rim height
+          // wanders with azimuth, the sheet thins upward.
+          float q = vA * 9.549;
+          float h1 = fract(sin(floor(q * 6.0) * 12.9898) * 43758.5453), h2 = fract(sin(floor(q * 6.0 + 1.0) * 12.9898) * 43758.5453);
+          float streak = mix(h1, h2, smoothstep(0.0, 1.0, fract(q * 6.0)));
+          float g1 = fract(sin(floor(q) * 78.233) * 43758.5453), g2 = fract(sin(floor(q + 1.0) * 78.233) * 43758.5453);
+          float top = 0.35 + 0.55 * mix(g1, g2, smoothstep(0.0, 1.0, fract(q)));
+          float a = ray * fade * smoothstep(0.0, 0.12, vY) * (1.0 - smoothstep(top * 0.5, top, vY)) * (0.35 + 0.9 * streak) * 0.45;
+          a *= smoothstep(0.08, 0.35, vFace);
+          gl_FragColor = vec4(uLight * 1.25, clamp(a, 0.0, 0.85));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, this.terrain.height(x, z), z);
+    m.frustumCulled = false;
+    this.curtains.add(m);
+    this.curtainList.push({ m, u: mat.uniforms as unknown as { uT: { value: number }; uR: { value: number }; uV: { value: number } }, t: 0, T: (2 * v * 0.7 / 1.62) * 1.4 });
+  }
+
+  private updateCurtains(dt: number): void {
+    for (let i = this.curtainList.length - 1; i >= 0; i--) {
+      const c = this.curtainList[i];
+      c.t += dt;
+      c.u.uT.value = c.t;
+      if (c.t > c.T) {
+        this.curtains.remove(c.m);
+        c.m.geometry.dispose();
+        (c.m.material as THREE.Material).dispose();
+        this.curtainList.splice(i, 1);
+      }
+    }
+  }
+
   setLight(c: THREE.Color): void {
+    this.light.copy(c);
     ((this.points.material as THREE.ShaderMaterial).uniforms.uColor.value as THREE.Color).copy(c);
   }
 
@@ -146,7 +226,7 @@ export class Meteors {
         if (Math.random() * (1 + asym) < 1 + asym * Math.cos(a - down)) return a;
       }
     };
-    const n = Math.min(1700, Math.round(120 + r * r * 60));
+    const n = Math.min(6000, Math.round(500 + r * r * 380));
     for (let k = 0; k < n; k++) {
       const i = this.cursor;
       this.cursor = (this.cursor + 1) % N;
@@ -181,6 +261,9 @@ export class Meteors {
       this.heat[i] = 0.75 + 0.25 * Math.random();
     }
     this.fresh.push({ x, z, r, age: 0 });
+    // The curtain of fine grains: an inverted cone at ~45 deg, its base sweeping outward
+    // with the ejecta front, thinning and collapsing as the grains fall back.
+    this.addCurtain(x, z, r, rays, down, asym);
     if (this.fresh.length > 12) this.fresh.shift();
     this.onImpact?.(x, z, r, Math.hypot(x - fromX, z - fromZ));
   }
@@ -208,8 +291,9 @@ export class Meteors {
     const fwd = camera.getWorldDirection(this.ndc);
     const base = Math.atan2(fwd.x, fwd.z);
     for (let i = 0; i < 12; i++) {
-      const a = base + (Math.random() - 0.5) * 0.7;
-      const d = 80 + Math.random() * 370;
+      const a = base + (Math.random() - 0.5) * 0.8;
+      // Often close: a third within 20-60 m, the rest out to 250 m (never on the rover).
+      const d = Math.random() < 0.35 ? 20 + Math.random() * 40 : 60 + Math.random() * 190;
       const x = around.x + Math.sin(a) * d, z = around.z + Math.cos(a) * d;
       if (!this.terrain.inside(x, z)) continue;
       // The crater and the lower part of the fall must be on screen.
@@ -224,13 +308,17 @@ export class Meteors {
     if (this.timer <= 0) {
       const target = this.pickTarget(around, camera);
       // Nothing suitable in view (looking at the sky, map edge): try again shortly.
-      this.timer = target ? 75 + Math.random() * 125 : 3;
+      this.timer = target ? 45 + Math.random() * 90 : 3;
       if (target) {
-        // Size: cumulative N(>D) ∝ D^-2 between 0.6 and 12 m crater radius.
-        this.launch(target[0], target[1], Math.min(12, 0.6 * Math.pow(1 - Math.random() * 0.995, -0.5)), camera.position);
+        // Size: cumulative N(>D) ∝ D^-2 between 0.3 and 8 m crater radius; near the rover
+        // only small ones (a big one would bury it).
+        const dist = Math.hypot(target[0] - around.x, target[1] - around.z);
+        const rmax = Math.min(8, 0.6 + dist * 0.04);
+        this.launch(target[0], target[1], Math.min(rmax, 0.3 * Math.pow(1 - Math.random() * 0.995, -0.5)), camera.position);
       }
     }
     this.updateFalling(dt, around);
+    this.updateCurtains(dt);
     for (const c of this.fresh) c.age += dt;
     const g = 1.62;
     const t = this.terrain;
@@ -292,6 +380,8 @@ export class Meteors {
       this.headPos.set([P[o], P[o + 1], P[o + 2]], k * 3);
       k++;
     }
+    // (Nothing of the impactor is drawn: see the header.)
+    k = 0;
     const g = this.streaks.geometry;
     g.setDrawRange(0, k * 2);
     (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;

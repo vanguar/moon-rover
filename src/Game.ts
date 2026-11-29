@@ -362,7 +362,7 @@ export class Game {
     this.radio = new Radio(() => this.audio.output);
     if (!mars) {
       this.meteors = new Meteors(terrain);
-      this.scene.add(this.meteors.points, this.meteors.streaks, this.meteors.heads);
+      this.scene.add(this.meteors.points, this.meteors.streaks, this.meteors.heads, this.meteors.curtains);
       // Craters made by earlier impacts stay (saved in the browser).
       const craterKey = site().id === 'apollo15' ? 'moon-craters' : `moon-craters-${site().id}`;
       try {
@@ -387,8 +387,10 @@ export class Game {
         const p = this.rover.object.position;
         if (Math.abs(x - p.x) < 70 && Math.abs(z - p.z) < 70) this.physics.updatePatch(p.x, p.z, true);
         this.sky?.impactFlash(this.scene, new THREE.Vector3(x, terrain.height(x, z) + 0.5, z), dist, 2 + r * 0.4);
-        // No sound through vacuum; a close impact is felt through the ground.
-        if (dist < 400) this.shake.a = Math.min(0.06, this.shake.a + (r / Math.max(dist, 20)) * 0.6);
+        // No sound through vacuum; a close impact is felt through the ground (through the
+        // wheels and the seat), and very close its ejecta patters on the rover.
+        if (dist < 400) this.shake.a = Math.min(0.08, this.shake.a + (r / Math.max(dist, 12)) * 0.8);
+        if (dist < 3 * r + 25) this.toast(t('impactNear'));
         this.radio.say(r > 4 ? 'impactBig' : 'impact', { repeat: true, delay: 1 });
       };
     }
