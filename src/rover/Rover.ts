@@ -324,7 +324,36 @@ export class Rover {
   }
 
   /** Called every fixed physics step. */
+  /**
+   * What a seated crewman feels, in the chassis frame: specific force a − g (m/s²) and the
+   * chassis' angular acceleration (rad/s²), differentiated per physics step from the body's
+   * own velocities and smoothed over ~30 ms (src/eva/Astronaut.ts ride()).
+   */
+  readonly rideF = new THREE.Vector3(0, 1.62, 0);
+  readonly rideAlpha = new THREE.Vector3();
+  private rideLv: THREE.Vector3 | null = null;
+  private rideW = new THREE.Vector3();
+
+  private rideStep(dt: number): void {
+    const lv = this.body.linvel(), av = this.body.angvel();
+    const v = new THREE.Vector3(lv.x, lv.y, lv.z), w = new THREE.Vector3(av.x, av.y, av.z);
+    if (!this.rideLv || dt <= 0) {
+      this.rideLv = v;
+      this.rideW.copy(w);
+      return;
+    }
+    const inv = this.chassisQuat(new THREE.Quaternion()).invert();
+    const f = v.clone().sub(this.rideLv).divideScalar(dt).add(new THREE.Vector3(0, world().gravity, 0)).applyQuaternion(inv).clampLength(0, 30);
+    const al = w.clone().sub(this.rideW).divideScalar(dt).applyQuaternion(inv).clampLength(0, 60);
+    const k = 1 - Math.exp(-dt / 0.03);
+    this.rideF.lerp(f, k);
+    this.rideAlpha.lerp(al, k);
+    this.rideLv.copy(v);
+    this.rideW.copy(w);
+  }
+
   step(dt: number, input: DriveInput): void {
+    this.rideStep(dt);
     this.capturePose();
     const spec = this.spec;
     const n = this.n;

@@ -1986,6 +1986,8 @@ export class Game {
     // Crew: the commander is out on foot during an EVA; from the cabin view his own
     // body is not drawn (the eye is in his helmet).
     for (const c of this.crew) c.holder.visible = c.cdr ? !this.eva && this.cameraMode !== 'cabin' : true;
+    // The crew ride the chassis (Astronaut.ride): what the seat does under them (Rover.rideF).
+    for (const c of this.crew) if (c.holder.visible) c.a.ride(dt, this.rover.rideF, this.rover.rideAlpha);
     // The commander's right hand stays on the T-handle as it is pushed over.
     const grip = this.rover?.model.handGrip;
     for (const c of this.crew) {

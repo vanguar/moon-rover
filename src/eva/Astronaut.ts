@@ -724,7 +724,7 @@ if (uFolds > 0.5) {
    * controller each frame by `holdControl`. No gait update.
    */
   seat(commander: boolean): void {
-    const [pelvis, spine, head, , , wrL, , , wrR, hipL, knL, anL, hipR, knR, anR] = this.bones;
+    const [pelvis, spine, head, , , , , , , hipL, knL, anL, hipR, knR, anR] = this.bones;
     pelvis.position.y = J.pelvis[1];
     pelvis.rotation.set(-0.18, 0, 0);
     spine.rotation.set(0.1, 0, 0);
@@ -736,18 +736,80 @@ if (uFolds > 0.5) {
     }
     this.object.position.set(0, 0, 0);
     this.object.rotation.set(0, 0, 0);
-    this.object.updateMatrixWorld(true);
-    // Each hand on its thigh, a little past the middle, palm down; the fingers drape.
-    for (const [side, hip, knee, f, dx] of [[0, hipL, knL, commander ? 0.6 : 0.66, 0.0], [1, hipR, knR, commander ? 0.62 : 0.56, -0.01]] as const) {
-      const h = hip.getWorldPosition(new THREE.Vector3()), k = knee.getWorldPosition(new THREE.Vector3());
-      const p = this.object.worldToLocal(h.lerp(k, f)).add(new THREE.Vector3(dx, 0.155, 0));
-      this.reach(side, this.object.localToWorld(p), DOWN);
-      (side ? wrR : wrL).rotation.set(0.12, 0, 0);
-    }
+    this.seated = commander;
+    this.placeHands();
     this.curl(0.4, 0.4);
     this.bend.value.z = this.bend.value.w = 1;
     this.bend2.value.set(1, 1, 0.3, 0);
     this.footY.value = -10;
+  }
+
+  /** Seated as commander (true) / LMP (false); null when on foot. */
+  private seated: boolean | null = null;
+  /** Ride state: torso pitch/roll relative to the seat (rad) and bounce (m), with rates. */
+  private rd = { p: 0, pv: 0, r: 0, rv: 0, y: 0, yv: 0 };
+
+  /** Hands on the thighs, a little past the middle, palm down (the commander's right is on the T-handle). */
+  private placeHands(): void {
+    const [, , , , , wrL, , , wrR, hipL, knL, , hipR, knR] = this.bones;
+    const cdr = this.seated === true;
+    this.object.updateWorldMatrix(true, true);
+    for (const [side, hip, knee, f, dx] of [[0, hipL, knL, cdr ? 0.6 : 0.66, 0.0], [1, hipR, knR, cdr ? 0.62 : 0.56, -0.01]] as const) {
+      if (side === 1 && cdr) continue;
+      const h = hip.getWorldPosition(new THREE.Vector3()), k = knee.getWorldPosition(new THREE.Vector3());
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.object.getWorldQuaternion(new THREE.Quaternion()));
+      const p = h.lerp(k, f).addScaledVector(up, 0.155);
+      p.add(new THREE.Vector3(dx, 0, 0).applyQuaternion(this.object.getWorldQuaternion(new THREE.Quaternion())));
+      this.reach(side, p, DOWN);
+      (side ? wrR : wrL).rotation.set(0.12, 0, 0);
+    }
+  }
+
+  /**
+   * Riding the LRV: the body is not bolted to the seat. Each torso is an inverted pendulum
+   * on the hips, held by the pressurised suit, the lap belt and the crewman's muscles (a
+   * spring-damper, ~1.2 Hz, lightly damped), driven by what the chassis does under it:
+   *  - the specific force f = a − g in the rover's frame (forward/back when the throttle or
+   *    the brake bites, sideways in a turn, the slope's tilt) leans it by f/h;
+   *  - the chassis' pitch and roll accelerations: the body lags behind them (inertia);
+   *  - vertically the body rides the webbing seat (~1.6 Hz); when the chassis drops faster
+   *    than 1/6 g allows, the crewman floats up off the seat until the belt holds him -
+   *    the bouncing ride seen in the Apollo 15-17 rover films.
+   * The hands stay where they hold on (thighs, the T-handle): arms re-solved by IK.
+   *
+   * f: specific force in the rover frame (m/s², +y up, +z forward); alpha: chassis angular
+   * acceleration in the rover frame (rad/s²).
+   */
+  ride(dt: number, f: THREE.Vector3, alpha: THREE.Vector3): void {
+    if (this.seated === null || dt <= 0) return;
+    const d = this.rd, h = 0.42;
+    const sub = Math.max(1, Math.ceil(dt / 0.008)), st = dt / sub;
+    const w = 2 * Math.PI * 1.2, z = 0.3, wv = 2 * Math.PI * 1.6, zv = 0.25;
+    const fy = Math.max(f.y, 0.2);
+    for (let k = 0; k < sub; k++) {
+      // Pitch (+ forward): lean back when accelerating, forward when braking; gravity tips
+      // a leaning body further (fy/h·sin).
+      const ap = -w * w * d.p - 2 * z * w * d.pv - f.z / h - alpha.x + (fy / h) * Math.sin(d.p) * 0.6;
+      // Roll (+ toward the right, −x): thrown outward in a turn.
+      const ar = -w * w * d.r - 2 * z * w * d.rv + f.x / h - alpha.z + (fy / h) * Math.sin(d.r) * 0.6;
+      // Bounce: seat compression (−) or floating up against the belt (+).
+      const ay = -wv * wv * d.y - 2 * zv * wv * d.yv - (f.y - G);
+      d.pv += ap * st; d.p += d.pv * st;
+      d.rv += ar * st; d.r += d.rv * st;
+      d.yv += ay * st; d.y += d.yv * st;
+      // The backrest stops a lean back; the belt and the knees limit the rest.
+      if (d.p < -0.06) { d.p = -0.06; d.pv = Math.max(0, d.pv); }
+      if (d.p > 0.35) { d.p = 0.35; d.pv = Math.min(0, d.pv); }
+      if (Math.abs(d.r) > 0.25) { d.r = Math.sign(d.r) * 0.25; d.rv = 0; }
+      if (d.y < -0.035) { d.y = -0.035; d.yv = Math.max(0, d.yv); }
+      if (d.y > 0.07) { d.y = 0.07; d.yv = Math.min(0, d.yv) * 0.3; }
+    }
+    const [pelvis, spine] = this.bones;
+    pelvis.position.y = J.pelvis[1] + d.y;
+    // The pelvis rocks a little with the torso (belted), the spine takes the rest.
+    pelvis.rotation.set(-0.18 + d.p * 0.25, 0, d.r * 0.3);
+    spine.rotation.set(0.1 + d.p * 0.75, 0, d.r * 0.7);
+    this.placeHands();
   }
 
   /**
