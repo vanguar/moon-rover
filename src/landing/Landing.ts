@@ -488,7 +488,17 @@ export class Landing {
       // (Snap only for the very first frame; the chase keeps a fixed offset that drifts
       // slowly, so easing there costs nothing and covers the hand-over to fixed shots.)
       const k = this.camRel.lengthSq() === 0 ? 1 : 1 - Math.exp(-dt * (chase ? 6 : 2.5));
-      this.camRel.lerp(rel, k);
+      // Eased round the LM, not across it: the direction turns on an arc and the distance
+      // changes geometrically (a straight blend between offsets on opposite sides passed
+      // through the hull), and the camera never comes nearer than ~15 m.
+      const l0 = this.camRel.length(), l1 = rel.length();
+      if (k >= 1 || l0 < 1e-3) this.camRel.copy(rel);
+      else {
+        const d0 = this.camRel.clone().divideScalar(l0), d1 = rel.clone().divideScalar(Math.max(l1, 1e-3));
+        const turn = new THREE.Quaternion().slerp(new THREE.Quaternion().setFromUnitVectors(d0, d1), k);
+        this.camRel.copy(d0.applyQuaternion(turn)).multiplyScalar(l0 * Math.pow(Math.max(l1, 1) / Math.max(l0, 1), k));
+      }
+      if (this.camRel.length() < 15) this.camRel.setLength(15);
       cam.position.copy(p).add(this.camRel);
       cam.up.set(0, 1, 0);
       const dist = cam.position.distanceTo(p);

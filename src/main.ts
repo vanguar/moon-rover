@@ -1,3 +1,4 @@
+import { installStableShadows } from './render/shadowFilter';
 import * as THREE from 'three';
 import './style.css';
 import './ui/garage.css';
@@ -105,6 +106,9 @@ async function hardReset(): Promise<void> {
     reloadNow();
   }
 }
+
+// Before any material compiles (the garage preview renders first).
+installStableShadows();
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
