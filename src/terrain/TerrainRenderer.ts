@@ -261,14 +261,19 @@ float craterShadow(vec2 p, float cell, float seed, vec2 s2, float tanEl) {
   for (int j = -uOne; j <= uOne; j++) {
     for (int i = -uOne; i <= uOne; i++) {
       vec2 id = mod(c + vec2(float(i), float(j)), 4096.0);
-      if (lhash12(id + seed) > CRATER_P) continue;
+      // Not evenly sown: denser and sparser patches tens of metres across (secondary
+      // clusters, older and younger surfaces), as in the LROC NAC frames.
+      vec2 cw = (c + vec2(float(i), float(j))) * cell;
+      if (lhash12(id + seed) > CRATER_P * (0.3 + 1.6 * lnoised(cw * 0.02 + seed).x * lnoised(cw * 0.006 + seed * 1.7).x * 1.7)) continue;
       vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 17.3), lhash12(id + seed + 41.7))) * cell;
       float R = cell * (0.12 + 0.33 * lhash12(id + seed + 7.1));
       vec2 d = p - ctr;
       if (dot(d, d) > R * R) continue;
-      float fresh = lhash12(id + seed + 3.3);
-      float depth = 2.0 * R * (0.025 + 0.09 * fresh * fresh) * CRATER_D;
-      float rim = depth * (0.12 + 0.25 * fresh);
+      // Most small craters are old and soft (micrometeorite gardening wears them down):
+      // fresh, deep, sharp-rimmed ones are rare.
+      float fresh = pow(lhash12(id + seed + 3.3), 3.0);
+      float depth = 2.0 * R * (0.016 + 0.1 * fresh) * CRATER_D;
+      float rim = depth * (0.06 + 0.3 * fresh);
       float q0 = length(d) / R, b0 = 1.0 - q0 * q0;
       float h0 = -depth * b0 * b0;
       for (int k = 1; k <= uFive; k++) {
@@ -342,16 +347,21 @@ vec3 craterField(vec2 p, float cell, float seed) {
   for (int j = -uOne; j <= uOne; j++) {
     for (int i = -uOne; i <= uOne; i++) {
       vec2 id = mod(c + vec2(float(i), float(j)), 4096.0);
-      if (lhash12(id + seed) > CRATER_P) continue;
+      // Not evenly sown: denser and sparser patches tens of metres across (secondary
+      // clusters, older and younger surfaces), as in the LROC NAC frames.
+      vec2 cw = (c + vec2(float(i), float(j))) * cell;
+      if (lhash12(id + seed) > CRATER_P * (0.3 + 1.6 * lnoised(cw * 0.02 + seed).x * lnoised(cw * 0.006 + seed * 1.7).x * 1.7)) continue;
       vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 17.3), lhash12(id + seed + 41.7))) * cell;
       float R = cell * (0.12 + 0.33 * lhash12(id + seed + 7.1));
       vec2 d = p - ctr;
       float r = length(d);
       if (r > 2.0 * R) continue;
       float q = r / R;
-      float fresh = lhash12(id + seed + 3.3);
-      float depth = 2.0 * R * (0.025 + 0.09 * fresh * fresh) * CRATER_D;
-      float rim = depth * (0.12 + 0.25 * fresh);
+      // Most small craters are old and soft (micrometeorite gardening wears them down):
+      // fresh, deep, sharp-rimmed ones are rare.
+      float fresh = pow(lhash12(id + seed + 3.3), 3.0);
+      float depth = 2.0 * R * (0.016 + 0.1 * fresh) * CRATER_D;
+      float rim = depth * (0.06 + 0.3 * fresh);
       float h = 0.0, dh = 0.0;
       if (q < 1.0) { float b = 1.0 - q * q; h -= depth * b * b; dh += 4.0 * depth * q * b; }
       float e = (q - 1.0) / 0.38;
