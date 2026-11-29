@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { dataUrl } from '../../version';
+import { realisticLmMaterials } from './lmMaterials';
 import { bakeByMaterial, type RoverAnimState, type RoverModel, type WheelVisual } from './kit';
 
 /**
@@ -65,6 +66,7 @@ export function buildLunarModule(): THREE.Object3D | null {
   holder.add(o);
   bakeByMaterial(holder, new Set());
   prepare(holder);
+  realisticLmMaterials(holder);
   return holder;
 }
 

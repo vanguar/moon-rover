@@ -123,6 +123,7 @@ export class Landing {
   private dust: THREE.Object3D;
   private dustFx: LandingDust;
   private sunV = new THREE.Vector3();
+  private kicked = false;
   private bodyV = new THREE.Vector3();
   private lines: Line[] = [];
   private lineIdx = 0;
@@ -311,6 +312,22 @@ export class Landing {
     const p0 = this.posAt(tt - e), p1 = this.posAt(tt + e);
     const acc = p1.clone().add(p0).addScaledVector(pos, -2).divideScalar(e * e);
     const firing = this.t >= 0 && this.t < this.T_CONTACT;
+    // Touchdown: the four footpads (on the model's axes, 4.4 m out) meet the ground and
+    // throw small fans of grains. Once per landing, only while it is being watched live.
+    const hNow0 = pos.y - this.site.y;
+    if (!this.kicked && this.t > this.T_CONTACT - 3 && hNow0 < 0.08) {
+      this.kicked = true;
+      if (this.t < this.T_CONTACT + 6) {
+        this.lm.updateMatrixWorld();
+        const pads = [[4.4, 0], [-4.4, 0], [0, 4.4], [0, -4.4]].map(([x, z]) => {
+          const v = new THREE.Vector3(x, 0, z).applyMatrix4(this.lm.matrixWorld);
+          v.y = this.terrain.height(v.x, v.z);
+          return v;
+        });
+        const vy = Math.max(0.3, (this.posAt(Math.max(tt - 0.3, 0)).y - pos.y) / 0.3);
+        this.dustFx.kick(pads, Math.min(vy, 1.2));
+      }
+    }
     // (The height is interpolated between callouts: keep the acceleration physical.)
     acc.y = THREE.MathUtils.clamp(acc.y, -1.0, 2.0);
     acc.x = THREE.MathUtils.clamp(acc.x, -0.5, 3.2);

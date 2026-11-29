@@ -25,6 +25,8 @@ const RINGS = 28;
 const SEGS = 144;
 const R_MAX = 70;
 const PUFFS = 700;
+/** Grain sprays kicked up where the footpads touch down. */
+const KICKS = 200;
 
 const NOISE = /* glsl */ `
 uint hu3(uvec3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; return v.x; }
@@ -58,6 +60,8 @@ export class LandingDust {
   private pA: Float32Array;
   private st: { a: number; r: number; v: number; h: number; s: number; age: number; life: number; o: number }[] = [];
   private mats: THREE.Material[] = [];
+  private kicks: { p: THREE.Vector3; v: THREE.Vector3; s: number; age: number; o: number; live: boolean }[] = [];
+  private kickT = 0;
 
   /** k: brightness scale (the Moon's sunlit dust; Mars' redder, dimmer). */
   constructor(private terrain: TerrainData, color = new THREE.Color(1.0, 0.98, 0.94), k = 1) {
@@ -144,15 +148,16 @@ export class LandingDust {
     const q = new THREE.InstancedBufferGeometry();
     q.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3));
     q.setIndex([0, 1, 2, 0, 2, 3]);
-    this.pPos = new Float32Array(PUFFS * 3);
-    this.pDir = new Float32Array(PUFFS * 4);
-    this.pSize = new Float32Array(PUFFS * 2);
-    this.pA = new Float32Array(PUFFS * 2);
+    const N = PUFFS + KICKS;
+    this.pPos = new Float32Array(N * 3);
+    this.pDir = new Float32Array(N * 4);
+    this.pSize = new Float32Array(N * 2);
+    this.pA = new Float32Array(N * 2);
     q.setAttribute('iPos', new THREE.InstancedBufferAttribute(this.pPos, 3).setUsage(THREE.DynamicDrawUsage));
     q.setAttribute('iDir', new THREE.InstancedBufferAttribute(this.pDir, 4).setUsage(THREE.DynamicDrawUsage));
     q.setAttribute('iSize', new THREE.InstancedBufferAttribute(this.pSize, 2).setUsage(THREE.DynamicDrawUsage));
     q.setAttribute('iA', new THREE.InstancedBufferAttribute(this.pA, 2).setUsage(THREE.DynamicDrawUsage));
-    q.instanceCount = PUFFS;
+    q.instanceCount = PUFFS + KICKS;
     const pm = new THREE.ShaderMaterial({
       uniforms: { uCol: { value: color }, uK: { value: k }, uSun: this.u.uSun, uBodyW: { value: new THREE.Vector3(0, 1e5, 0) } },
       transparent: true,
@@ -190,10 +195,11 @@ export class LandingDust {
         }`,
     });
     this.mats.push(pm);
-    this.puffs = new THREE.InstancedMesh(q, pm, PUFFS);
+    this.puffs = new THREE.InstancedMesh(q, pm, PUFFS + KICKS);
     this.puffs.frustumCulled = false;
     this.puffs.renderOrder = 4;
     for (let i = 0; i < PUFFS; i++) this.st.push({ a: 0, r: 0, v: 0, h: 0, s: 0, age: 1, life: 0, o: Math.random() });
+    for (let i = 0; i < KICKS; i++) this.kicks.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), s: 0, age: 0, o: 0, live: false });
     this.group.add(this.puffs);
     this.group.visible = false;
   }
@@ -208,9 +214,16 @@ export class LandingDust {
     (this.puffs.material as THREE.ShaderMaterial).uniforms.uBodyW.value.copy(body);
     this.u.uReach.value = reach;
     this.u.uTime.value += dt;
-    this.group.visible = amt > 0.01;
-    if (!this.group.visible) {
-      for (const p of this.st) p.age = p.life;
+    this.group.visible = amt > 0.01 || this.kickT > 0;
+    if (this.kickT > 0 || this.kicks[0].live) this.updateKicks(dt);
+    if (amt <= 0.01) {
+      for (let i = 0; i < PUFFS; i++) {
+        this.st[i].age = this.st[i].life;
+        this.pA[i * 2] = 0;
+      }
+      this.u.uAmt.value = 0;
+      const g = this.puffs.geometry;
+      for (const n of ['iPos', 'iDir', 'iSize', 'iA']) (g.getAttribute(n) as THREE.BufferAttribute).needsUpdate = true;
       return;
     }
     const gy0 = this.terrain.height(centre.x, centre.z);
@@ -263,6 +276,57 @@ export class LandingDust {
     }
     const g = this.puffs.geometry;
     for (const n of ['iPos', 'iDir', 'iSize', 'iA']) (g.getAttribute(n) as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  /**
+   * Footpads touching down at ~0.3-0.6 m/s: each throws a low, thin fan of grains a metre
+   * or two out. In vacuum there is no cloud - every grain flies its own parabola (1.62 m/s²)
+   * and is down again within a second or so.
+   */
+  kick(pads: THREE.Vector3[], speed: number): void {
+    let k = 0;
+    const per = Math.floor(KICKS / pads.length);
+    for (const pad of pads) {
+      for (let n = 0; n < per; n++, k++) {
+        const g = this.kicks[k];
+        const a = Math.random() * Math.PI * 2, r = 0.45 + Math.random() * 0.25;
+        g.p.set(pad.x + Math.cos(a) * r, pad.y + 0.05, pad.z + Math.sin(a) * r);
+        // Out of the pad's rim, low (10-30°), up to ~2.5x the touchdown speed.
+        const v = speed * (0.8 + Math.random() * 1.8), el = THREE.MathUtils.degToRad(10 + Math.random() * 20);
+        g.v.set(Math.cos(a) * Math.cos(el) * v, Math.sin(el) * v, Math.sin(a) * Math.cos(el) * v);
+        g.s = 0.06 + Math.random() * 0.12;
+        g.age = 0;
+        g.o = Math.random();
+        g.live = true;
+      }
+    }
+    this.kickT = 3;
+  }
+
+  private updateKicks(dt: number): void {
+    this.kickT -= dt;
+    for (let i = 0; i < KICKS; i++) {
+      const g = this.kicks[i], j = PUFFS + i;
+      if (!g.live) {
+        this.pA[j * 2] = 0;
+        continue;
+      }
+      g.age += dt;
+      g.v.y -= 1.62 * dt;
+      g.p.addScaledVector(g.v, dt);
+      const gy = this.terrain.height(g.p.x, g.p.z);
+      if (g.p.y < gy) {
+        g.live = false;
+        this.pA[j * 2] = 0;
+        continue;
+      }
+      this.pPos.set([g.p.x, g.p.y, g.p.z], j * 3);
+      const sp = g.v.length();
+      this.pDir.set([g.v.x / sp, g.v.y / sp, g.v.z / sp, sp / 60], j * 4);
+      this.pSize[j * 2] = g.s;
+      this.pA[j * 2] = 0.9 * Math.min(1, g.age * 20);
+      this.pA[j * 2 + 1] = g.o;
+    }
   }
 
   dispose(): void {
