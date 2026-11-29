@@ -516,7 +516,7 @@ function setupMenu(game: Game): void {
   startBtn.addEventListener('click', play);
   // Watch the LM land (Apollo 15), then play on from the landing site.
   const landBtn = $<HTMLButtonElement>('#land-watch');
-  landBtn.classList.toggle('hidden', SITE.id !== 'apollo15' && SITE.id !== 'jezero');
+  landBtn.classList.toggle('hidden', !['apollo15', 'apollo17', 'jezero'].includes(SITE.id));
   landBtn.addEventListener('click', async () => {
     // The mission briefing waits until the LM is down (it would pause the descent).
     watchingLanding = true;

@@ -20,7 +20,9 @@ from PIL import Image
 from scipy.ndimage import map_coordinates
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "public", "data")
+import sys
+# Site folder: public/data (Apollo 15) or e.g. "apollo17" as the first argument.
+OUT = os.path.join(ROOT, "public", "data", *(sys.argv[1:2]))
 R = 1737400.0
 S3 = "https://asc-pds-services.s3.us-west-2.amazonaws.com/mosaic/"
 SRC = {

@@ -21,25 +21,56 @@ import { dataUrl } from '../version';
 const G_MOON = 1.62;
 const FT = 3.28084;
 const TAN_APPROACH = Math.tan(THREE.MathUtils.degToRad(25));
-/** Seconds from PDI: contact light (probes touch, ~1.7 m up), then touchdown. */
-const T_CONTACT = 737;
-export const LANDING_T = 739;
-const T_P64 = 560;
-const V0 = 1695, V_HG = 118, R_HG = 4570;
-/** The recording starts at GET 104:30:00, 12 s before PDI. */
-const AUDIO_OFFSET = 12;
 
-// Irwin's callouts (s from PDI, feet); PDI ~50 000 ft (nominal).
-const H_PTS: [number, number][] = ([
-  [0, 50000], [379, 30000], [546, 8000], [560, 7000], [575, 5000], [584, 4000], [594, 3000], [609, 2000],
-  [631, 1000], [635, 900], [637, 800], [641, 700], [646, 600], [650, 500], [656, 400], [663, 300], [670, 250],
-  [676, 200], [679, 150], [684, 120], [688, 100], [694, 80], [699, 60], [702, 50], [706, 40], [710, 30],
-  [713, 25], [720, 20], [722, 15], [730, 10], [735, 8], [T_CONTACT, 5.6], [LANDING_T, 0],
-] as [number, number][]).map(([s, f]) => [s, f / FT]);
+/** One Apollo landing: the crew's callouts (feet) and the real air-to-ground recording. */
+export interface LandingProfile {
+  lm: string;
+  /** Seconds from PDI to contact light. */
+  tContact: number;
+  /** High gate (P64). */
+  tP64: number;
+  /** Orbital speed at PDI, high-gate speed (m/s) and range (m). */
+  v0: number;
+  vHG: number;
+  rHG: number;
+  /** [s from PDI, feet] callouts. */
+  pts: [number, number][];
+  /** Data files (in the site's data folder) and the recording's start, s before PDI. */
+  audio: string;
+  script: string;
+  audioOffset: number;
+  /** GET of PDI (s). */
+  get0: number;
+  startKey: string;
+}
 
-/** Monotone cubic (Fritsch-Carlson) through H_PTS. */
-const pchip = (() => {
-  const x = H_PTS.map((p) => p[0]), y = H_PTS.map((p) => p[1]), n = x.length;
+export const A15: LandingProfile = {
+  lm: 'FALCON', tContact: 737, tP64: 560, v0: 1695, vHG: 118, rHG: 4570, audio: 'a15_descent.mp3', script: 'a15_descent.json', audioOffset: 12,
+  get0: 104 * 3600 + 30 * 60 + 12, startKey: 'landStart',
+  // Irwin's callouts; PDI ~50 000 ft (nominal).
+  pts: [
+    [0, 50000], [379, 30000], [546, 8000], [560, 7000], [575, 5000], [584, 4000], [594, 3000], [609, 2000],
+    [631, 1000], [635, 900], [637, 800], [641, 700], [646, 600], [650, 500], [656, 400], [663, 300], [670, 250],
+    [676, 200], [679, 150], [684, 120], [688, 100], [694, 80], [699, 60], [702, 50], [706, 40], [710, 30],
+    [713, 25], [720, 20], [722, 15], [730, 10], [735, 8],
+  ],
+};
+
+export const A17: LandingProfile = {
+  lm: 'CHALLENGER', tContact: 727, tP64: 568, v0: 1695, vHG: 120, rHG: 4600, audio: 'a17_descent.mp3', script: 'a17_descent.json', audioOffset: 55,
+  get0: 112 * 3600 + 49 * 60 + 51, startKey: 'landStart17',
+  // Schmitt's and Cernan's callouts (they came in high: ~51 500 ft at 2:39).
+  pts: [
+    [0, 56000], [159, 51500], [313, 36500], [337, 34000], [368, 31000], [432, 25000], [568, 7000], [583, 5000],
+    [590, 4000], [596, 3500], [608, 2500], [613, 2000], [620, 1500], [641, 500], [646, 400], [651, 300],
+    [664, 200], [684, 90], [690, 80], [712, 25], [716, 20], [722, 10],
+  ],
+};
+
+/** Monotone cubic (Fritsch-Carlson) through the callouts, ending at contact and touchdown. */
+function makeHeight(p: LandingProfile): (tt: number) => number {
+  const P = [...p.pts, [p.tContact, 5.6], [p.tContact + 2, 0]].map(([s, f]) => [s, f / FT]);
+  const x = P.map((q) => q[0]), y = P.map((q) => q[1]), n = x.length;
   const d: number[] = [], m: number[] = new Array(n).fill(0);
   for (let i = 0; i < n - 1; i++) d.push((y[i + 1] - y[i]) / (x[i + 1] - x[i]));
   m[0] = d[0];
@@ -53,24 +84,27 @@ const pchip = (() => {
     const h00 = 2 * s ** 3 - 3 * s ** 2 + 1, h10 = s ** 3 - 2 * s ** 2 + s, h01 = -2 * s ** 3 + 3 * s ** 2, h11 = s ** 3 - s ** 2;
     return h00 * y[i] + h10 * h * m[i] + h01 * y[i + 1] + h11 * h * m[i + 1];
   };
-})();
+}
 
 /** Range east of the site (m) at time tt. */
-function range(tt: number): number {
+function makeRange(p: LandingProfile, pchip: (t: number) => number): (tt: number) => number {
+  const T = p.tP64;
   // Braking: speed falls linearly from orbital to high-gate speed.
   const brake = (q: number) => {
-    const qq = Math.min(q, T_P64), a = (V0 - V_HG) / T_P64;
-    return R_HG + (V0 * (T_P64 - qq) - 0.5 * a * (T_P64 * T_P64 - qq * qq));
+    const qq = Math.min(q, T), a = (p.v0 - p.vHG) / T;
+    return p.rHG + (p.v0 * (T - qq) - 0.5 * a * (T * T - qq * qq));
   };
   // Approach: along the 25-degree line of sight, flattening out in P66.
   const appr = (q: number) => {
     const h = pchip(q);
     return h > 150 ? h / TAN_APPROACH : (150 / TAN_APPROACH) * Math.pow(Math.max(h, 0) / 150, 1.5);
   };
-  if (tt <= T_P64 - 15) return brake(tt);
-  if (tt >= T_P64 + 15) return appr(tt);
-  const w = THREE.MathUtils.smoothstep(tt, T_P64 - 15, T_P64 + 15);
-  return brake(tt) * (1 - w) + appr(tt) * w;
+  return (tt: number) => {
+    if (tt <= T - 15) return brake(tt);
+    if (tt >= T + 15) return appr(tt);
+    const w = THREE.MathUtils.smoothstep(tt, T - 15, T + 15);
+    return brake(tt) * (1 - w) + appr(tt) * w;
+  };
 }
 
 interface Line { t: number; who: string; text: string }
@@ -104,8 +138,18 @@ export class Landing {
   private shakeT = 0;
   snap = true;
   onDone?: () => void;
+  private pchip: (t: number) => number;
+  private range: (t: number) => number;
+  private T_CONTACT: number;
+  private LANDING_T: number;
+  private T_P64: number;
 
-  constructor(private terrain: TerrainData, private lm: THREE.Object3D, private scene: THREE.Scene, sun: THREE.DirectionalLight, base: string) {
+  constructor(private terrain: TerrainData, private lm: THREE.Object3D, private scene: THREE.Scene, sun: THREE.DirectionalLight, base: string, private prof: LandingProfile = A15) {
+    this.pchip = makeHeight(prof);
+    this.range = makeRange(prof, this.pchip);
+    this.T_CONTACT = prof.tContact;
+    this.LANDING_T = prof.tContact + 2;
+    this.T_P64 = prof.tP64;
     this.site = lm.position.clone();
     // From the cabin the LM's own hull is not drawn (the eye is inside it), but it still
     // casts its shadow: it goes on layer 1, which the shadow camera sees.
@@ -160,9 +204,9 @@ export class Landing {
     lm.add(this.plume);
 
     // The real air-to-ground loop (ALSJ, public domain), and its transcript.
-    this.audio = new Audio(dataUrl(`${base}a15_descent.mp3`));
+    this.audio = new Audio(dataUrl(`${base}${prof.audio}`));
     this.audio.preload = 'auto';
-    void fetch(dataUrl(`${base}a15_descent.json`)).then((r) => r.json()).then((a: [number, string, string][]) => {
+    void fetch(dataUrl(`${base}${prof.script}`)).then((r) => r.json()).then((a: [number, string, string][]) => {
       this.lines = a.map(([tt, who, text]) => ({ t: tt, who, text }));
       this.lineIdx = this.lines.findIndex((l) => l.t > this.t);
       if (this.lineIdx < 0) this.lineIdx = this.lines.length;
@@ -214,7 +258,7 @@ export class Landing {
     btn(t('landSkipBtn'), () => this.skip());
     this.overlay.append(this.windowSvg, this.tele, this.caption, hint);
     document.body.appendChild(this.overlay);
-    this.showCaption(t('landStart'), 6);
+    this.showCaption(t(prof.startKey), 6);
   }
 
   /** The descent engine as heard in the cabin: a low rumble through the structure. */
@@ -259,8 +303,8 @@ export class Landing {
 
   /** Position at time tt (world). */
   private posAt(tt: number, out = new THREE.Vector3()): THREE.Vector3 {
-    out.copy(this.site).addScaledVector(this.east, range(tt));
-    out.y = this.site.y + pchip(tt);
+    out.copy(this.site).addScaledVector(this.east, this.range(tt));
+    out.y = this.site.y + this.pchip(tt);
     return out;
   }
 
@@ -269,8 +313,8 @@ export class Landing {
     if (this.done) return;
     this.t += dt;
     // Keep the recording in step (it may start late on a slow load, or after a skip).
-    if (this.t > -AUDIO_OFFSET + 0.5) {
-      const want = this.t + AUDIO_OFFSET;
+    if (this.t > -this.prof.audioOffset + 0.5) {
+      const want = this.t + this.prof.audioOffset;
       if (this.audio.paused && (!this.audio.duration || want < this.audio.duration - 1)) void this.audio.play().catch(() => undefined);
       if (Math.abs(this.audio.currentTime - want) > 0.6 && this.audio.readyState >= 2) this.audio.currentTime = want;
     }
@@ -281,7 +325,7 @@ export class Landing {
     const e = 0.5;
     const p0 = this.posAt(tt - e), p1 = this.posAt(tt + e);
     const acc = p1.clone().add(p0).addScaledVector(pos, -2).divideScalar(e * e);
-    const firing = this.t >= 0 && this.t < T_CONTACT;
+    const firing = this.t >= 0 && this.t < this.T_CONTACT;
     // (The height is interpolated between callouts: keep the acceleration physical.)
     acc.y = THREE.MathUtils.clamp(acc.y, -1.0, 2.0);
     acc.x = THREE.MathUtils.clamp(acc.x, -0.5, 3.2);
@@ -289,8 +333,8 @@ export class Landing {
     let Tt = thrust.lengthSq() > 1e-4 ? thrust.clone().normalize() : new THREE.Vector3(0, 1, 0);
     // From high gate the guidance pitches the LM up by its own programme (the approach is
     // flown for the view of the site): ~38 deg back at high gate, upright by low gate.
-    if (this.t >= T_P64 - 5) {
-      const pitch = THREE.MathUtils.degToRad(38) * (1 - THREE.MathUtils.smoothstep(this.t, T_P64, 652));
+    if (this.t >= this.T_P64 - 5) {
+      const pitch = THREE.MathUtils.degToRad(38) * (1 - THREE.MathUtils.smoothstep(this.t, this.T_P64, 652));
       Tt = new THREE.Vector3(Math.sin(pitch), Math.cos(pitch), 0);
     }
     // The LM turns at a few degrees per second: the attitude follows, it does not jump.
@@ -312,7 +356,7 @@ export class Landing {
     // Attitude hold is not rigid: the autopilot lets the LM drift inside a deadband and
     // knocks it back with RCS pulses (a slow saw-tooth rocking of a fraction of a degree);
     // in P66 Scott flies the attitude by hand - larger, irregular corrections.
-    const hNow = pchip(tt);
+    const hNow = this.pchip(tt);
     const db = THREE.MathUtils.degToRad(hNow < 150 && firing ? 1.6 : 0.5);
     for (let k = 0; k < 3; k++) {
       this.att[k] += this.attW[k] * dt;
@@ -337,7 +381,7 @@ export class Landing {
     }
     // Dust: from ~60 ft down, thickening as the engine nears the ground; gone at cutoff
     // (no air: the grains fly ballistically and the sheet vanishes at once).
-    const h = pchip(tt);
+    const h = this.pchip(tt);
     const amt = firing ? THREE.MathUtils.clamp(1 - (h - 2) / 18, 0, 1) : 0;
     this.dustU.uAmt.value = amt;
     this.dustU.uTime.value += dt;
@@ -345,19 +389,19 @@ export class Landing {
     this.dust.position.set(pos.x, this.terrain.height(pos.x, pos.z) + 0.35, pos.z);
     this.dust.visible = amt > 0.01;
     // Telemetry.
-    const hdot = (pchip(tt + 0.5) - pchip(tt - 0.5)) * FT, vfwd = (range(tt - 0.5) - range(tt + 0.5)) * FT;
-    const prog = this.t < T_P64 ? 'P63' : h > 150 ? 'P64' : this.t < LANDING_T ? 'P66' : 'P68';
-    const get = 104 * 3600 + 30 * 60 + 12 + Math.floor(this.t);
+    const hdot = (this.pchip(tt + 0.5) - this.pchip(tt - 0.5)) * FT, vfwd = (this.range(tt - 0.5) - this.range(tt + 0.5)) * FT;
+    const prog = this.t < this.T_P64 ? 'P63' : h > 150 ? 'P64' : this.t < this.LANDING_T ? 'P66' : 'P68';
+    const get = this.prof.get0 + Math.floor(this.t);
     const getS = `${Math.floor(get / 3600)}:${String(Math.floor(get / 60) % 60).padStart(2, '0')}:${String(get % 60).padStart(2, '0')}`;
-    this.tele.innerHTML = `<div style="color:#9fc;letter-spacing:.08em">FALCON · ${prog} · GET ${getS}</div>` +
+    this.tele.innerHTML = `<div style="color:#9fc;letter-spacing:.08em">${this.prof.lm} · ${prog} · GET ${getS}</div>` +
       `ALT &nbsp;<b>${Math.round(h * FT).toString().padStart(6)}</b> ft<br>ALT RATE <b>${hdot.toFixed(0)}</b> ft/s<br>FWD VEL &nbsp;<b>${vfwd.toFixed(0)}</b> ft/s<br>` +
-      `RANGE &nbsp;<b>${(range(tt) / 1852).toFixed(1)}</b> nmi`;
+      `RANGE &nbsp;<b>${(this.range(tt) / 1852).toFixed(1)}</b> nmi`;
     // Transcript of the loop, as it is heard.
     while (this.lineIdx < this.lines.length && this.lines[this.lineIdx].t <= this.t) {
       const l = this.lines[this.lineIdx++];
       if (this.t - l.t < 3) this.showCaption(`<b style="color:#9fc">${l.who}:</b> ${l.text}`, 3.5 + l.text.length / 22);
     }
-    if (this.t >= LANDING_T + 22) this.finish();
+    if (this.t >= this.LANDING_T + 22) this.finish();
     this.capTimer -= dt;
     if (this.capTimer <= 0) this.caption.style.opacity = '0';
     this.windowSvg.style.display = this.view === 'cabin' ? '' : 'none';
@@ -393,11 +437,14 @@ export class Landing {
       // on; the ground and the horizon stay put. In the last ~150 m: a camera on the plain.
       const p = lm.position;
       this.shotT -= dt;
-      if (alt < 150) {
+      if (alt < 25) {
         if (!this.shotFixed) {
           this.shotFixed = true;
-          const x = this.site.x + 55, z = this.site.z + 38;
-          this.shotCam.set(x, this.terrain.height(x, z) + 1.7, z);
+          // East of the site, the low morning Sun at the camera's back: the LM and the
+          // massifs beyond lit, not black against the light.
+          // ~300 m off and a little up: the LM low over the plain, the massifs behind it.
+          const x = this.site.x + 280, z = this.site.z + 110;
+          this.shotCam.set(x, this.terrain.height(x, z) + 9, z);
         }
       } else if (this.shotT <= 0 || cam.position.distanceTo(p) > 900) {
         this.shotFixed = false;
@@ -406,14 +453,26 @@ export class Landing {
         // above (the ground in view below the LM), 40-260 m away.
         const tt0 = Math.max(this.t, 0);
         let k = 8;
-        while (k > 0.5 && this.posAt(tt0 + k).distanceTo(p) > 600) k *= 0.8;
-        const ahead = this.posAt(tt0 + k);
+        while (k > 0.5 && this.posAt(Math.max(0, tt0 - k * 0.6)).distanceTo(p) > 400) k *= 0.8;
+        // Behind it (to the east, toward the Sun): the LM moves away into the lit landscape.
+        const ahead = this.posAt(Math.max(0, tt0 - k * 0.6));
         const side = THREE.MathUtils.clamp(40 + alt * 0.015, 40, 260);
         const sgn = Math.random() < 0.5 ? -1 : 1;
         // (Above the LM's present height: looking down on it, with the ground behind.)
         this.shotCam.set(ahead.x, Math.max(ahead.y, p.y) + side * (0.2 + Math.random() * 0.35), ahead.z + sgn * side);
-        const gy = this.terrain.height(this.shotCam.x, this.shotCam.z) + 2;
-        if (this.shotCam.y < gy) this.shotCam.y = gy;
+        // Above the ground there (massifs outside the DTM window too), and with a clear line
+        // to the LM: raised until no ridge stands in between.
+        const ground = (x: number, z: number) => Math.max(this.terrain.height(x, z), this.terrain.far ? this.terrain.farHeight(x, z) : -1e9);
+        if (this.shotCam.y < ground(this.shotCam.x, this.shotCam.z) + 20) this.shotCam.y = ground(this.shotCam.x, this.shotCam.z) + 20;
+        for (let tries = 0; tries < 30; tries++) {
+          let blocked = false;
+          for (let k = 1; k < 24; k++) {
+            const q = this.shotCam.clone().lerp(p, k / 24);
+            if (q.y < ground(q.x, q.z) + 5) { blocked = true; break; }
+          }
+          if (!blocked) break;
+          this.shotCam.y += 60;
+        }
       }
       cam.position.copy(this.shotCam);
       cam.up.set(0, 1, 0);
@@ -436,8 +495,8 @@ export class Landing {
 
   /** Skip ahead: to the pitchover (P64), then to the last seconds, then end. */
   skip(): void {
-    if (this.t < T_P64 - 20) this.t = T_P64 - 20;
-    else if (this.t < LANDING_T - 30) this.t = LANDING_T - 30;
+    if (this.t < this.T_P64 - 20) this.t = this.T_P64 - 20;
+    else if (this.t < this.LANDING_T - 30) this.t = this.LANDING_T - 30;
     else this.finish();
     this.lineIdx = this.lines.findIndex((l) => l.t > this.t);
     if (this.lineIdx < 0) this.lineIdx = this.lines.length;

@@ -43,7 +43,7 @@ import { FarTerrain } from './terrain/FarTerrain';
 import { TerrainRenderer } from './terrain/TerrainRenderer';
 import { DetailTiles } from './terrain/DetailTiles';
 import { t } from './i18n';
-import { Landing } from './landing/Landing';
+import { A15, A17, Landing } from './landing/Landing';
 import { OrbitTerrain } from './landing/OrbitTerrain';
 import { MarsLanding } from './landing/MarsLanding';
 import { site, world } from './world';
@@ -2275,18 +2275,20 @@ export class Game {
    */
   async startLanding(): Promise<boolean> {
     if (site().id === 'jezero') return this.startMarsLanding();
-    if (!this.lmObject || this.landing || site().id !== 'apollo15') return false;
-    // The ground under the whole descent (800 x 360 km), loaded now (~0.6 MB).
-    const base = `${import.meta.env.BASE_URL}data/`;
+    const a17 = site().id === 'apollo17';
+    if (!this.lmObject || this.landing || (site().id !== 'apollo15' && !a17)) return false;
+    // The ground under the whole descent (800 x 360 km), loaded now.
+    const base = `${import.meta.env.BASE_URL}${site().dataDir}`;
     const orbit = await OrbitTerrain.load(base, this.terrain);
     if (orbit) this.scene.add(orbit.mesh);
     // Real time, from the epoch of the landing (contact at 22:16:29 UT) less the 12:17 burn.
     const savedScale = this.timeScale;
-    this.setTime(Date.parse('1971-07-30T22:16:29Z') - 737000 - 6000, 1);
+    // (Apollo 17: contact at 19:54:58 UT on 11 December 1972, 12:07 after PDI.)
+    this.setTime(a17 ? Date.parse('1972-12-11T19:54:58Z') - 727000 - 6000 : Date.parse('1971-07-30T22:16:29Z') - 737000 - 6000, 1);
     this.rover.object.visible = false;
     for (const o of this.surfaceKit) o.visible = false;
     document.body.classList.add('landing');
-    const l = new Landing(this.terrain, this.lmObject, this.scene, this.sun, base);
+    const l = new Landing(this.terrain, this.lmObject, this.scene, this.sun, base, a17 ? A17 : A15);
     // Capture phase, before the game's own key handling (C is also its camera key).
     const keys = (e: KeyboardEvent) => {
       if (e.repeat) return;
