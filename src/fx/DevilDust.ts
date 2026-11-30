@@ -83,8 +83,13 @@ export class DevilDust {
     const mat = new THREE.ShaderMaterial({
       uniforms: { uColor: { value: new THREE.Color(0.55, 0.38, 0.25) }, uScale: { value: 700 } },
       vertexShader: `attribute float aSize; attribute float aAlpha; varying float vA; uniform float uScale;
-        void main() { vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = clamp(aSize * uScale / max(-mv.z, 0.1), 0.75, 36.0); gl_Position = projectionMatrix * mv; }`,
+        void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          // A grain smaller than ~2 px is not seen as a grain: it is drawn 2 px wide with its
+          // light spread over that area (alpha ∝ area), and beyond ~35-70 m the grains are
+          // left to the volumetric column alone - no dotted speckle at a distance.
+          float s = aSize * uScale / max(-mv.z, 0.1);
+          vA = aAlpha * min(1.0, s * s / 4.0) * (1.0 - smoothstep(35.0, 70.0, -mv.z));
+          gl_PointSize = clamp(s, 2.0, 36.0); gl_Position = projectionMatrix * mv; }`,
       fragmentShader: `uniform vec3 uColor; varying float vA;
         void main() { vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0) discard;
           gl_FragColor = vec4(uColor, vA * (1.0 - r));

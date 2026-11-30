@@ -184,11 +184,16 @@ export class MarsWeather {
           float trans = 1.0;
           vec3 col = vec3(0.0);
           float phase = 0.7 * hg(0.6, dot(rd, uSun)) + 0.3;
+          // Seen from afar a pixel spans metres of the column: the eddies average out into a
+          // smooth haze (texture contrast fades with the pixel footprint).
+          float far = smoothstep(10.0, 60.0, length(vC.xz - cameraPosition.xz));
           vec2 sunH = normalize(uSun.xz + 1e-4);
           for (int i = 0; i < N; i++) {
             if (i >= uSteps) break;
-            // Per-pixel jitter of the steps (screen-space integer hash): grain, not bands.
-            float t = t0 + (float(i) + 0.5 + 0.5 * (h3(vec3(gl_FragCoord.xy, float(i) + floor(uTime * 30.0))) - 0.5)) * dt;
+            // Per-pixel jitter of the steps (exact integer hash): grain instead of bands, close
+            // by only - from afar the crawling grain read as particles, which an eye cannot
+            // resolve at a hundred metres; there the column is smoothed instead.
+            float t = t0 + (float(i) + 0.5 + 0.5 * (1.0 - far) * (h3(vec3(gl_FragCoord.xy, float(i) + floor(uTime * 30.0))) - 0.5)) * dt;
             vec3 p = ro + rd * t;
             float y = (p.y - vC.y) / H;
             // Axis: wind shear bends the top downwind (stronger wind aloft); the column also
@@ -235,6 +240,7 @@ export class MarsWeather {
               turbN = smoothstep(0.25, 0.85, tA * 0.5 + tB * 0.35 + tC * 0.25) * 1.4;
             }
             float nz = mix(turbN, lamN, lam) * (0.6 + 0.4 * n3(vec3(q / rc * 0.8, y * 5.0 - uTime * 0.7) + vP.y));
+            nz = mix(nz, 0.75, far * 0.7);
             float dens = (wall + core) * nz * top;
             // Dense debris skirt hugging the ground, wider than the column.
             dens += skirt * nz;
@@ -242,7 +248,7 @@ export class MarsWeather {
             float lit = 0.55 + 0.45 * dot(normalize(q + 1e-4), sunH);
             // Martian dust: single-scattering albedo ~0.9 in red, lower in blue.
             vec3 c = (uLight * phase * lit + uAmb) * vec3(0.92, 0.66, 0.46);
-            float a1 = 1.0 - exp(-dens * dt * 0.6);
+            float a1 = 1.0 - exp(-dens * dt * 1.1);
             col += trans * a1 * c;
             trans *= 1.0 - a1;
             if (trans < 0.03) break;
