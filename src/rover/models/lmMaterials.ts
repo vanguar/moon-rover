@@ -82,10 +82,10 @@ export function realisticLmMaterials(root: THREE.Object3D): void {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const old = mesh.material as THREE.MeshStandardMaterial;
-    let m = done.get(old) as THREE.MeshPhysicalMaterial | undefined;
+    let m = done.get(old) as THREE.MeshStandardMaterial | undefined;
     if (!m) {
       const hex = old.color?.getHexString() ?? '';
-      m = new THREE.MeshPhysicalMaterial({ map: old.map, name: old.name, side: old.side, transparent: old.transparent, opacity: old.opacity });
+      m = new THREE.MeshStandardMaterial({ map: old.map, name: old.name, side: old.side, transparent: old.transparent, opacity: old.opacity });
       if (old.map) {
         // Decals (flag, "UNITED STATES"): painted, matte.
         m.color.copy(old.color);

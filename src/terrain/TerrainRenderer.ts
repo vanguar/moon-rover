@@ -23,7 +23,10 @@ interface Chunk {
  */
 export class TerrainRenderer {
   readonly group = new THREE.Group();
-  readonly material: THREE.MeshLambertMaterial;
+  /** The ground material in use (one per quality variant, see setQuality). */
+  material: THREE.MeshLambertMaterial;
+  /** Shader variants by key (craterlet level, crater shadows). */
+  private variants = new Map<string, THREE.MeshLambertMaterial>();
   readonly uniforms: {
     uRover: { value: THREE.Vector2 };
     uRtRange: { value: number };
@@ -127,7 +130,8 @@ export class TerrainRenderer {
       paveTex.needsUpdate = true;
     }
     this.material = makeLunar(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'terrain', (shader) => {
-      shader.defines = { ...(shader.defines ?? {}), CRATERLETS: this.craterletLevel(), CRATER_SHADOWS: this.q.level === 'low' ? 0 : 1, MARS: this.mars ? 1 : 0, PAVE: paveTex ? 1 : 0 };
+      // (CRATERLETS and CRATER_SHADOWS come from the variant's material.defines.)
+      shader.defines = { ...(shader.defines ?? {}), MARS: this.mars ? 1 : 0, PAVE: paveTex ? 1 : 0 };
       Object.assign(shader.uniforms, {
         uOrtho: { value: ortho },
         uBaked: u.uBaked,
@@ -869,6 +873,8 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
         );
     });
 
+    this.setupVariant(this.material, this.q);
+    this.variants.set(this.variantKey(this.q), this.material);
     const nWorkers = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1));
     for (let i = 0; i < nWorkers; i++) {
       const w = new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' });
@@ -879,16 +885,6 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
     }
   }
 
-  private craterletLevel(): number {
-    // Mars: none. Its air slows and burns up small impactors and the wind fills what pits
-    // remain, so decimetre craterlets (everywhere on the Moon) are nearly absent - drawn
-    // here they read as a field of dents.
-    if (this.mars) return 0;
-    // The 2 m craterlets are the Moon's surface itself: on every level (Low draws them
-    // without their cast shadows, CRATER_SHADOWS), so a lower automatic quality does
-    // not wipe the small craters off the ground.
-    return this.q.level === 'low' || this.q.level === 'medium' ? 1 : this.q.level === 'high' ? 2 : 3;
-  }
 
   /** 2 m slope map of the DTM (RG8: dh/dx, dh/dz) for per-pixel normals at distance. */
   private buildNormalTexture(t: TerrainData): THREE.DataTexture {
@@ -977,13 +973,45 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
     this.uniforms.uSunShadow.value.set(dir.x / h, dir.z / h, Math.min(30, h / Math.max(dir.y, 0.02)));
   }
 
-  setQuality(q: QualitySettings): void {
+  setQuality(q: QualitySettings, keepShader = false): void {
     this.q = q;
     this.uniforms.uRtRange.value = q.shadowRange;
     this.uniforms.uLodD.value.set(...(q.lodDistances as [number, number, number, number]));
     for (const c of this.chunks.values()) c.level = -1; // force rebuild at new LOD
-    this.material.customProgramCacheKey = () => `lunar-terrain-${this.craterletLevel()}-${this.q.level === 'low' ? 0 : 1}`;
-    this.material.needsUpdate = true;
+    // The ground shader is large: on Direct3D (ANGLE on Windows) a variant is compiled
+    // only when first drawn, seconds on integrated graphics - and no background compile
+    // can do it ahead. So the automatic quality, which acts in the middle of play
+    // (keepShader), leaves the shader as it is; it changes only when the player picks a
+    // level in the menu. Variants already built are kept and reused.
+    if (keepShader) return;
+    const key = this.variantKey(q);
+    if (!this.variants.has(key)) {
+      const m = this.material.clone();
+      m.onBeforeCompile = this.material.onBeforeCompile;
+      this.setupVariant(m, q);
+      this.variants.set(key, m);
+    }
+    this.useVariant(key);
+  }
+
+  private variantKey(q: QualitySettings): string {
+    const cl = this.mars ? 0 : q.level === 'low' || q.level === 'medium' ? 1 : q.level === 'high' ? 2 : 3;
+    return `${cl}-${q.level === 'low' ? 0 : 1}`;
+  }
+
+  private setupVariant(m: THREE.MeshLambertMaterial, q: QualitySettings): void {
+    const [cl, cs] = this.variantKey(q).split('-').map(Number);
+    m.defines = { ...(m.defines ?? {}), CRATERLETS: cl, CRATER_SHADOWS: cs };
+    const key = `lunar-terrain-${cl}-${cs}`;
+    m.customProgramCacheKey = () => key;
+    m.needsUpdate = true;
+  }
+
+  private useVariant(key: string): void {
+    const m = this.variants.get(key)!;
+    if (m === this.material) return;
+    this.material = m;
+    for (const c of this.chunks.values()) if (c.mesh) c.mesh.material = m;
   }
 
   private levelFor(ix: number, iz: number, cam: THREE.Vector3): number {

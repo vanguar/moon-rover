@@ -81,32 +81,32 @@ export class Hud {
     const ter = this.terrain;
     const e = this.els;
 
-    e.speed.textContent = (Math.abs(f ? f.speed : rover.speed) * 3.6).toFixed(1);
+    this.txt(e.speed, (Math.abs(f ? f.speed : rover.speed) * 3.6).toFixed(1));
     const altAbs = p.y + ter.meta.minHeight;
-    e.alt.textContent = `${altAbs.toFixed(0)}`;
+    this.txt(e.alt, `${altAbs.toFixed(0)}`);
     ter.normal(p.x, p.z, this.slopeN, 1.5);
     const slope = (Math.acos(Math.min(1, this.slopeN[1])) * 180) / Math.PI;
-    e.slope.textContent = slope.toFixed(1);
-    e.odo.textContent = (rover.odometer / 1000).toFixed(2);
-    e.hdgVal.textContent = `${Math.round(heading).toString().padStart(3, '0')}°`;
+    this.txt(e.slope, slope.toFixed(1));
+    this.txt(e.odo, (rover.odometer / 1000).toFixed(2));
+    this.txt(e.hdgVal, `${Math.round(heading).toString().padStart(3, '0')}°`);
     const pct = rover.battery * 100;
-    e.batt.textContent = pct.toFixed(pct < 10 ? 1 : 0);
-    e.battBar.style.width = `${pct}%`;
-    e.battBar.style.background = pct < 15 ? '#ff4b3e' : pct < 35 ? '#ffb020' : '#58d68d';
-    e.power.textContent = Math.round(rover.power + rover.solar).toString();
-    e.solar.textContent = Math.round(rover.solar).toString();
-    if (this.elec) this.elec.textContent = rover.elecTemp.toFixed(0);
-    if (this.range) this.range.textContent = rover.rangeKm.toFixed(1);
+    this.txt(e.batt, pct.toFixed(pct < 10 ? 1 : 0));
+    this.css(e.battBar, 'width', `${pct.toFixed(1)}%`);
+    this.css(e.battBar, 'background', pct < 15 ? '#ff4b3e' : pct < 35 ? '#ffb020' : '#58d68d');
+    this.txt(e.power, Math.round(rover.power + rover.solar).toString());
+    this.txt(e.solar, Math.round(rover.solar).toString());
+    if (this.elec) this.txt(this.elec, rover.elecTemp.toFixed(0));
+    if (this.range) this.txt(this.range, rover.rangeKm.toFixed(1));
     this.o2Line?.classList.toggle('hidden', this.o2 === null);
-    if (this.o2El && this.o2 !== null) this.o2El.textContent = fmtHM(this.o2);
-    e.roll.textContent = `${roll.toFixed(0)}°`;
-    e.pitch.textContent = `${pitch.toFixed(0)}°`;
+    if (this.o2El && this.o2 !== null) this.txt(this.o2El, fmtHM(this.o2));
+    this.txt(e.roll, `${roll.toFixed(0)}°`);
+    this.txt(e.pitch, `${pitch.toFixed(0)}°`);
     e.lights.classList.toggle('on', rover.headlights);
-    e.fps.textContent = fps.toFixed(0);
+    this.txt(e.fps, fps.toFixed(0));
     const Rb = world().radius;
     const lat = ter.meta.centerLat - (p.z / Rb) * (180 / Math.PI);
     const lon = ter.meta.centerLon + (p.x / (Rb * Math.cos((lat * Math.PI) / 180))) * (180 / Math.PI);
-    e.coords.textContent = `${lat.toFixed(4)}°N ${lon.toFixed(4)}°E`;
+    this.txt(e.coords, `${lat.toFixed(4)}°N ${lon.toFixed(4)}°E`);
 
     // Warnings.
     const warns: string[] = [];
@@ -142,11 +142,22 @@ export class Hud {
       if (rover.panelDust > 0.3) warns.push(`${t('wPanelDust')} ${(rover.panelDust * 100).toFixed(0)} %`);
     }
     this.warningLevel = level;
-    e.warn.textContent = warns.join(' · ');
-    e.warn.className = level === 2 ? 'danger' : level === 1 ? 'caution' : '';
+    this.txt(e.warn, warns.join(' · '));
+    const cls = level === 2 ? 'danger' : level === 1 ? 'caution' : '';
+    if (e.warn.className !== cls) e.warn.className = cls;
 
-    this.drawAttitude(roll, pitch);
-    this.drawHeading(heading);
+    // The instrument canvases only when their reading has moved (a redraw each frame cost
+    // milliseconds of 2D drawing).
+    if (Math.abs(roll - this.drawn.roll) > 0.15 || Math.abs(pitch - this.drawn.pitch) > 0.15 || this.resized) {
+      this.drawAttitude(roll, pitch);
+      this.drawn.roll = roll;
+      this.drawn.pitch = pitch;
+    }
+    if (Math.abs(heading - this.drawn.hdg) > 0.2 || this.resized) {
+      this.drawHeading(heading);
+      this.drawn.hdg = heading;
+    }
+    this.resized = false;
 
     if (Math.hypot(p.x - this.lastTrail.x, p.z - this.lastTrail.z) > 4) {
       this.trail.push(p.x, p.z);
@@ -160,9 +171,43 @@ export class Hud {
     }
   }
 
+  private drawn = { roll: 1e9, pitch: 1e9, hdg: 1e9 };
+  private resized = true;
+  private shown = new Map<HTMLElement, string>();
+  private sizes = new Map<HTMLCanvasElement, [number, number]>();
+
+  /** Write a text only when it changed (each DOM write costs a style and layout pass). */
+  private txt(el: HTMLElement, v: string): void {
+    if (this.shown.get(el) === v) return;
+    this.shown.set(el, v);
+    el.textContent = v;
+  }
+
+  private css(el: HTMLElement, k: 'width' | 'background', v: string): void {
+    const key = `${k}:${v}`;
+    if (el.dataset[k] === key) return;
+    el.dataset[k] = key;
+    el.style[k] = v;
+  }
+
+  /** A canvas' CSS size, measured once and on resizes (reading it forced a layout each frame). */
+  private cssSize(c: HTMLCanvasElement): [number, number] {
+    let sz = this.sizes.get(c);
+    if (!sz) {
+      sz = [c.clientWidth, c.clientHeight];
+      this.sizes.set(c, sz);
+      new ResizeObserver(() => {
+        this.sizes.delete(c);
+        this.resized = true;
+      }).observe(c);
+    }
+    return sz;
+  }
+
   private fit(c: HTMLCanvasElement): CanvasRenderingContext2D {
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+    const [cw, ch] = this.cssSize(c);
+    const w = Math.round(cw * dpr), h = Math.round(ch * dpr);
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
     const g = c.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -171,9 +216,9 @@ export class Hud {
 
   private drawAttitude(roll: number, pitch: number): void {
     const c = this.att;
-    if (!c.clientWidth) return;
+    if (!this.cssSize(c)[0]) return;
     const g = this.fit(c);
-    const w = c.clientWidth, h = c.clientHeight, r = Math.min(w, h) / 2 - 2;
+    const [w, h] = this.cssSize(c), r = Math.min(w, h) / 2 - 2;
     g.clearRect(0, 0, w, h);
     g.save();
     g.translate(w / 2, h / 2);
@@ -246,9 +291,9 @@ export class Hud {
 
   private drawHeading(heading: number): void {
     const c = this.hdg;
-    if (!c.clientWidth) return;
+    if (!this.cssSize(c)[0]) return;
     const g = this.fit(c);
-    const w = c.clientWidth, h = c.clientHeight;
+    const [w, h] = this.cssSize(c);
     g.clearRect(0, 0, w, h);
     const ppd = w / 90;
     g.strokeStyle = '#cfd8dc';
@@ -277,9 +322,9 @@ export class Hud {
 
   private drawMap(x: number, z: number, heading: number): void {
     const c = this.map;
-    if (!c.clientWidth) return;
+    if (!this.cssSize(c)[0]) return;
     const g = this.fit(c);
-    const w = c.clientWidth, h = c.clientHeight;
+    const [w, h] = this.cssSize(c);
     const t = this.terrain;
     const span = 900; // metres across
     const s = w / span;

@@ -807,7 +807,8 @@ if (uFolds > 0.5) {
       }
     }
     // Where each sole is now.
-    const lift = 0.05 + 0.09 * this.lope;
+    // Low over the ground: the pressurised legs barely lift the boots (ALSJ films).
+    const lift = 0.035 + 0.04 * this.lope;
     const foot = this.feet.map((f) => {
       if (!f.swing) return { p: f.at.clone(), yaw: f.yaw, pitch: 0 };
       const s = THREE.MathUtils.clamp(f.s, 0, 1), e = s * s * (3 - 2 * s);
@@ -815,16 +816,25 @@ if (uFolds > 0.5) {
       const gy = this.ground(p.x, p.z);
       p.y = Math.max(THREE.MathUtils.lerp(f.from.y, this.ground(f.to.x, f.to.z), e), gy) + lift * Math.sin(Math.PI * s);
       // Toe off, then the sole levels out for the landing.
-      return { p, yaw: f.fromYaw + angleDiff(f.toYaw, f.fromYaw) * e, pitch: 0.35 * Math.sin(Math.PI * Math.min(1, s * 1.6)) * (1 - s) };
+      // The stiff boot stays nearly flat: a slight heel-up after the push, level for the landing.
+      return { p, yaw: f.fromYaw + angleDiff(f.toYaw, f.fromYaw) * e, pitch: 0.12 * Math.sin(Math.PI * Math.min(1, s * 2)) };
     });
     // Drop the pelvis when a foot is lower than the leg reaches (stepping down, a slope).
     // (A foot far out horizontally only straightens the leg; the body does not sink for it.)
-    let drop = 0;
-    for (const f of foot) drop = Math.max(drop, this.pos.y - f.p.y - 0.02);
-    if (drop > 0) {
-      pelvis.position.y -= Math.min(drop, 0.2);
-    }
+    // Only as far as a leg cannot reach (the leg is 0.84 m hip to ankle): on a slope the
+    // downhill knee simply straightens.
     this.object.updateMatrixWorld(true);
+    let drop = 0;
+    const hp = new THREE.Vector3(), tp = new THREE.Vector3();
+    for (const [k, hip] of [[0, hipL], [1, hipR]] as const) {
+      hip.getWorldPosition(hp);
+      tp.copy(foot[k].p).setY(foot[k].p.y + 0.1);
+      drop = Math.max(drop, hp.distanceTo(tp) - 0.83);
+    }
+    if (drop > 0) {
+      pelvis.position.y -= Math.min(drop, 0.15);
+      this.object.updateMatrixWorld(true);
+    }
     const fwdW = new THREE.Vector3(fx, 0, fz), leftW = new THREE.Vector3(lx, 0, lz), up = new THREE.Vector3(0, 1, 0);
     for (const [k, hip, knee, ankle] of [[0, hipL, knL, anL], [1, hipR, knR, anR]] as const) {
       const f = foot[k];
@@ -951,7 +961,9 @@ if (uFolds > 0.5) {
     const targetBank = this.onGround ? Math.atan((v * this.omega) / G) * 0.8 : this.bank;
     this.bank += (THREE.MathUtils.clamp(targetBank, -0.35, 0.35) - this.bank) * Math.min(1, dt * 5);
     const [pelvis, spine, , shL, elL, , shR, elR, , hipL, knL, anL, hipR, knR, anR] = this.bones;
-    pelvis.position.y = J.pelvis[1] + this.bob - this.squat + breath * 0.5;
+    // Moving, the crew kept their knees bent (the suit springs the legs straight only
+    // against effort): the body rides 4-9 cm lower than standing.
+    pelvis.position.y = J.pelvis[1] + this.bob - this.squat + breath * 0.5 - 0.04 * amp - 0.05 * lope;
     pelvis.rotation.set(this.lean, 0, -this.bank + sway);
     // The shoulders counter-rotate against the hips each step and lead into a turn.
     spine.rotation.set(breath * 0.8, 0.05 * Math.sin(ph) * amp + THREE.MathUtils.clamp(this.omega * 0.12, -0.15, 0.15), -sway * 0.6);

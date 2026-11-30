@@ -163,8 +163,10 @@ export class Game {
   private crew: { a: Astronaut; holder: THREE.Group; cdr: boolean }[] = [];
   private tmpGrip = new THREE.Vector3();
   private tmpUp = new THREE.Vector3();
-  private startedResolve!: () => void;
-  private started = new Promise<void>((r) => (this.startedResolve = r));
+  private startedResolve: () => void = () => undefined;
+  private idleResolve!: () => void;
+  /** Resolved at the first frame behind the start menu (loading finished). */
+  private idle = new Promise<void>((r) => (this.idleResolve = r));
   /** The landing being watched (Apollo 15), or null. */
   private landing: Landing | MarsLanding | null = null;
   private lmObject: THREE.Object3D | null = null;
@@ -440,8 +442,9 @@ export class Game {
     for (const c of this.crew) c.a.dispose();
     this.crew = [];
     if (spec.id === 'lrv') {
-      // Only once the game is running: during loading it would take the CPU from the terrain.
-      void this.started.then(() => prepareSuit()).then(() => {
+      // Once loading is over (the menu is up): not during loading, where it would take the
+      // CPU from the terrain; its shaders compile while the menu and briefing are shown.
+      void this.idle.then(() => prepareSuit()).then(() => {
         if (this.rover !== r && this.rover) return;
         for (const [sx, cdr] of [[0.4, true], [-0.4, false]] as const) {
           const a = new Astronaut(this.terrain, () => 0, 0, 0, 0);
@@ -454,9 +457,59 @@ export class Game {
             o.castShadow = true;
             o.receiveShadow = true;
           });
-          r.object.add(holder);
           this.crew.push({ a, holder, cdr });
         }
+        // Their shaders (suit cloth, the gold visor) compiled in the background first: a
+        // synchronous compile on first sight stalled the game for seconds on some GPUs.
+        const crew = this.crew.filter((c) => !c.holder.parent);
+        const tmp = new THREE.Group();
+        for (const c of crew) tmp.add(c.holder);
+        tmp.position.copy(r.object.position);
+        // Their shadows too: a twin of each skinned suit with the shadow pass's depth
+        // material, so its program is ready before the shadow map first draws them.
+        // (The shadow pass draws front-faced materials with their back faces.)
+        const depthFor = (side: THREE.Side) => new THREE.MeshDepthMaterial({ side: side === THREE.FrontSide ? THREE.BackSide : side === THREE.BackSide ? THREE.FrontSide : THREE.DoubleSide });
+        const skinned: THREE.SkinnedMesh[] = [];
+        tmp.traverse((o) => {
+          if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned.push(o as THREE.SkinnedMesh);
+        });
+        const shadowTwins = new THREE.Group();
+        for (const m of skinned) {
+          const twin = new THREE.SkinnedMesh(m.geometry, depthFor((m.material as THREE.Material).side));
+          twin.bind(m.skeleton, m.bindMatrix);
+          shadowTwins.add(twin);
+        }
+        // The rigid parts (helmet, PLSS, gloves): one plain twin per face side.
+        const sides = new Set<THREE.Side>();
+        tmp.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh && !(m as THREE.SkinnedMesh).isSkinnedMesh && m.castShadow) sides.add((m.material as THREE.Material).side);
+        });
+        for (const side of sides) shadowTwins.add(new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), depthFor(side)));
+        // (Not every program reports ready until first drawn: seated after 8 s at the latest.)
+        const ready = this.renderer.compileAsync(tmp, this.camera, this.scene).catch(() => undefined);
+        // The shadow pass renders into a render target (linear output, no tone mapping),
+        // which is part of the program key: the twins are compiled with one bound.
+        const rt = new THREE.WebGLRenderTarget(1, 1);
+        const prevRT = this.renderer.getRenderTarget();
+        this.renderer.setRenderTarget(rt);
+        const shadowReady = this.renderer.compileAsync(shadowTwins, this.camera, this.scene).catch(() => undefined);
+        this.renderer.setRenderTarget(prevRT);
+        void shadowReady.then(() => rt.dispose());
+        return Promise.race([Promise.all([ready, shadowReady]), new Promise((res) => setTimeout(res, 8000))]).then(() => {
+          // First drawn only while the game is paused (menu, briefing): on Direct3D (ANGLE)
+          // the shaders are really compiled at their first draw - seconds on integrated
+          // graphics, which no background compile can take ahead of time.
+          const seat = () => {
+            if (this.rover !== r) return;
+            if (!this.paused) {
+              setTimeout(seat, 400);
+              return;
+            }
+            for (const c of crew) r.object.add(c.holder);
+          };
+          seat();
+        });
       });
     }
     // Camera distances scale with the rover (Sojourner is 65 cm long, Curiosity 3 m).
@@ -1042,14 +1095,15 @@ export class Game {
     }
   }
 
-  setQuality(level: QualityLevel, auto: boolean): void {
+  /** live: the automatic quality acting during play (no shader recompiles then). */
+  setQuality(level: QualityLevel, auto: boolean, live = false): void {
     this.autoQuality = auto;
     this.q = makeQuality(level);
     if (!auto) this.drs.scale = 1;
     this.renderer.setPixelRatio(this.q.pixelRatio * this.drs.scale);
     this.configureShadow();
     this.setupComposer();
-    this.terrainR.setQuality(this.q);
+    this.terrainR.setQuality(this.q, live);
     this.far?.setNearRadius(this.q.drawDistance - 250);
     this.rocks.setQuality(this.q);
     this.rocks.update(this.rover.object.position);
@@ -1100,6 +1154,7 @@ export class Game {
 
   /** Title screen / pause: keep the world alive (sky, weather, moving parts) without driving. */
   idleFrame(): void {
+    this.idleResolve();
     if (this.menuOpen && (this.idleTick++ & 1)) return;
     this.clock.update();
     const dt = Math.min(this.clock.getDelta(), 0.1);
@@ -2217,7 +2272,7 @@ export class Game {
         const i = LEVELS.indexOf(this.q.level);
         if (i > 0) {
           const slow = this.q.level;
-          this.setQuality(LEVELS[i - 1], true);
+          this.setQuality(LEVELS[i - 1], true, true);
           scale = 0.85;
           d.downAt = this.time;
           saveAutoQuality(this.q.level, false, slow);
