@@ -1678,7 +1678,7 @@ export class Game {
     const m = st.icrfToGame;
     const mt = new THREE.Matrix4().set(m[0][0], m[0][1], m[0][2], 0, m[1][0], m[1][1], m[1][2], 0, m[2][0], m[2][1], m[2][2], 0, 0, 0, 0, 1);
     const rot = mt.multiply(this.starFrame0.clone().transpose());
-    this.sky.setCelestial(this.sunDir, earth, new THREE.Quaternion().setFromRotationMatrix(rot));
+    this.sky.setCelestial(this.sunDir, earth, new THREE.Quaternion().setFromRotationMatrix(rot), st.gameToEarth);
     this.terrainR.setSun(this.sunDir);
     this.baker?.setSun(this.sunDir, jump);
     if (jump) this.baker?.bakeAll();

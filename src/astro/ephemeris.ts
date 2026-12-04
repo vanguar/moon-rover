@@ -73,6 +73,9 @@ export interface LunarSkyState {
   icrfToGame: M3;
   /** Earth's phase seen from the Moon: illuminated fraction 0..1. */
   earthPhase: number;
+  /** Game frame → Earth body-fixed frame (x to 0° E, z to the north pole): which face
+   *  of the Earth is turned to the Moon (Greenwich sidereal time; precession ignored). */
+  gameToEarth: M3;
 }
 
 export function lunarSky(ms: number, latDeg: number, lonDeg: number): LunarSkyState {
@@ -92,5 +95,9 @@ export function lunarSky(ms: number, latDeg: number, lonDeg: number): LunarSkySt
   // Phase angle at the Earth between the Sun and the Moon ≈ elongation of Sun from Moon direction (Sun at ∞).
   const cosPsi = s[0] * -e[0] + s[1] * -e[1] + s[2] * -e[2];
   const earthPhase = (1 + cosPsi) / 2; // Full Earth at new Moon (Sun behind the Moon as seen from the Earth).
-  return { sun: apply(icrfToGame, s), earth: apply(icrfToGame, e), icrfToGame, earthPhase };
+  // GMST (IAU 1982, low precision): the Earth's rotation angle from the vernal equinox.
+  const gmst = (280.46061837 + 360.98564736629 * d) * D2R;
+  const gameToIcrf: M3 = [0, 1, 2].map((i) => [icrfToGame[0][i], icrfToGame[1][i], icrfToGame[2][i]]) as M3;
+  const gameToEarth = mul(rz(gmst), gameToIcrf);
+  return { sun: apply(icrfToGame, s), earth: apply(icrfToGame, e), icrfToGame, earthPhase, gameToEarth };
 }

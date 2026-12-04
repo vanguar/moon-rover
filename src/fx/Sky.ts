@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Lensflare, LensflareElement } from 'three/addons/objects/Lensflare.js';
 import { mulberry32 } from '../terrain/TerrainData';
+import { dataUrl } from '../version';
 
 /** Unit vector for azimuth (deg, from north, clockwise) and elevation (deg). North = -z, east = +x. */
 export function azElToDir(azDeg: number, elDeg: number): THREE.Vector3 {
@@ -128,6 +129,8 @@ export class Sky {
   private celestial = new THREE.Group();
   private sunDisc!: THREE.Mesh;
   private earth!: THREE.Mesh;
+  /** Game frame → Earth body-fixed (which face of the Earth looks at the Moon). */
+  private toEarth = new THREE.Matrix3();
 
   private milkyWay: THREE.Mesh | null = null;
   private icrfToGame0?: THREE.Matrix4;
@@ -181,28 +184,79 @@ export class Sky {
     this.group.add(flare);
     this.flare = flare;
 
-    // Earth: 1.9° disc, phase from the true sun direction, thin atmosphere rim.
+    // Earth: 1.9° disc, phase from the true sun direction. The surface is NASA's Blue
+    // Marble (land and shallow water, public domain), turned to the face the Earth showed
+    // the Moon at that moment (sidereal time); the procedural map stands in until it loads.
+    // Clouds are procedural (no single-day global cloud map exists for 1971-72): zonal belts
+    // - the equatorial ITCZ, clear subtropics, swirling storm tracks at 40-65° - in
+    // domain-warped noise fixed to the globe (docs/REALISM.md).
     const earthDist = 8000;
     const earthR = earthDist * Math.tan(THREE.MathUtils.degToRad(0.95));
     const earthMat = new THREE.ShaderMaterial({
-      uniforms: { uMap: { value: earthTexture() }, uSun: { value: this.sunDir } },
-      vertexShader: `varying vec3 vN; varying vec2 vUv; varying vec3 vV;
-        void main(){ vUv=uv; vN=normalize(mat3(modelMatrix)*normal);
+      uniforms: { uMap: { value: earthTexture() }, uSun: { value: this.sunDir }, uToEarth: { value: this.toEarth }, uReal: { value: 0 } },
+      vertexShader: `varying vec3 vN; varying vec3 vV;
+        void main(){ vN=normalize(mat3(modelMatrix)*normal);
         vec4 wp=modelMatrix*vec4(position,1.0); vV=normalize(cameraPosition-wp.xyz);
         gl_Position=projectionMatrix*viewMatrix*wp; }`,
-      fragmentShader: `uniform sampler2D uMap; uniform vec3 uSun; varying vec3 vN; varying vec2 vUv; varying vec3 vV;
-        void main(){ vec3 c=texture2D(uMap,vUv).rgb; float d=dot(normalize(vN),uSun);
-        float lit=smoothstep(-0.03,0.08,d)*(0.25+0.75*max(d,0.0));
-        float rim=pow(1.0-max(dot(normalize(vN),vV),0.0),3.0)*smoothstep(-0.1,0.3,d);
-        vec3 col=c*lit*2.2+vec3(0.3,0.5,1.0)*rim*1.2;
-        gl_FragColor=vec4(col,1.0);
-        #include <colorspace_fragment>
+      fragmentShader: `uniform sampler2D uMap; uniform vec3 uSun; uniform mat3 uToEarth; uniform float uReal;
+        varying vec3 vN; varying vec3 vV;
+        float h3(vec3 p){ p=fract(p*0.3183099+0.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+        float n3(vec3 x){ vec3 i=floor(x), f=fract(x); f=f*f*(3.0-2.0*f);
+          return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
+                     mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z); }
+        float fbm(vec3 p){ float s=0.0,a=0.5; for(int k=0;k<5;k++){ s+=a*n3(p); p=p*2.03+vec3(1.7,9.2,3.1); a*=0.5; } return s; }
+        void main(){
+          vec3 n=normalize(vN);
+          vec3 e=normalize(uToEarth*n); // body-fixed: x 0°E, y 90°E, z north
+          float lat=asin(clamp(e.z,-1.0,1.0)), lon=atan(e.y,e.x);
+          vec2 uv=vec2(0.5+lon/6.2831853, 0.5+lat/3.1415927);
+          // Equirectangular seam at 180°: derivatives from a continuous copy.
+          vec2 uvb=vec2(fract(uv.x+0.5)-0.5, uv.y);
+          bool useB=abs(dFdx(uv.x))+abs(dFdy(uv.x)) > abs(dFdx(uvb.x))+abs(dFdy(uvb.x));
+          vec3 surf=textureGrad(uMap, uv, useB?dFdx(uvb):dFdx(uv), useB?dFdy(uvb):dFdy(uv)).rgb;
+          // Oceans: the map's are near black navy; from space they read deep blue.
+          float ocean=smoothstep(0.08,0.0,max(surf.r,surf.g)-surf.b*0.5)*uReal;
+          surf=mix(surf, vec3(0.012,0.035,0.11), ocean*0.7);
+          // Clouds, swirled: warp the sample point by a second noise field, more in the
+          // storm tracks; coverage by latitude belt.
+          float al=abs(lat)*57.2958;
+          float belt=0.45*exp(-pow((lat*57.2958-6.0)/9.0,2.0)) + 0.6*smoothstep(32.0,48.0,al)*(1.0-0.35*smoothstep(68.0,85.0,al)) + 0.12;
+          belt-=0.25*exp(-pow((al-24.0)/8.0,2.0));
+          // Squeezed along the axis: weather runs in zonal bands and long fronts.
+          vec3 q=e*vec3(2.6,2.6,5.0);
+          vec3 w=vec3(fbm(q+1.3),fbm(q+7.1),fbm(q+4.7))-0.5;
+          // Cyclones: the warp grows in the storm tracks, curling fronts into spirals.
+          float swirl=0.9+2.6*smoothstep(28.0,52.0,al);
+          vec3 w2=vec3(fbm(q*2.0+w*swirl*3.0+5.2),fbm(q*2.0+w*swirl*3.0+2.9),0.0)-0.5;
+          float c=fbm(q*1.7+w*swirl*2.6+w2*1.2);
+          float t0=0.56-belt*0.3;
+          // Thick decks and thin, streaky veils at their edges (no hard cotton balls).
+          float cloud=(smoothstep(t0,t0+0.2,c)*0.75+smoothstep(t0-0.1,t0+0.05,c)*0.25*fbm(q*9.0))*uReal;
+          vec3 col=mix(surf, vec3(0.95,0.96,0.98), cloud);
+          float d=dot(n,uSun);
+          // Soft terminator (the atmosphere's twilight band), lambertian day side.
+          float lit=smoothstep(-0.04,0.12,d)*(0.18+0.82*max(d,0.0));
+          // Sun glint on open ocean, under clouds hidden.
+          vec3 hv=normalize(uSun+vV);
+          float glint=pow(max(dot(n,hv),0.0),500.0)*ocean*(1.0-cloud)*step(0.0,d);
+          // Rayleigh haze: a blue veil, thicker toward the limb, on the day side.
+          float mu=max(dot(n,vV),0.0);
+          float haze=(0.025+0.45*pow(1.0-mu,3.0))*smoothstep(-0.1,0.3,d);
+          vec3 outc=col*lit*2.2 + vec3(1.0,0.95,0.85)*glint*1.2 + vec3(0.25,0.45,1.0)*haze;
+          gl_FragColor=vec4(outc,1.0);
+          #include <colorspace_fragment>
         }`,
       depthWrite: false,
     });
+    void new THREE.TextureLoader().loadAsync(dataUrl(`${import.meta.env.BASE_URL}data/earth.webp`)).then((t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.wrapS = THREE.RepeatWrapping;
+      t.anisotropy = 4;
+      earthMat.uniforms.uMap.value = t;
+      earthMat.uniforms.uReal.value = 1;
+    }).catch(() => undefined);
     const earth = new THREE.Mesh(new THREE.SphereGeometry(earthR, 48, 24), earthMat);
     earth.position.copy(this.earthDir).multiplyScalar(earthDist);
-    earth.rotation.set(0.4, 2.2, 0.1);
     earth.renderOrder = -9;
     this.group.add(earth);
     this.earth = earth;
@@ -237,7 +291,11 @@ export class Sky {
    * Move the Sun, the Earth and the star sphere (ephemeris time step). `starRot`
    * rotates the star field from the catalogue epoch frame to the current one.
    */
-  setCelestial(sun: THREE.Vector3, earth: THREE.Vector3, starRot: THREE.Quaternion): void {
+  setCelestial(sun: THREE.Vector3, earth: THREE.Vector3, starRot: THREE.Quaternion, gameToEarth?: number[][]): void {
+    if (gameToEarth) {
+      const m = gameToEarth;
+      this.toEarth.set(m[0][0], m[0][1], m[0][2], m[1][0], m[1][1], m[1][2], m[2][0], m[2][1], m[2][2]);
+    }
     this.sunDir.copy(sun);
     this.earthDir.copy(earth);
     this.sunDisc.position.copy(sun).multiplyScalar(9500);
