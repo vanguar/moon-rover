@@ -48,6 +48,7 @@ import { A15, A17, Landing } from './landing/Landing';
 import { OrbitTerrain } from './landing/OrbitTerrain';
 import { MarsLanding } from './landing/MarsLanding';
 import { site, world } from './world';
+import { Occupancy } from './game/Occupancy';
 
 /** Optional data for the scene; the centre orthophoto and the Milky Way map come later (setOrthoHi, setMilkyWay). */
 export interface GameExtras {
@@ -170,6 +171,13 @@ export class Game {
   /** The landing being watched (Apollo 15), or null. */
   private landing: Landing | MarsLanding | null = null;
   private lmObject: THREE.Object3D | null = null;
+  /** Solid space of the LM model (struts, ladder, pads, stages), built at the first EVA. */
+  private lmOcc: Occupancy | null = null;
+  private lmSolid(): Occupancy | null {
+    // Not while the landing replay has the LM in flight.
+    if (!this.lmObject || this.landing) return null;
+    return (this.lmOcc ??= new Occupancy(this.lmObject));
+  }
   /** Things put out on the surface after landing (flag, ALSEP...): hidden while it is watched. */
   private surfaceKit: THREE.Object3D[] = [];
   onLandingDone?: () => void;
@@ -667,7 +675,12 @@ export class Game {
    */
   private hardwareAt(x: number, z: number, r: number): boolean {
     const lm = this.terrain.meta.landing;
-    if (world().id === 'moon' && lm) {
+    const occ = this.lmSolid();
+    if (occ) {
+      // The model itself: from just above the soil (a footpad is ~0.3 m high) to head height.
+      const gy = this.terrain.height(x, z);
+      if (occ.column(x, z, r * 0.7, gy + 0.12, gy + 1.9)) return true;
+    } else if (world().id === 'moon' && lm) {
       const dx = x - lm.x, dz = z - lm.z;
       if (Math.hypot(dx, dz) < 2.2 + r) return true;
       for (let i = 0; i < 4; i++) {
@@ -867,9 +880,11 @@ export class Game {
       const gy = this.terrain.height(x, z);
       this.physics.world.createCollider(R.ColliderDesc.cylinder(2.15, 2.15).setTranslation(x, gy + 2.9, z));
       this.physics.world.createCollider(R.ColliderDesc.cylinder(0.45, 0.8).setTranslation(x, gy + 0.85, z));
+      // The model's legs stand on its axes (measured on its voxels: pads ~4.1 m out),
+      // not on the diagonals.
       for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-        const px = x + Math.cos(a) * 4.4, pz = z + Math.sin(a) * 4.4, py = this.terrain.height(px, pz);
+        const a = (i / 4) * Math.PI * 2;
+        const px = x + Math.cos(a) * 4.1, pz = z + Math.sin(a) * 4.1, py = this.terrain.height(px, pz);
         this.physics.world.createCollider(R.ColliderDesc.ball(0.5).setTranslation(px, py + 0.3, pz));
         const top = new THREE.Vector3(x + Math.cos(a) * 2.0, gy + 1.9, z + Math.sin(a) * 2.0);
         const pad = new THREE.Vector3(px, py + 0.35, pz);
@@ -2112,6 +2127,13 @@ export class Game {
         } else {
           const gy = this.terrain.height(this.chasePos.x, this.chasePos.z) + 0.4;
           if (this.chasePos.y < gy) this.chasePos.y = gy;
+        }
+        // Not through the LM: the camera stops short of its struts, ladder and stages.
+        const occ = this.eva ? this.lmSolid() : null;
+        if (occ) {
+          const from = new THREE.Vector3(p.x, p.y + aimY, p.z);
+          const len = from.distanceTo(this.chasePos), clear = occ.clearLength(from, this.chasePos);
+          if (clear < len) this.chasePos.lerpVectors(from, this.chasePos, Math.max(0.35, clear - 0.25) / len);
         }
         this.camera.position.copy(this.chasePos);
         // Stepping off the rover: first seen from in front, then the camera swings behind.
