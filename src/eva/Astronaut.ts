@@ -390,6 +390,15 @@ vec3 fold(vec3 p, vec3 j, vec3 ax, vec3 crook, float bend, float width, float rm
   float ph = s / per * 3.14159 + warp;
   // Profile sin φ + 0.25 sin 2φ: narrow valleys, broad crests, like cloth folds.
   return ax * (w * side * (0.25 + bend) * aa * (cos(ph) + 0.5 * cos(2.0 * ph)) * 3.14159 / per);
+}
+// Crease relief sqrt(s² + e), s = 2·noise − 1: sharp valleys where s crosses zero, round
+// crests between - slack cloth. (height, gradient in q) by finite differences.
+vec4 crease(vec3 q) {
+  const float e = 0.07;
+  float s0 = sn3(q) * 2.0 - 1.0;
+  float sx = sn3(q + vec3(e, 0.0, 0.0)) * 2.0 - 1.0, sy = sn3(q + vec3(0.0, e, 0.0)) * 2.0 - 1.0, sz = sn3(q + vec3(0.0, 0.0, e)) * 2.0 - 1.0;
+  float h0 = sqrt(s0 * s0 + 0.006);
+  return vec4(h0, vec3(sqrt(sx * sx + 0.006), sqrt(sy * sy + 0.006), sqrt(sz * sz + 0.006)) - h0) / vec4(1.0, e, e, e);
 }`,
         )
         .replace(
@@ -401,7 +410,36 @@ float hFeet = vSuitW.y - uFootY;
 mat3 Rm = mat3(0.80, 0.36, -0.48, -0.60, 0.48, -0.64, 0.0, 0.80, 0.60);
 float patches = sn3(Rm * vSuitO * 4.0) * 0.65 + sn3(Rm * Rm * vSuitO * 13.0 + 3.1) * 0.35;
 float dust = clamp(smoothstep(0.8, 0.1, hFeet) * (0.55 + 0.45 * patches) + 0.08 * smoothstep(0.45, 0.8, patches), 0.0, 1.0) * uDustK;
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.41, 0.39), dust * 0.75);`,
+// Slack Beta cloth creased all over, not only at the joints (AS11-40-5903, AS15-92-12424,
+// AS17-134-20384): pressurised, the outer layers bag around the restraint layer. In the
+// rest pose the limbs run near vertical, so creases squeezed along y ring the limbs;
+// diagonal pulls cross them, fine crinkles between. Patchy, shallower on the torso, none
+// on the moulded overshoes; each layer fades out before it is finer than ~2 px.
+vec3 suitG = vec3(0.0);
+float suitCav = 0.0;
+if (uFolds > 0.5) {
+  vec3 p = vSuitO;
+  float px = length(fwidth(p));
+  float region = (abs(p.x) > 0.2 || p.y < 0.9 ? 1.0 : 0.55) * smoothstep(0.1, 0.2, p.y);
+  float m = region * (0.35 + 0.65 * smoothstep(0.25, 0.75, sn3(Rm * p * 4.5 + 7.0)));
+  vec3 SA = vec3(3.5, 21.0, 3.5);
+  vec4 cA = crease(p * SA + 3.0);
+  float aA = m * (1.0 - smoothstep(0.004, 0.012, px));
+  suitG += SA * cA.yzw * 0.011 * aA;
+  vec3 SB = vec3(3.0, 15.0, 3.0);
+  vec4 cB = crease((Rm * p) * SB + 11.0);
+  float aB = m * (1.0 - smoothstep(0.004, 0.012, px));
+  suitG += transpose(Rm) * (SB * cB.yzw) * 0.008 * aB;
+  vec3 SC = vec3(14.0, 60.0, 14.0);
+  vec4 cC = crease((Rm * Rm * p) * SC + 5.0);
+  float aC = m * (1.0 - smoothstep(0.0015, 0.004, px));
+  suitG += transpose(Rm * Rm) * (SC * cC.yzw) * 0.002 * aC;
+  // Crease valleys: darker (the cloth shades itself) and holding ground-in dust.
+  suitCav = clamp((1.0 - smoothstep(0.12, 0.45, cA.x)) * aA + 0.7 * (1.0 - smoothstep(0.12, 0.4, cB.x)) * aB + 0.35 * (1.0 - smoothstep(0.12, 0.35, cC.x)) * aC, 0.0, 1.0);
+  dust = clamp(dust + suitCav * (0.15 + 0.5 * smoothstep(1.3, 0.3, hFeet)) * uDustK, 0.0, 1.0);
+}
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.41, 0.39), dust * 0.75);
+diffuseColor.rgb *= 1.0 - 0.4 * suitCav;`,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -427,6 +465,8 @@ if (uFolds > 0.5) {
   float n0 = sn3(q);
   vec3 gn = vec3(sn3(q + vec3(0.25, 0.0, 0.0)) - n0, sn3(q + vec3(0.0, 0.25, 0.0)) - n0, sn3(q + vec3(0.0, 0.0, 0.25)) - n0) * (26.0 / 0.25);
   g += 0.1 * (transpose(Rc) * gn) / 26.0 * 3.0 * (1.0 - smoothstep(0.004, 0.012, px));
+  // The slack creases (metres of relief per metre, from the colour pass).
+  g += suitG / 0.007;
   // Tilt the normal by the relief slope (fold depth ~7 mm), carried into view space
   // through the skin: follows the posed limb, no screen-space steps.
   vec3 gv = vRestToView * (g * 0.007);
@@ -445,7 +485,7 @@ if (uFolds > 0.5) {
       this.materials.push(m);
       return m;
     };
-    const beta = this.fabric(0xe9e7e0), betaShade = this.fabric(0xd6d3cb, 0.5, 0.92, 0, false), pack = this.fabric(0xe4e2db, 0.2, 0.92, 0, false);
+    const beta = this.fabric(0xdfdcd3), betaShade = this.fabric(0xd6d3cb, 0.5, 0.92, 0, false), pack = this.fabric(0xe4e2db, 0.2, 0.92, 0, false);
     const red = plain(0xa3291f, 0.75), sole = plain(0x7f97aa, 0.75), glove = this.fabric(0x9ea6af, 0.6, 0.8, 0, false);
     const tips = plain(0x30508a, 0.6), dark = plain(0x2b2d32, 0.55), metal = plain(0xbcc0c6, 0.3, 0.85);
     // LEVA gold visor: a vacuum-deposited gold film (bronze-gold, mirror-smooth) under a

@@ -343,6 +343,75 @@ vec4 clastField(vec2 p, float cell, float seed, float density, vec2 s2, float co
   }
   return acc;
 }
+// Crumbly soil surface: rounded clods of random size at random spots, 3 sizes (cells of
+// 7, 3 and 1.2 cm) - a jittered cell sow, no noise lattice, so no squares or mazes.
+// Each clod also casts its shadow down-Sun (s2: toward the Sun, cotEl = cot elevation),
+// all in one pass. Faded as it shrinks below a few pixels. Returns (height m, slope, lit).
+vec4 crumb(vec2 p, float fp, vec2 s2, float cotEl) {
+  vec3 acc = vec3(0.0);
+  float shadowH = 0.0;
+  float cell = 0.07;
+  for (int o = 0; o < 3; o++) {
+    // A long fade: a crumb gives way to the soil around it as it shrinks from ~12 px to ~2 px.
+    float wo = 1.0 - smoothstep(cell * 0.05, cell * 0.3, fp);
+    if (wo > 0.0) {
+      float seed = 41.0 + float(o) * 17.0;
+      // The 3×3 search is centred half a cell toward the Sun: it sees every clod whose
+      // body (≤ ½ cell) covers p and every one whose shadow (≤ 1 cell) reaches it.
+      vec2 c = floor((p + s2 * cell * 0.5) / cell);
+      vec3 oc = vec3(0.0);
+      for (int j = -uOne; j <= uOne; j++) {
+        for (int i = -uOne; i <= uOne; i++) {
+          vec2 id = mod(c + vec2(float(i), float(j)), 4096.0);
+          vec2 cw = (c + vec2(float(i), float(j))) * cell;
+          // Not a pavement: most of the surface is fine powder; clods gather in patches
+          // (kicked-up, compacted soil) and thin out to almost none elsewhere.
+          // The smallest (granules) cover most of the ground: the soil is a loose, lumpy mass.
+          float dens = o == 0 ? 0.06 + 0.25 * smoothstep(0.4, 0.8, lnoised(cw * 1.6 + seed).x)
+                     : o == 1 ? 0.15 + 0.45 * smoothstep(0.3, 0.8, lnoised(cw * 1.6 + seed).x)
+                     : 0.4 + 0.45 * smoothstep(0.2, 0.7, lnoised(cw * 1.6 + seed).x);
+          if (lhash12(id + seed + 0.6) > dens) continue;
+          vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 5.1), lhash12(id + seed + 9.7))) * cell;
+          // Size-frequency: many small clods, few big.
+          float R = cell * (0.14 + 0.36 * pow(lhash12(id + seed + 2.3), 2.0));
+          vec2 d = p - ctr;
+          // Rounded crumbs stand about half as high as they are wide (no flat flakes).
+          float H = R * (0.3 + 0.35 * lhash12(id + seed + 4.4)) * wo;
+          float L = min(H * cotEl, cell);
+          if (dot(d, d) > (R + L) * (R + L)) continue;
+          // A little elongated and turned at random.
+          float an = lhash12(id + seed + 7.7) * 6.2832, ca = cos(an), sa = sin(an);
+          float sy = 1.0 + 0.5 * lhash12(id + seed + 1.9);
+          vec2 e = vec2(dot(d, vec2(ca, sa)), dot(d, vec2(-sa, ca))) * vec2(1.0, sy);
+          // Ragged outline (crumbs break off), not a round blob.
+          float ang = atan(e.y, e.x), ph = lhash12(id + seed + 3.3) * 6.28;
+          float rag = 1.0 + 0.18 * sin(ang * 3.0 + ph) + 0.1 * sin(ang * 5.0 + ph * 2.0) + 0.06 * sin(ang * 8.0 + ph * 3.0);
+          float Rr = R / rag;
+          float q = dot(e, e) / (Rr * Rr);
+          if (q < 1.0) {
+            // Steep-sided, round-topped clod (h = H·√k): a crisp edge and a crisp shadow.
+            float sk = sqrt(max(1.0 - q, 1e-3));
+            if (H * sk > oc.x) {
+              vec2 ge = -H / sk / (Rr * Rr) * e * vec2(1.0, sy);
+              float gl = length(ge);
+              ge *= min(gl, 4.0) / max(gl, 1e-5);
+              oc = vec3(H * sk, ca * ge.x - sa * ge.y, sa * ge.x + ca * ge.y);
+            }
+          } else {
+            // Its shadow on the soil: the ray from its top falls to the ground over L.
+            float t = dot(d, -s2);
+            float perp = length(d + s2 * t);
+            float w = R * 0.9 * sqrt(max(1.0 - t / (L + 0.5 * R), 0.0));
+            if (t > 0.0 && w > 1e-4) shadowH = max(shadowH, H * max(1.0 - t / max(L, 1e-4), 0.0) * (1.0 - smoothstep(w * 0.7, w, perp)));
+          }
+        }
+      }
+      acc += oc;
+    }
+    cell *= 0.42;
+  }
+  return vec4(acc, 1.0 - smoothstep(-0.0002, 0.0004, shadowH - acc.x));
+}
 // Sub-metre craters (below DTM and mesh resolution): one random crater per cell,
 // parabolic bowl + raised rim; returns (height, d/dx, d/dz).
 vec3 craterField(vec2 p, float cell, float seed) {
@@ -825,6 +894,38 @@ if (wl2 > 0.0) {
   if (cg.z * wl2 > clastMask) { clastMask = cg.z * wl2 * 0.9; clastTone = tn; }
   microLit = min(microLit, mix(1.0, cg.w, wl2 * 0.9));
 }
+#if CRATERLETS > 1
+// Close up (a pixel under ~5 mm) the soil is no smooth powder: a crumbly mat of
+// centimetre clods (agglutinates, soil aggregates), granules and chips, each with a
+// tiny shadow in the low Sun - as in the Apollo close-up stereo frames (AS11-45-6699,
+// AS12-57-8448) and around every bootprint.
+float wl3 = 1.0 - smoothstep(0.004, 0.028, fp);
+if (wl3 > 0.0) {
+  // Clods and chips, 3-15 mm, close to the soil's own tone.
+  float wl3c = 1.0 - smoothstep(0.002, 0.009, fp);
+  vec4 cc = clastField(vWorldP.xz + 3.7, 0.05, 97.0, 0.5, s2, cotEl, tn);
+  grad += cc.xy * wl3c * 0.6;
+  if (cc.z * wl3c > clastMask) { clastMask = cc.z * wl3c * 0.8; clastTone = mix(1.0, tn, 0.3) / 1.15; }
+  microLit = min(microLit, mix(1.0, cc.w, wl3c * 0.85));
+  // Crumbly relief between them, 3.5 cm to 2 mm clods, each with its shadow.
+  vec4 cr = crumb(vWorldP.xz, fp, s2, cotEl);
+  grad += cr.yz;
+  float litC = cr.w;
+  // Powder between the clods: millimetre roughness (rotated value noise, Nyquist-faded).
+  float wpw = 1.0 - smoothstep(0.0015, 0.004, fp);
+  if (wpw > 0.0) {
+    mat2 Rp = mat2(0.28, 0.96, -0.96, 0.28);
+    vec3 pw = lnoised(Rp * vWorldP.xz * 160.0 + 3.0);
+    grad += (pw.yz * Rp) * 160.0 * 0.0007 * wpw;
+  }
+  microLit = min(microLit, mix(1.0, litC, wl3 * 0.8));
+  // Hollows between the lumps a little darker (shadowed multiple scattering).
+  diffuseColor.rgb *= 1.0 + (min(cr.x * 120.0, 0.6) - 0.1) * 0.25 * wl3;
+  // Millimetre grains: a stipple only where a pixel is under ~1.5 mm.
+  float wg = clamp(1.5 - fp * 700.0, 0.0, 1.0);
+  if (wg > 0.0) diffuseColor.rgb *= 1.0 + (smoothstep(0.6, 0.8, lnoised(mat2(0.6, 0.8, -0.8, 0.6) * vWorldP.xz * 380.0 + 9.0).x) * 0.3 - 0.06) * wg;
+}
+#endif
 diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * clastTone * 1.15, clastMask);
 // Granular speckle of the soil itself (cm-sized aggregates).
 float wsp = clamp(1.5 - fp * 25.0, 0.0, 1.0);
