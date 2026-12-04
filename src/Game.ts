@@ -945,28 +945,15 @@ export class Game {
     this.solids.push({ x, z, r: 0.05 });
     const g = new THREE.Group();
     const pole = new THREE.MeshStandardMaterial({ color: 0xd6d8da, metalness: 0.9, roughness: 0.3 });
-    const c = document.createElement('canvas');
-    c.width = 380;
-    c.height = 200;
-    const k = c.getContext('2d')!;
-    for (let i = 0; i < 13; i++) {
-      k.fillStyle = i % 2 ? '#f3f1ea' : '#b2263a';
-      k.fillRect(0, (i * 200) / 13, 380, 200 / 13 + 1);
-    }
-    k.fillStyle = '#2b3a6b';
-    k.fillRect(0, 0, 152, 108);
-    k.fillStyle = '#f3f1ea';
-    for (let r = 0; r < 9; r++) for (let q = 0; q < (r % 2 ? 5 : 6); q++) k.fillRect(10 + q * 25 + (r % 2 ? 12 : 0), 8 + r * 11, 3, 3);
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const flagGeo = new THREE.PlaneGeometry(1.5, 0.9, 16, 4);
-    // Permanent ripples: the flag was never fully unfurled (no air to straighten it).
-    const pa = flagGeo.getAttribute('position') as THREE.BufferAttribute;
-    for (let i = 0; i < pa.count; i++) pa.setZ(i, Math.sin(pa.getX(i) * 6) * 0.04 * (pa.getX(i) + 0.75));
-    flagGeo.computeVertexNormals();
-    const flag = new THREE.Mesh(flagGeo, new THREE.MeshStandardMaterial({ map: tex, side: THREE.DoubleSide, roughness: 0.85 }));
+    // Thin nylon: sunlight through the cloth and the sunlit soil below light the folds
+    // turned from the Sun (the dark lunar sky alone would leave them black).
+    const flagTex = flagTexture(this.renderer);
+    const flag = new THREE.Mesh(flagGeometry(), new THREE.MeshStandardMaterial({ map: flagTex, emissiveMap: flagTex, emissive: new THREE.Color(0.16, 0.16, 0.16), side: THREE.DoubleSide, roughness: 0.7 }));
     flag.position.set(0.76, 2.0, 0);
     g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.55), pole).translateY(1.2));
+    // The hoist sleeve the pole runs through, and the top hem round the crossbar.
+    const cloth = new THREE.MeshStandardMaterial({ color: 0xe9e6dc, roughness: 0.75 });
+    g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.9, 10), cloth).translateY(2.0));
     const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 1.55), pole);
     bar.rotation.z = Math.PI / 2;
     bar.position.set(0.76, 2.45, 0);
@@ -976,8 +963,12 @@ export class Game {
       o.castShadow = true;
       o.receiveShadow = true;
     });
+    // The cloth's folds are shaded by their normals; the shadow map's own texels on a
+    // surface this wavy drew a blotch (a dark lozenge) across the stripes.
+    flag.receiveShadow = false;
     g.position.set(x, this.terrain.height(x, z) - 0.15, z);
     g.rotation.y = 0.5;
+    g.name = 'flag';
     this.scene.add(g);
     this.surfaceKit.push(g);
   }
@@ -2550,4 +2541,88 @@ export class Game {
     const info = this.renderer.info.render;
     return { fps: this.fpsAcc.fps, rocks: this.rocks.count(), calls: info.calls, tris: info.triangles };
   }
+}
+
+/**
+ * The Apollo flag (3 × 5 ft nylon) as photographed on the surface (AS11-40-5875,
+ * AS15-88-11863, AS17-134-20380): it hangs from a telescoping crossbar, so it never
+ * flies flat; the fabric keeps the creases of its folded stowage (sharp fold lines), is
+ * gathered in small puckers along the bar and falls in irregular waves that open
+ * toward the free bottom edge, whose outer corner droops and curls back. Pole at x = 0
+ * (local), fly end at +x; the plane is centred at (0.76, 2.0).
+ */
+function flagGeometry(): THREE.BufferGeometry {
+  const W = 1.5, H = 0.9;
+  const geo = new THREE.PlaneGeometry(W, H, 180, 90);
+  const pa = geo.getAttribute('position') as THREE.BufferAttribute;
+  // Fixed pseudo-random constants (the same flag every time).
+  let seed = 1971;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  const waves = Array.from({ length: 6 }, () => ({ f: 2.2 + rnd() * 5.5, ph: rnd() * 6.28, a: 0.5 + rnd(), tilt: (rnd() - 0.5) * 1.6, ps: rnd() * 6.28 }));
+  // Fold lines of the stowed flag: lengthwise into quarters, once across.
+  const foldsU = [0.25 + (rnd() - 0.5) * 0.04, 0.5 + (rnd() - 0.5) * 0.04, 0.75 + (rnd() - 0.5) * 0.04];
+  const foldV = 0.5 + (rnd() - 0.5) * 0.06;
+  const ss = (e0: number, e1: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  for (let i = 0; i < pa.count; i++) {
+    const x = pa.getX(i), y = pa.getY(i);
+    const u = (x + W / 2) / W, v = (H / 2 - y) / H; // u: 0 at the pole; v: 0 at the bar
+    let z = 0;
+    // Waves running down the cloth, wandering in phase, deeper toward the bottom.
+    for (const w of waves) z += w.a * Math.sin(6.2832 * w.f * (u + w.tilt * 0.06 * v) + w.ph + 0.9 * Math.sin(3.1 * v + w.ps));
+    z *= (0.012 + 0.03 * v) / 2.2;
+    // Puckers along the crossbar: fine gathers that die out a third of the way down.
+    z += 0.009 * Math.sin(u * 6.2832 * 13 + 2.0 * Math.sin(u * 9)) * Math.pow(1 - v, 4);
+    // Tension wrinkles: the cloth hangs from the bar's tip toward the bottom of the
+    // pole, pulled into diagonal folds that run down and back.
+    const dgl = u * 0.8 + v * 0.6;
+    z += 0.012 * Math.sin(dgl * 6.2832 * 3.4 + 1.3) * ss(0.1, 0.5, u) * ss(0.05, 0.4, v) * (1 - 0.6 * v);
+    // Stowage creases: sharp ridges and valleys along the fold lines, alternating.
+    foldsU.forEach((fu, k) => (z += (k % 2 ? -1 : 1) * 0.005 * Math.exp(-Math.abs(u - fu) / 0.01) * (0.6 + 0.4 * v)));
+    z += 0.005 * Math.exp(-Math.abs(v - foldV) / 0.012) * (0.4 + 0.6 * u);
+    // Held at the pole sleeve and along the bar.
+    z *= ss(0.0, 0.08, u) * (0.35 + 0.65 * ss(0.0, 0.12, v));
+    // The free bottom corner droops and curls back.
+    const corner = Math.pow(u, 3) * Math.pow(v, 2.5);
+    z += 0.06 * corner * corner;
+    pa.setXYZ(i, x, y - 0.035 * corner, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** US flag, 1.9 : 1, 13 stripes, 50 five-pointed stars in 9 offset rows. */
+function flagTexture(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 1140;
+  c.height = 600;
+  const k = c.getContext('2d')!;
+  const sh = c.height / 13;
+  for (let i = 0; i < 13; i++) {
+    k.fillStyle = i % 2 ? '#f3f1ea' : '#b2263a';
+    k.fillRect(0, Math.floor(i * sh), c.width, Math.ceil(sh) + 1);
+  }
+  // Canton: 7 stripes high, 0.76 of the hoist wide.
+  const cw = c.height * 0.76, ch = sh * 7;
+  k.fillStyle = '#2b3a6b';
+  k.fillRect(0, 0, cw, ch);
+  k.fillStyle = '#f3f1ea';
+  const star = (cx: number, cy: number, r: number) => {
+    k.beginPath();
+    for (let p = 0; p < 10; p++) {
+      const a = -Math.PI / 2 + (p * Math.PI) / 5, rr = p % 2 ? r * 0.382 : r;
+      k.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+    }
+    k.closePath();
+    k.fill();
+  };
+  const dx = cw / 12, dy = ch / 10, r = c.height * 0.0616 / 2;
+  for (let row = 0; row < 9; row++)
+    for (let q = 0; q < (row % 2 ? 5 : 6); q++) star(dx * (1 + 2 * q + (row % 2)), dy * (row + 1), r);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return tex;
 }
