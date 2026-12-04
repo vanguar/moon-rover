@@ -115,6 +115,7 @@ export class Landing {
   done = false;
   view: 'cabin' | 'outside' = 'cabin';
   private site: THREE.Vector3;
+  private siteQ: THREE.Quaternion;
   private east = new THREE.Vector3(1, 0, 0);
   private overlay: HTMLDivElement;
   private tele: HTMLDivElement;
@@ -162,6 +163,7 @@ export class Landing {
     this.LANDING_T = prof.tContact + 2;
     this.T_P64 = prof.tP64;
     this.site = lm.position.clone();
+    this.siteQ = lm.quaternion.clone();
     // From the cabin the LM's own hull is not drawn (the eye is inside it), but it still
     // casts its shadow: it goes on layer 1, which the shadow camera sees.
     lm.traverse((o) => o.layers.set(1));
@@ -555,7 +557,8 @@ export class Landing {
       void this.engine.ctx.close();
     }
     this.lm.position.copy(this.site);
-    this.lm.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2);
+    // As it stands on its pads (tilted with the ground).
+    this.lm.quaternion.copy(this.siteQ);
     this.lm.remove(this.plume);
     this.lm.traverse((o) => o.layers.set(0));
     this.scene.remove(this.dust);

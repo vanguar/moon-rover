@@ -905,9 +905,8 @@ export class Game {
   private placeNasaLm(x: number, z: number): boolean {
     const nasa = buildLunarModule();
     if (!nasa) return false;
-    nasa.position.set(x, this.terrain.height(x, z) - 0.1, z);
     // Falcon landed facing roughly west; the +Z hatch side of the model faces the rille.
-    nasa.rotation.y = -Math.PI / 2;
+    this.seatLm(nasa, x, z, -Math.PI / 2);
     this.scene.add(nasa);
     this.lmObject = nasa;
     this.lmOcc = null;
@@ -945,8 +944,27 @@ export class Game {
         o.receiveShadow = true;
       }
     });
-    g.position.set(x, this.terrain.height(x, z) - 0.15, z);
+    this.seatLm(g, x, z, 0);
     return g;
+  }
+
+  /**
+   * Stand the LM on its four footpads: tilted to the plane of the ground under them
+   * (Falcon stood ~10° off level on Hadley's hummocky ground) and set down so the pads
+   * press a few centimetres into the soil, as every Apollo LM's did - never one pad in
+   * the air because the ground under it is lower than at the centre.
+   */
+  private seatLm(o: THREE.Object3D, x: number, z: number, yaw: number): void {
+    const t = this.terrain, r = 4.1;
+    o.position.set(0, 0, 0);
+    o.quaternion.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    o.updateMatrixWorld(true);
+    const bottom = new THREE.Box3().setFromObject(o).min.y; // the pads' soles
+    const hE = t.height(x + r, z), hW = t.height(x - r, z), hS = t.height(x, z + r), hN = t.height(x, z - r);
+    const up = new THREE.Vector3(-(hE - hW) / (2 * r), 1, -(hS - hN) / (2 * r)).normalize();
+    o.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), up));
+    o.position.set(x, (hE + hW + hS + hN) / 4 - bottom - 0.05, z);
+    o.updateMatrixWorld(true);
   }
 
   /** The flag planted ~10 m north-east of the LM (aluminium pole, nylon flag on a top bar). */
