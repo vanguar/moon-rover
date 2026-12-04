@@ -412,11 +412,22 @@ vec4 crease(vec3 q) {
           '#include <color_fragment>',
           `#include <color_fragment>
 // Grey lunar dust: thick on the boots and lower legs, in patches above.
-float hFeet = vSuitW.y - uFootY;
+// Height on the garment above the soles (rest pose): dust is ground into the cloth and
+// moves with it. (The skinned world position counted the body's own transform twice -
+// hundreds of metres - so no dust ever showed on the legs.)
+float hFeet = vSuitO.y;
 // Patches from rotated octaves (no lattice-aligned blotches).
 mat3 Rm = mat3(0.80, 0.36, -0.48, -0.60, 0.48, -0.64, 0.0, 0.80, 0.60);
 float patches = sn3(Rm * vSuitO * 4.0) * 0.65 + sn3(Rm * Rm * vSuitO * 13.0 + 3.1) * 0.35;
-float dust = clamp(smoothstep(0.8, 0.1, hFeet) * (0.55 + 0.45 * patches) + 0.08 * smoothstep(0.45, 0.8, patches), 0.0, 1.0) * uDustK;
+// As on Aldrin's suit after two hours out (AS11-40-5903): grey from the boots up past
+// the knees in streaks, darkest on the shins and the fronts of the knees (kneeling,
+// kicked-up soil), smudges on the thighs and seat, a light grime everywhere else.
+float streak = sn3(vec3(vSuitO.x * 9.0, vSuitO.y * 2.2, vSuitO.z * 9.0) + 11.0);
+// The upper edge of the grey wanders up and down by a hand's width (no stocking line).
+float legs = smoothstep(0.9, 0.15, hFeet + (patches - 0.5) * 0.35 + (streak - 0.5) * 0.2) * (0.55 + 0.3 * patches + 0.3 * streak);
+float knee = exp(-pow((vSuitO.y - 0.5) / 0.09, 2.0)) * smoothstep(-0.02, 0.08, vSuitO.z) * step(abs(vSuitO.x), 0.3) * (0.5 + 0.5 * patches);
+float shin = smoothstep(0.55, 0.2, vSuitO.y) * smoothstep(-0.03, 0.07, vSuitO.z) * 0.35;
+float dust = clamp(legs + knee * 0.55 + shin + 0.1 * smoothstep(0.4, 0.8, patches) + 0.05, 0.0, 1.0) * uDustK;
 // Slack Beta cloth creased all over, not only at the joints (AS11-40-5903, AS15-92-12424,
 // AS17-134-20384): pressurised, the outer layers bag around the restraint layer. In the
 // rest pose the limbs run near vertical, so creases squeezed along y ring the limbs;
@@ -445,7 +456,8 @@ if (uFolds > 0.5) {
   suitCav = clamp((1.0 - smoothstep(0.12, 0.45, cA.x)) * aA + 0.7 * (1.0 - smoothstep(0.12, 0.4, cB.x)) * aB + 0.35 * (1.0 - smoothstep(0.12, 0.35, cC.x)) * aC, 0.0, 1.0);
   dust = clamp(dust + suitCav * (0.15 + 0.5 * smoothstep(1.3, 0.3, hFeet)) * uDustK, 0.0, 1.0);
 }
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.41, 0.39), dust * 0.75);
+// Lunar soil itself: albedo ~0.1 (the cloth ~0.75) - a dusty shin is nearly as dark as the ground.
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.095, 0.092, 0.088), dust * dust * 0.95);
 diffuseColor.rgb *= 1.0 - 0.4 * suitCav;`,
         )
         .replace(
