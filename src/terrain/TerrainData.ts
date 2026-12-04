@@ -151,6 +151,7 @@ export class TerrainData {
     this.halfZ = meta.sizeZ / 2;
 
     const rnd = mulberry32(CRATER_SEED);
+    const rndF = mulberry32(CRATER_SEED + 7);
     // Mars: wind has filled and planed most small craters; fewer and shallower, sand-filled bowls.
     const mars = meta.body === 'mars';
     // Crater density per km² is fixed (CRATER_COUNT per 4 × 4 km).
@@ -167,10 +168,20 @@ export class TerrainData {
       // Cumulative size-frequency N(>R) ~ R^-2 (Pareto, truncated).
       let R = CRATER_RMIN * Math.pow(1 - rnd(), -0.5);
       if (R > rMax) R = CRATER_RMIN + rnd() * Math.min(3, rMax - CRATER_RMIN);
-      const fresh = rnd();
-      // Most small craters on an old mare surface are degraded (shallow, soft rims).
-      const depth = 2 * R * (0.03 + 0.15 * fresh * fresh * fresh) * depthK;
-      const rim = depth * (0.1 + 0.25 * fresh);
+      const age = rnd();
+      let depth: number, rim: number;
+      if (mars) {
+        depth = 2 * R * (0.03 + 0.15 * age * age * age) * depthK;
+        rim = depth * (0.1 + 0.25 * age);
+      } else {
+        // Moon: most small craters on an old mare surface are worn to shallow dimples
+        // (d/D ~0.01-0.04) that read only as soft shading, a minority are middle-aged
+        // bowls (~0.06-0.1), a few per cent fresh (~0.2, sharp rims, blocky ejecta) -
+        // Basilevsky 1976, Fassett & Thomson 2014. (A second stream keeps the positions.)
+        const fresh = Math.pow(rndF(), 7);
+        depth = 2 * R * (0.01 + 0.025 * age * age + 0.06 * Math.pow(age, 8) + 0.12 * fresh);
+        rim = depth * (0.06 + 0.3 * Math.max(fresh, Math.pow(age, 8) * 0.5));
+      }
       const o = i * 5;
       this.craters[o] = (rnd() - 0.5) * meta.sizeX;
       this.craters[o + 1] = (rnd() - 0.5) * meta.sizeZ;

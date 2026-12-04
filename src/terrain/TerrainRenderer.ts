@@ -257,6 +257,33 @@ float detFade(vec2 ij) {
 #define CRATER_P 0.7
 #define CRATER_D 1.5
 #endif
+// One sub-DTM crater per occupied cell, shared by the relief, its shadows and the ejecta
+// so they always agree. Returns false for an empty cell. Sizes follow a steep power law;
+// freshness is rare: most small craters are old and soft (micrometeorite gardening),
+// a few per cent fresh - deep, sharp-rimmed, with bright blocky ejecta (LROC NAC frames
+// of the Apollo sites; Basilevsky 1976 degradation classes).
+// (reach: how many radii from its centre p may be and still be affected - tested
+// before the costlier density noise.)
+bool craterAt(vec2 p, float reach, vec2 c, vec2 ij, float cell, float seed, out vec2 ctr, out float R, out float depth, out float rim, out float fresh) {
+  vec2 id = mod(c + ij, 4096.0);
+  float occ = lhash12(id + seed);
+  ctr = (c + ij + vec2(lhash12(id + seed + 17.3), lhash12(id + seed + 41.7))) * cell;
+  R = cell * (0.1 + 0.35 * pow(lhash12(id + seed + 7.1), 1.6));
+  vec2 dd = p - ctr;
+  if (dot(dd, dd) > R * R * reach * reach) return false;
+  // Not evenly sown: denser and sparser patches tens of metres across (secondary
+  // clusters, older and younger surfaces), as in the LROC NAC frames.
+  vec2 cw = (c + ij) * cell;
+  if (occ > CRATER_P * (0.3 + 1.6 * lnoised(cw * 0.02 + seed).x * lnoised(cw * 0.006 + seed * 1.7).x * 1.7)) return false;
+  fresh = pow(lhash12(id + seed + 3.3), 7.0);
+  // depth/diameter: most are worn to dimples (~0.01-0.03) that show only as soft
+  // shading; a minority middle-aged (~0.05-0.1) with shadowed up-Sun walls; the fresh
+  // ones ~0.2 (Basilevsky 1976; Fassett & Thomson 2014 degradation of small craters).
+  float age = lhash12(id + seed + 5.9);
+  depth = 2.0 * R * (0.006 + 0.016 * age * age + 0.055 * pow(age, 10.0) + 0.12 * fresh) * CRATER_D;
+  rim = depth * (0.05 + 0.35 * fresh);
+  return true;
+}
 // Cast shadows of sub-metre craters (low Sun: the up-Sun inner wall is in shadow).
 // Marches the bowl profile toward the Sun; returns 1 lit .. 0 shadowed.
 float craterShadow(vec2 p, float cell, float seed, vec2 s2, float tanEl) {
@@ -264,27 +291,16 @@ float craterShadow(vec2 p, float cell, float seed, vec2 s2, float tanEl) {
   float lit = 1.0;
   for (int j = -uOne; j <= uOne; j++) {
     for (int i = -uOne; i <= uOne; i++) {
-      vec2 id = mod(c + vec2(float(i), float(j)), 4096.0);
-      // Not evenly sown: denser and sparser patches tens of metres across (secondary
-      // clusters, older and younger surfaces), as in the LROC NAC frames.
-      vec2 cw = (c + vec2(float(i), float(j))) * cell;
-      if (lhash12(id + seed) > CRATER_P * (0.3 + 1.6 * lnoised(cw * 0.02 + seed).x * lnoised(cw * 0.006 + seed * 1.7).x * 1.7)) continue;
-      vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 17.3), lhash12(id + seed + 41.7))) * cell;
-      float R = cell * (0.12 + 0.33 * lhash12(id + seed + 7.1));
+      vec2 ctr; float R, depth, rim, fresh;
+      if (!craterAt(p, 1.0, c, vec2(float(i), float(j)), cell, seed, ctr, R, depth, rim, fresh)) continue;
       vec2 d = p - ctr;
-      if (dot(d, d) > R * R) continue;
-      // Most small craters are old and soft (micrometeorite gardening wears them down):
-      // fresh, deep, sharp-rimmed ones are rare.
-      float fresh = pow(lhash12(id + seed + 3.3), 3.0);
-      float depth = 2.0 * R * (0.016 + 0.1 * fresh) * CRATER_D;
-      float rim = depth * (0.06 + 0.3 * fresh);
       float q0 = length(d) / R, b0 = 1.0 - q0 * q0;
       float h0 = -depth * b0 * b0;
       for (int k = 1; k <= uFive; k++) {
         float sk = float(k) * 0.4 * R;
         float q = length(d + s2 * sk) / R;
         float b = max(1.0 - q * q, 0.0);
-        float e = (q - 1.0) / 0.38;
+        float e = (q - 1.0) / mix(0.4, 0.22, fresh);
         float hk = -depth * b * b + rim * exp(-e * e);
         lit = min(lit, smoothstep(-0.004, 0.004, h0 + sk * tanEl - hk));
       }
@@ -294,7 +310,7 @@ float craterShadow(vec2 p, float cell, float seed, vec2 s2, float tanEl) {
 }
 // Lunar rock fragments lying on the regolith: one irregular clast per occupied cell.
 // Returns (dh/dx, dh/dz, coverage, cast shadow on the soil: 1 lit .. 0); tone = clast albedo factor.
-vec4 clastField(vec2 p, float cell, float seed, float density, vec2 s2, float cotEl, out float tone) {
+vec4 clastField(vec2 p, float cell, float seed, float density, vec2 s2, float cotEl, float fp, out float tone) {
   vec2 c = floor(p / cell);
   vec4 acc = vec4(0.0, 0.0, 0.0, 1.0);
   float best = 0.0;
@@ -306,6 +322,10 @@ vec4 clastField(vec2 p, float cell, float seed, float density, vec2 s2, float co
       vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 5.1), lhash12(id + seed + 9.7))) * cell;
       // Size-frequency: many small fragments, few large ones.
       float R = cell * (0.06 + 0.26 * pow(lhash12(id + seed + 2.3), 2.6));
+      // A fragment smaller than about a pixel is not drawn, nor is its shadow: a shadow
+      // without the stone that casts it reads as a black dash (pepper on the plain).
+      float vis = smoothstep(0.4 * fp, 1.2 * fp, R);
+      if (vis <= 0.0) continue;
       vec2 d = p - ctr;
       // Cheap reject: beyond the clast and its longest possible shadow.
       float reach = R * 1.4 + min(R * cotEl, 3.0 * cell);
@@ -320,13 +340,13 @@ vec4 clastField(vec2 p, float cell, float seed, float density, vec2 s2, float co
         float q = r / R;
         float k = sqrt(max(1.0 - q * q, 1e-3));
         float h = H * k;
-        if (h > best) {
-          best = h;
+        if (h * vis > best) {
+          best = h * vis;
           // Rounded-blocky profile; faceted by a little noise so tops are not flat plates.
           float sl = clamp(-H / R * q / max(k, 0.12), -5.0, 5.0);
           vec3 fn = lnoised((p - ctr) / R * 2.3 + id);
-          acc.xy = (r > 1e-5 ? d / length(d) : vec2(0.0)) * sl + fn.yz * 0.35;
-          acc.z = smoothstep(1.0, 0.86, q);
+          acc.xy = ((r > 1e-5 ? d / length(d) : vec2(0.0)) * sl + fn.yz * 0.35) * vis;
+          acc.z = smoothstep(1.0, 0.86, q) * vis;
           // Breccias and anorthosite are brighter than the soil, basalts darker; dust-coated tops.
           // Basalt (darker) to breccia/anorthosite (brighter) than the soil; mottled grain.
           tone = (0.55 + 0.75 * lhash12(id + seed + 6.6)) * (0.8 + 0.4 * fn.x) * (0.85 + 0.3 * lnoised(p * 90.0 + id).x);
@@ -337,7 +357,7 @@ vec4 clastField(vec2 p, float cell, float seed, float density, vec2 s2, float co
         float t = dot(d, -s2);
         float perp = length(d + s2 * t);
         float w = R * 0.85 * sqrt(max(1.0 - t / (L + 0.5 * R), 0.0));
-        if (t > 0.0 && w > 1e-4) acc.w = min(acc.w, smoothstep(w * 0.75, w, perp)); // (smoothstep with equal edges is undefined)
+        if (t > 0.0 && w > 1e-4) acc.w = min(acc.w, mix(1.0, smoothstep(w * 0.75, w, perp), vis)); // (smoothstep with equal edges is undefined)
       }
     }
   }
@@ -414,34 +434,33 @@ vec4 crumb(vec2 p, float fp, vec2 s2, float cotEl) {
 }
 // Sub-metre craters (below DTM and mesh resolution): one random crater per cell,
 // parabolic bowl + raised rim; returns (height, d/dx, d/dz).
-vec3 craterField(vec2 p, float cell, float seed) {
+vec3 craterField(vec2 p, float cell, float seed, inout float ejecta) {
   vec2 c = floor(p / cell);
   vec3 acc = vec3(0.0);
   for (int j = -uOne; j <= uOne; j++) {
     for (int i = -uOne; i <= uOne; i++) {
-      vec2 id = mod(c + vec2(float(i), float(j)), 4096.0);
-      // Not evenly sown: denser and sparser patches tens of metres across (secondary
-      // clusters, older and younger surfaces), as in the LROC NAC frames.
-      vec2 cw = (c + vec2(float(i), float(j))) * cell;
-      if (lhash12(id + seed) > CRATER_P * (0.3 + 1.6 * lnoised(cw * 0.02 + seed).x * lnoised(cw * 0.006 + seed * 1.7).x * 1.7)) continue;
-      vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 17.3), lhash12(id + seed + 41.7))) * cell;
-      float R = cell * (0.12 + 0.33 * lhash12(id + seed + 7.1));
+      vec2 ctr; float R, depth, rim, fresh;
+      if (!craterAt(p, 2.0, c, vec2(float(i), float(j)), cell, seed, ctr, R, depth, rim, fresh)) continue;
       vec2 d = p - ctr;
       float r = length(d);
-      if (r > 2.0 * R) continue;
       float q = r / R;
-      // Most small craters are old and soft (micrometeorite gardening wears them down):
-      // fresh, deep, sharp-rimmed ones are rare.
-      float fresh = pow(lhash12(id + seed + 3.3), 3.0);
-      float depth = 2.0 * R * (0.016 + 0.1 * fresh) * CRATER_D;
-      float rim = depth * (0.06 + 0.3 * fresh);
       float h = 0.0, dh = 0.0;
       if (q < 1.0) { float b = 1.0 - q * q; h -= depth * b * b; dh += 4.0 * depth * q * b; }
-      float e = (q - 1.0) / 0.38;
+      // Fresh rims are sharp crests; worn ones broad swells.
+      float rw = mix(0.4, 0.22, fresh);
+      float e = (q - 1.0) / rw;
       float g = exp(-e * e);
       h += rim * g;
-      dh += rim * g * (-2.0 * e / 0.38);
+      dh += rim * g * (-2.0 * e / rw);
       acc += vec3(h, (r > 1e-4 ? d / r : vec2(0.0)) * dh / R);
+      // Immature ejecta: brighter out to ~2 radii, broken into irregular rays, the bowl
+      // walls bright too; fades as the crater ages (space weathering darkens it).
+      if (fresh > 0.05) {
+        float ang = atan(d.y, d.x), ph = lhash12(mod(c + vec2(float(i), float(j)), 4096.0) + seed + 8.8) * 6.28;
+        float rays = 0.55 + 0.45 * sin(ang * 5.0 + ph) * sin(ang * 3.0 + ph * 1.7 + lnoised(d / R * 1.5 + ph).x * 2.0);
+        float halo = q < 1.0 ? 0.7 : (1.0 - smoothstep(1.0, 2.0, q * (0.85 + 0.3 * rays)));
+        ejecta = max(ejecta, fresh * halo);
+      }
     }
   }
   return acc;
@@ -607,10 +626,15 @@ for (int o = 0; o < 6; o++) {
   freq *= 2.6; amp *= 0.33;
 }
 // Craterlets: 0.6 m and 2 m cells, faded when smaller than a pixel.
+float ejecta = 0.0, ejDummy = 0.0;
 #if CRATERLETS > 0
 // Fade by screen footprint, gently, so craterlets do not vanish a few metres away.
 float wc1 = clamp(1.6 - fp * 0.9, 0.0, 1.0);
-if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0).yz * wc1;
+// 2-6 m craters: below what the 2 m DTM resolves, above the 2.2 m field.
+float wc0 = clamp(1.6 - fp * 1.2, 0.0, 1.0);
+if (wc0 > 0.0) grad += craterField(vWorldP.xz + 31.0, 7.0, 53.0, ejecta).yz * wc0;
+ejecta *= wc0;
+if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0, ejecta).yz * wc1;
 #endif
 #if MARS == 0
 {
@@ -621,9 +645,9 @@ if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0).yz * wc1;
   float massif = 1.0 - smoothstep(0.93, 0.98, normalize(vNormalW).y);
   if (massif > 0.0) {
     float wm1 = clamp(1.6 - fp * 0.12, 0.0, 1.0), wm2 = clamp(1.6 - fp * 0.4, 0.0, 1.0), wm3 = clamp(1.6 - fp * 1.2, 0.0, 1.0);
-    if (wm1 > 0.0) grad += craterField(vWorldP.xz, 40.0, 71.0).yz * wm1 * massif * 0.7;
-    if (wm2 > 0.0) grad += craterField(vWorldP.xz + 13.0, 12.0, 83.0).yz * wm2 * massif * 0.8;
-    if (wm3 > 0.0) grad += craterField(vWorldP.xz + 7.0, 4.0, 97.0).yz * wm3 * massif * 0.8;
+    if (wm1 > 0.0) grad += craterField(vWorldP.xz, 40.0, 71.0, ejDummy).yz * wm1 * massif * 0.7;
+    if (wm2 > 0.0) grad += craterField(vWorldP.xz + 13.0, 12.0, 83.0, ejDummy).yz * wm2 * massif * 0.8;
+    if (wm3 > 0.0) grad += craterField(vWorldP.xz + 7.0, 4.0, 97.0, ejDummy).yz * wm3 * massif * 0.8;
     vec3 hm = lnoised(vWorldP.xz * 0.07 + 5.5);
     grad += hm.yz * 0.07 * 1.2 * massif * clamp(1.6 - fp * 0.3, 0.0, 1.0);
   }
@@ -631,7 +655,7 @@ if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0).yz * wc1;
 #endif
 #if CRATERLETS > 1
 float wc2 = clamp(1.6 - fp * 3.0, 0.0, 1.0);
-if (wc2 > 0.0) grad += craterField(vWorldP.xz, 0.7, 29.0).yz * wc2;
+if (wc2 > 0.0) grad += craterField(vWorldP.xz, 0.7, 29.0, ejecta).yz * wc2;
 #endif
 #if MARS > 0
 // HiRISE photographed the floor with the Sun ~35° high: the transverse ripples
@@ -867,6 +891,9 @@ microLit = 1.0;
 // Cast shadows inside craterlets (9 cells × 5 march steps): 2 m field from Medium up,
 // the 0.7 m field on Ultra.
 #if CRATERLETS > 0 && CRATER_SHADOWS > 0
+// Shadows only near: farther the relief shading alone reads.
+float wc0s = wc0 * (1.0 - smoothstep(0.12, 0.3, fp));
+if (wc0s > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz + 31.0, 7.0, 53.0, s2, 1.0 / cotEl), wc0s));
 if (wc1 > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz, 2.2, 11.0, s2, 1.0 / cotEl), wc1));
 #endif
 #if CRATERLETS > 2
@@ -875,11 +902,14 @@ if (wc2 > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz, 0.7, 2
 // Rock fragments and clods: more on bright (fresh, blocky) ejecta, as on every Apollo
 // surface photograph; brighter than the soil, with hard shadows down-Sun.
 float fresh = smoothstep(0.9, 1.6, ortho / max(textureLod(uOrtho, mapUv, 6.0).r, 0.02));
+// Fresh small craters: immature, brighter ejecta strewn with blocks.
+diffuseColor.rgb *= 1.0 + 0.45 * ejecta;
+fresh = max(fresh, ejecta);
 float wl1 = clamp(1.6 - fp * 2.2, 0.0, 1.0);
 float wl2 = clamp(1.6 - fp * 7.0, 0.0, 1.0);
 float clastMask = 0.0, clastTone = 1.0, tn;
 if (wl1 > 0.0) {
-  vec4 cl = clastField(vWorldP.xz, 0.55, 61.0, mix(0.07, 0.3, fresh), s2, cotEl, tn);
+  vec4 cl = clastField(vWorldP.xz, 0.55, 61.0, mix(0.07, 0.3, fresh), s2, cotEl, fp, tn);
   grad += cl.xy * wl1;
   clastMask = cl.z * wl1;
   clastTone = tn;
@@ -889,7 +919,7 @@ if (wl1 > 0.0) {
 wl2 = 0.0; // fine gravel only on High and Ultra
 #endif
 if (wl2 > 0.0) {
-  vec4 cg = clastField(vWorldP.xz, 0.14, 83.0, mix(0.22, 0.45, fresh), s2, cotEl, tn);
+  vec4 cg = clastField(vWorldP.xz, 0.14, 83.0, mix(0.22, 0.45, fresh), s2, cotEl, fp, tn);
   grad += cg.xy * wl2 * 0.8;
   if (cg.z * wl2 > clastMask) { clastMask = cg.z * wl2 * 0.9; clastTone = tn; }
   microLit = min(microLit, mix(1.0, cg.w, wl2 * 0.9));
@@ -903,7 +933,7 @@ float wl3 = 1.0 - smoothstep(0.004, 0.028, fp);
 if (wl3 > 0.0) {
   // Clods and chips, 3-15 mm, close to the soil's own tone.
   float wl3c = 1.0 - smoothstep(0.002, 0.009, fp);
-  vec4 cc = clastField(vWorldP.xz + 3.7, 0.05, 97.0, 0.5, s2, cotEl, tn);
+  vec4 cc = clastField(vWorldP.xz + 3.7, 0.05, 97.0, 0.5, s2, cotEl, fp, tn);
   grad += cc.xy * wl3c * 0.6;
   if (cc.z * wl3c > clastMask) { clastMask = cc.z * wl3c * 0.8; clastTone = mix(1.0, tn, 0.3) / 1.15; }
   microLit = min(microLit, mix(1.0, cc.w, wl3c * 0.85));
