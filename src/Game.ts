@@ -18,7 +18,8 @@ import { APOLLO15_EVA1, lunarSky } from './astro/ephemeris';
 import { setSurfacePhotometry } from './render/lunar';
 import { ShadowBaker } from './render/ShadowBaker';
 import { Rover } from './rover/Rover';
-import { buildLunarModule } from './rover/models/nasa';
+import { buildLunarModule, loadNasaModel } from './rover/models/nasa';
+import { disposeTree } from './render/dispose';
 import { ROVERS, type RoverSpec } from './rover/specs';
 import { Astronaut, prepareSuit } from './eva/Astronaut';
 import { EvaCamera } from './eva/EvaCamera';
@@ -861,39 +862,59 @@ export class Game {
   }
 
   private addLunarModule(x: number, z: number): void {
-    // Falcon: the official NASA LM model, real size; a simple stand-in if it failed to load.
-    const nasa = buildLunarModule();
-    if (nasa) {
-      nasa.position.set(x, this.terrain.height(x, z) - 0.1, z);
-      // Falcon landed facing roughly west; the +Z hatch side of the model faces the rille.
-      nasa.rotation.y = -Math.PI / 2;
-      this.scene.add(nasa);
-      this.lmObject = nasa;
-      // The flag where it was surveyed (Apollo 17), else ~10 m north-east of the LM.
-      const flag = this.terrain.meta.sites?.flag;
-      this.addFlag(flag ? flag.x : x + 8, flag ? flag.z : z - 6);
-      // Solid like the real one: the descent stage from ~0.75 m up (struts compressed by the
-      // landing; the LRV's console and seats at ~1.1 m would strike it)
-      // landing) with the ascent stage above, the engine bell under it down to ~0.4 m,
-      // the four primary struts from the body out to the footpads, the pads.
-      const R = this.physics.R;
-      const gy = this.terrain.height(x, z);
-      this.physics.world.createCollider(R.ColliderDesc.cylinder(2.15, 2.15).setTranslation(x, gy + 2.9, z));
-      this.physics.world.createCollider(R.ColliderDesc.cylinder(0.45, 0.8).setTranslation(x, gy + 0.85, z));
-      // The model's legs stand on its axes (measured on its voxels: pads ~4.1 m out),
-      // not on the diagonals.
-      for (let i = 0; i < 4; i++) {
-        const a = (i / 4) * Math.PI * 2;
-        const px = x + Math.cos(a) * 4.1, pz = z + Math.sin(a) * 4.1, py = this.terrain.height(px, pz);
-        this.physics.world.createCollider(R.ColliderDesc.ball(0.5).setTranslation(px, py + 0.3, pz));
-        const top = new THREE.Vector3(x + Math.cos(a) * 2.0, gy + 1.9, z + Math.sin(a) * 2.0);
-        const pad = new THREE.Vector3(px, py + 0.35, pz);
-        const mid = top.clone().add(pad).multiplyScalar(0.5);
-        const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), top.clone().sub(pad).normalize());
-        this.physics.world.createCollider(R.ColliderDesc.capsule(top.distanceTo(pad) / 2, 0.14).setTranslation(mid.x, mid.y, mid.z).setRotation(q));
-      }
-      return;
+    // The flag where it was surveyed (Apollo 17), else ~10 m north-east of the LM.
+    const flag = this.terrain.meta.sites?.flag;
+    this.addFlag(flag ? flag.x : x + 8, flag ? flag.z : z - 6);
+    // Solid like the real one: the descent stage from ~0.75 m up (struts compressed by the
+    // landing; the LRV's console and seats at ~1.1 m would strike it) with the ascent stage
+    // above, the engine bell under it down to ~0.4 m, the four primary struts from the
+    // body out to the footpads, the pads.
+    const R = this.physics.R;
+    const gy = this.terrain.height(x, z);
+    this.physics.world.createCollider(R.ColliderDesc.cylinder(2.15, 2.15).setTranslation(x, gy + 2.9, z));
+    this.physics.world.createCollider(R.ColliderDesc.cylinder(0.45, 0.8).setTranslation(x, gy + 0.85, z));
+    // The model's legs stand on its axes (measured on its voxels: pads ~4.1 m out),
+    // not on the diagonals.
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const px = x + Math.cos(a) * 4.1, pz = z + Math.sin(a) * 4.1, py = this.terrain.height(px, pz);
+      this.physics.world.createCollider(R.ColliderDesc.ball(0.5).setTranslation(px, py + 0.3, pz));
+      const top = new THREE.Vector3(x + Math.cos(a) * 2.0, gy + 1.9, z + Math.sin(a) * 2.0);
+      const pad = new THREE.Vector3(px, py + 0.35, pz);
+      const mid = top.clone().add(pad).multiplyScalar(0.5);
+      const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), top.clone().sub(pad).normalize());
+      this.physics.world.createCollider(R.ColliderDesc.capsule(top.distanceTo(pad) / 2, 0.14).setTranslation(mid.x, mid.y, mid.z).setRotation(q));
     }
+    if (this.placeNasaLm(x, z)) return;
+    // The NASA model did not arrive (a failed download): a simple stand-in meanwhile,
+    // replaced by the real one as soon as a retry brings it.
+    const stand = this.standInLm(x, z);
+    this.scene.add(stand);
+    const retry = () =>
+      loadNasaModel('lm')
+        .then(() => {
+          if (!this.placeNasaLm(x, z)) return;
+          this.scene.remove(stand);
+          disposeTree(stand);
+        })
+        .catch(() => setTimeout(retry, 20000));
+    void retry();
+  }
+
+  /** Falcon / Challenger: the official NASA LM model, real size. False if not loaded. */
+  private placeNasaLm(x: number, z: number): boolean {
+    const nasa = buildLunarModule();
+    if (!nasa) return false;
+    nasa.position.set(x, this.terrain.height(x, z) - 0.1, z);
+    // Falcon landed facing roughly west; the +Z hatch side of the model faces the rille.
+    nasa.rotation.y = -Math.PI / 2;
+    this.scene.add(nasa);
+    this.lmObject = nasa;
+    this.lmOcc = null;
+    return true;
+  }
+
+  private standInLm(x: number, z: number): THREE.Group {
     const g = new THREE.Group();
     const gold = new THREE.MeshStandardMaterial({ color: 0xc89a3a, metalness: 1, roughness: 0.28 });
     const black = new THREE.MeshStandardMaterial({ color: 0x222222, metalness: 0.4, roughness: 0.5 });
@@ -905,7 +926,7 @@ export class Game {
     top.position.y = 2.78;
     g.add(top);
     for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const a = (i / 4) * Math.PI * 2;
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 3.2), silver);
       leg.position.set(Math.cos(a) * 2.8, 1.3, Math.sin(a) * 2.8);
       leg.lookAt(Math.cos(a) * 1.6, 2.6, Math.sin(a) * 1.6);
@@ -918,13 +939,6 @@ export class Game {
     const nozzle = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.0, 20, 1, true), black);
     nozzle.position.y = 0.75;
     g.add(nozzle);
-    // Flag.
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 2.4), silver);
-    pole.position.set(6, 1.2, 3);
-    g.add(pole);
-    const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 0.75), new THREE.MeshStandardMaterial({ color: 0xdddddd, side: THREE.DoubleSide, roughness: 0.8 }));
-    flag.position.set(6.6, 2.0, 3);
-    g.add(flag);
     g.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         o.castShadow = true;
@@ -932,9 +946,7 @@ export class Game {
       }
     });
     g.position.set(x, this.terrain.height(x, z) - 0.15, z);
-    this.scene.add(g);
-    const R = this.physics.R;
-    this.physics.world.createCollider(R.ColliderDesc.cylinder(1.3, 2.2).setTranslation(x, g.position.y + 1.6, z));
+    return g;
   }
 
   /** The flag planted ~10 m north-east of the LM (aluminium pole, nylon flag on a top bar). */

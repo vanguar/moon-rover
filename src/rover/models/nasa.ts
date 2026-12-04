@@ -27,10 +27,25 @@ export function loadNasaModel(name: NasaModel): Promise<GLTF> {
       loader = new GLTFLoader();
       loader.setDRACOLoader(draco);
     }
-    p = loader.loadAsync(dataUrl(`${BASE}models/${name}.glb`)).then((g) => {
-      ready.set(name, g);
-      return g;
-    });
+    // A dropped connection (Wi-Fi hiccup, the site being redeployed) is retried, as the
+    // terrain data are; a final failure is forgotten so a later call tries again.
+    const url = dataUrl(`${BASE}models/${name}.glb`);
+    const l = loader;
+    p = (async () => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const g = await l.loadAsync(url);
+          ready.set(name, g);
+          return g;
+        } catch (e) {
+          if (attempt >= 4) {
+            cache.delete(name);
+            throw e;
+          }
+          await new Promise((r) => setTimeout(r, 800 * attempt));
+        }
+      }
+    })();
     cache.set(name, p);
   }
   return p;
