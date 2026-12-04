@@ -290,6 +290,7 @@ export class Astronaut {
   private idleT = 0;
   private time = 0;
   private footY = { value: 0 };
+  private flagTex?: THREE.CanvasTexture;
   /** Joint bend for the cloth folds: elbows L/R, knees L/R; hips L/R, waist. */
   private bend = { value: new THREE.Vector4() };
   private bend2 = { value: new THREE.Vector4() };
@@ -353,13 +354,15 @@ export class Astronaut {
       sh.uniforms.uBend = this.bend;
       sh.uniforms.uBend2 = this.bend2;
       sh.uniforms.uFolds = { value: folds ? 1 : 0 };
+      sh.uniforms.uFlag = { value: (this.flagTex ??= flagTexture()) };
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vSuitW;\nvarying vec3 vSuitO;\nvarying mat3 vRestToView;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vSuitW;\nvarying vec3 vSuitO;\nvarying vec3 vSuitON;\nvarying mat3 vRestToView;')
         .replace(
           '#include <worldpos_vertex>',
           `#include <worldpos_vertex>
 vSuitW = (modelMatrix * vec4(transformed, 1.0)).xyz;
 vSuitO = position;
+vSuitON = normal;
 #ifdef USE_SKINNING
 vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);
 #else
@@ -372,8 +375,10 @@ vRestToView = mat3(modelViewMatrix);
           `#include <common>
 varying vec3 vSuitW;
 varying vec3 vSuitO;
+varying vec3 vSuitON;
 varying mat3 vRestToView;
 uniform float uFootY, uDustK, uFolds;
+uniform sampler2D uFlag;
 uniform vec4 uBend, uBend2;
 float sh3(vec3 p) { uvec3 v = uvec3(ivec3(floor(p)) + 1048576); v = v * 1664525u + 1013904223u;
   v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z;
@@ -455,6 +460,18 @@ if (uFolds > 0.5) {
   // Crease valleys: darker (the cloth shades itself) and holding ground-in dust.
   suitCav = clamp((1.0 - smoothstep(0.12, 0.45, cA.x)) * aA + 0.7 * (1.0 - smoothstep(0.12, 0.4, cB.x)) * aB + 0.35 * (1.0 - smoothstep(0.12, 0.35, cC.x)) * aC, 0.0, 1.0);
   dust = clamp(dust + suitCav * (0.15 + 0.5 * smoothstep(1.3, 0.3, hFeet)) * uDustK, 0.0, 1.0);
+}
+// The flag patch on the left upper arm, printed on the cloth itself: it follows the
+// sleeve's curve and folds (a flat plate there sank into the bulge and showed in two
+// pieces). Canton toward the front, stripes across the arm; projected along the sleeve's
+// outward normal, only on the outer face.
+if (uFolds > 0.5) {
+  vec3 fc = vec3(0.45, 1.535, 0.0);
+  vec3 fup = normalize(vec3(-0.236, 0.97, -0.03)), fu = vec3(0.0, 0.0, -1.0);
+  vec3 fd = vSuitO - fc;
+  vec2 fuv = vec2(dot(fd, fu) / 0.1 + 0.5, dot(fd, fup) / 0.065 + 0.5);
+  float fin = step(0.0, fuv.x) * step(fuv.x, 1.0) * step(0.0, fuv.y) * step(fuv.y, 1.0) * smoothstep(0.3, 0.5, normalize(vSuitON).x) * step(abs(dot(fd, cross(fu, fup))), 0.07);
+  if (fin > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uFlag, fuv).rgb, fin);
 }
 // Lunar soil itself: albedo ~0.1 (the cloth ~0.75) - a dusty shin is nearly as dark as the ground.
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.095, 0.092, 0.088), dust * dust * 0.95);
@@ -645,10 +662,7 @@ if (uFolds > 0.5) {
       add(soleGeo, sole, an, [at[0], 0.02, 0], at);
       for (let k = 0; k < 7; k++) add(new THREE.BoxGeometry(0.1, 0.006, 0.016), sole, an, [at[0], -0.003, -0.09 + k * 0.042], at);
     }
-    // The flag on the left upper arm.
-    const flag = add(new THREE.PlaneGeometry(0.1, 0.065), plain(0xffffff), shL, [0.47, 1.5, 0.0], J.shoulder);
-    (flag.material as THREE.MeshStandardMaterial).map = flagTexture();
-    flag.rotation.set(0, Math.PI / 2, -0.24);
+    // (The flag patch on the left upper arm is printed by the fabric shader.)
     // First-person eye point inside the helmet.
     this.camAnchor.position.set(0, 1.83 - J.spine[1], 0.1);
     spine.add(this.camAnchor);
@@ -1314,18 +1328,26 @@ if (uFolds > 0.5) {
 
 /** US flag patch (13 stripes, blue canton with stars as dots). */
 function flagTexture(): THREE.CanvasTexture {
+  // 1.9 : 1, 13 stripes, canton 7 stripes high and 0.76 of the hoist wide, 50 stars.
   const c = document.createElement('canvas');
-  c.width = 76;
-  c.height = 40;
+  c.width = 228;
+  c.height = 120;
   const g = c.getContext('2d')!;
+  const sh = c.height / 13;
   for (let i = 0; i < 13; i++) {
     g.fillStyle = i % 2 ? '#f3f1ea' : '#b22234';
-    g.fillRect(0, (i * 40) / 13, 76, 40 / 13 + 0.5);
+    g.fillRect(0, Math.floor(i * sh), c.width, Math.ceil(sh) + 1);
   }
+  const cw = c.height * 0.76, ch = sh * 7;
   g.fillStyle = '#3c3b6e';
-  g.fillRect(0, 0, 30, 21.5);
+  g.fillRect(0, 0, cw, ch);
   g.fillStyle = '#f3f1ea';
-  for (let r = 0; r < 9; r++) for (let k = 0; k < (r % 2 ? 5 : 6); k++) g.fillRect(2 + k * 5 + (r % 2 ? 2.5 : 0), 1.5 + r * 2.2, 1, 1);
+  for (let r = 0; r < 9; r++)
+    for (let k = 0; k < (r % 2 ? 5 : 6); k++) {
+      g.beginPath();
+      g.arc((cw / 12) * (1 + 2 * k + (r % 2)), (ch / 10) * (r + 1), 1.6, 0, Math.PI * 2);
+      g.fill();
+    }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
