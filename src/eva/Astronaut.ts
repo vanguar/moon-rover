@@ -78,6 +78,12 @@ interface Foot {
   swing: boolean;
   react: boolean;
   init: boolean;
+  /** While swinging: where the foot is relative to the body at lift-off and where it is
+   *  to be at touchdown, in the body's frame (x ahead, z to the left). The swing runs
+   *  between them in that frame, so it never trails behind or reaches ahead of the
+   *  step's ends, and in a turn the landing spot turns with the body. */
+  relFrom: THREE.Vector3;
+  relTo: THREE.Vector3;
 }
 
 // ------------------------------------------------------------------ suit surface (SDF)
@@ -301,6 +307,7 @@ export class Astronaut {
   private feet: Foot[] = [1, -1].map((side) => ({
     side, at: new THREE.Vector3(), yaw: 0, from: new THREE.Vector3(), to: new THREE.Vector3(),
     fromYaw: 0, toYaw: 0, s: 1, swing: false, react: false, init: false,
+    relFrom: new THREE.Vector3(), relTo: new THREE.Vector3(),
   }));
   /** Finger joints of each hand (base, middle × 4 fingers, then the thumb); s: +1 left. */
   private hands: { s: number; j: THREE.Object3D[] }[] = [];
@@ -738,7 +745,9 @@ if (uFolds > 0.5) {
     const lx = Math.cos(this.yaw), lz = -Math.sin(this.yaw); // the body's +x (left) in the world
     const nominal = (side: number, out: THREE.Vector3, ahead = 0) =>
       out.set(this.pos.x + lx * side * 0.14 + fx * ahead, 0, this.pos.z + lz * side * 0.14 + fz * ahead);
-    const plant = (f: Foot, emit: boolean) => {
+    const plant = (f: Foot, emit: boolean, rel = true) => {
+      // Down where the swing ends relative to the body now (no jump if the speed changed).
+      if (rel) toWorld(f.relTo, f.to);
       f.at.copy(f.to);
       f.at.y = this.ground(f.at.x, f.at.z);
       f.yaw = f.toYaw;
@@ -746,6 +755,15 @@ if (uFolds > 0.5) {
       f.react = false;
       f.s = 1;
       if (emit) this.onStep?.(f.at.x, f.at.z, f.yaw, Math.max(v, 0.2), f.side);
+    };
+    // Body frame (x ahead, z left) to the world, on the ground plane.
+    const toWorld = (r: THREE.Vector3, out: THREE.Vector3) =>
+      out.set(this.pos.x + fx * r.x + lx * r.z, 0, this.pos.z + fz * r.x + lz * r.z);
+    // Lift a foot: to land `ahead` of the hip in the body's frame.
+    const lift0 = (f: Foot, ahead: number) => {
+      const dx = f.at.x - this.pos.x, dz = f.at.z - this.pos.z;
+      f.relFrom.set(dx * fx + dz * fz, 0, dx * lx + dz * lz);
+      f.relTo.set(ahead, 0, f.side * 0.14);
     };
     for (const f of this.feet) {
       if (!f.init) {
@@ -768,7 +786,7 @@ if (uFolds > 0.5) {
     }
     if (this.wasAir) {
       this.wasAir = false;
-      for (const f of this.feet) plant(f, false);
+      for (const f of this.feet) plant(f, false, false);
     }
     const phaseMode = v > 0.12;
     const swingFrac = 0.4 + 0.3 * this.lope;
@@ -785,6 +803,7 @@ if (uFolds > 0.5) {
           const tLand = (1 - u) * cycleT, stanceT = (1 - swingFrac) * cycleT;
           nominal(f.side, f.to, along * (tLand + stanceT * 0.5));
           f.toYaw = this.yaw + this.omega * (tLand + stanceT * 0.5);
+          lift0(f, along * stanceT * 0.5);
         }
         if (f.swing) {
           if (inSwing) f.s = (u - (1 - swingFrac)) / swingFrac;
@@ -799,7 +818,9 @@ if (uFolds > 0.5) {
     // Catch-up: a planted foot the body has left too far (after a landing, a sudden start,
     // a sharp turn) steps at once - a leg is never stretched into a split.
     if (!this.feet.some((f) => f.swing && f.react)) {
-      const lim = 0.32 + 0.4 * this.lope;
+      // The stance foot normally leaves the hip by up to half the stance travel (±0.24 m
+      // walking, ±0.39 m loping); a little past that it steps.
+      const lim = 0.32 + 0.13 * this.lope;
       const nm = new THREE.Vector3();
       let worst: Foot | null = null, worstD = lim;
       for (const f of this.feet) {
@@ -819,6 +840,7 @@ if (uFolds > 0.5) {
         worst.fromYaw = worst.yaw;
         nominal(worst.side, worst.to, along * 0.3);
         worst.toYaw = this.yaw;
+        lift0(worst, along * 0.15);
       }
     }
     if (!phaseMode) {
@@ -843,6 +865,7 @@ if (uFolds > 0.5) {
           worst.fromYaw = worst.yaw;
           nominal(worst.side, worst.to);
           worst.toYaw = this.yaw;
+          lift0(worst, 0);
         }
       }
     }
@@ -850,11 +873,19 @@ if (uFolds > 0.5) {
     // Low over the ground: the pressurised legs barely lift the boots (ALSJ films).
     const lift = 0.035 + 0.04 * this.lope;
     const foot = this.feet.map((f) => {
-      if (!f.swing) return { p: f.at.clone(), yaw: f.yaw, pitch: 0 };
+      if (!f.swing) {
+        // Toe-off: a planted foot the hip has passed rolls onto its toe (heel up a few cm)
+        // instead of pulling the body down after it.
+        const behind = -((f.at.x - this.pos.x) * fx + (f.at.z - this.pos.z) * fz);
+        const toe = 0.07 * THREE.MathUtils.smoothstep(behind, 0.22, 0.45);
+        return { p: f.at.clone().setY(f.at.y + toe), yaw: f.yaw, pitch: toe * 4 };
+      }
       const s = THREE.MathUtils.clamp(f.s, 0, 1), e = s * s * (3 - 2 * s);
-      const p = f.from.clone().lerp(f.to, e);
-      const gy = this.ground(p.x, p.z);
-      p.y = Math.max(THREE.MathUtils.lerp(f.from.y, this.ground(f.to.x, f.to.z), e), gy) + lift * Math.sin(Math.PI * s);
+      // In the body's frame: from behind the hip forward to the landing spot ahead of it.
+      const p = toWorld(f.relFrom.clone().lerp(f.relTo, e), new THREE.Vector3());
+      const pTo = toWorld(f.relTo, new THREE.Vector3());
+      const gy = this.ground(p.x, p.z), gTo = this.ground(pTo.x, pTo.z);
+      p.y = Math.max(THREE.MathUtils.lerp(f.from.y, gTo, e), gy) + lift * Math.sin(Math.PI * s);
       // Toe off, then the sole levels out for the landing.
       // The stiff boot stays nearly flat: a slight heel-up after the push, level for the landing.
       return { p, yaw: f.fromYaw + angleDiff(f.toYaw, f.fromYaw) * e, pitch: 0.12 * Math.sin(Math.PI * Math.min(1, s * 2)) };
@@ -867,6 +898,9 @@ if (uFolds > 0.5) {
     let drop = 0;
     const hp = new THREE.Vector3(), tp = new THREE.Vector3();
     for (const [k, hip] of [[0, hipL], [1, hipR]] as const) {
+      // Only for a foot bearing weight: a swinging foot out of reach is simply drawn up
+      // (toe-off) - sinking the body for it would fold the other knee up into a split.
+      if (this.feet[k].swing) continue;
       hip.getWorldPosition(hp);
       tp.copy(foot[k].p).setY(foot[k].p.y + 0.1);
       drop = Math.max(drop, hp.distanceTo(tp) - 0.83);
