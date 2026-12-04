@@ -115,6 +115,8 @@ export class TerrainData {
   readonly halfZ: number;
   /** Crater params packed as [x, z, R, depth, rim] per crater. */
   readonly craters: Float32Array;
+  /** Freshness 0..1 of each crater (Moon); fresh ones are sharp-rimmed and blocky. */
+  readonly craterFresh: Float32Array;
   readonly far: FarGrid | null;
   private cellStart: Int32Array;
   private cellItems: Int32Array;
@@ -164,6 +166,7 @@ export class TerrainData {
     const rMax = meta.craterRMax ?? (mars ? CRATER_RMAX : 45);
     const depthK = mars ? 0.45 : 1;
     this.craters = new Float32Array(count * 5);
+    this.craterFresh = new Float32Array(count);
     for (let i = 0; i < count; i++) {
       // Cumulative size-frequency N(>R) ~ R^-2 (Pareto, truncated).
       let R = CRATER_RMIN * Math.pow(1 - rnd(), -0.5);
@@ -179,6 +182,7 @@ export class TerrainData {
         // bowls (~0.06-0.1), a few per cent fresh (~0.2, sharp rims, blocky ejecta) -
         // Basilevsky 1976, Fassett & Thomson 2014. (A second stream keeps the positions.)
         const fresh = Math.pow(rndF(), 7);
+        this.craterFresh[i] = fresh;
         depth = 2 * R * (0.01 + 0.025 * age * age + 0.06 * Math.pow(age, 8) + 0.12 * fresh);
         rim = depth * (0.06 + 0.3 * Math.max(fresh, Math.pow(age, 8) * 0.5));
       }
@@ -320,6 +324,37 @@ export class TerrainData {
       off += rim * Math.exp(-e * e);
     }
     return off;
+  }
+
+  /**
+   * Blocky ejecta of a fresh crater at (x, z), 0..1: a crater wider than ~12 m on the
+   * Apollo 15 mare reaches through the ~5 m of regolith into the basalt and throws out
+   * blocks - thickest on and just outside its rim, out to ~2 radii, a few on the floor
+   * (AS15 pans: the blocky rims of Dune and Earthlight). Small or old craters: none.
+   * out[0] = that crater's radius (the blocks grow with it).
+   */
+  blockyAt(x: number, z: number, out: number[]): number {
+    const cx = Math.floor((x + this.halfX) / HASH_CELL);
+    const cz = Math.floor((z + this.halfZ) / HASH_CELL);
+    out[0] = 0;
+    if (cx < 0 || cz < 0 || cx >= this.cellsX || cz >= this.cellsX) return 0;
+    const c = cz * this.cellsX + cx;
+    const cr = this.craters;
+    let best = 0;
+    for (let k = this.cellStart[c], e = this.cellStart[c + 1]; k < e; k++) {
+      const i = this.cellItems[k];
+      const R = cr[i * 5 + 2], f = this.craterFresh[i];
+      if (R < 6 || f < 0.12) continue;
+      const q = Math.hypot(x - cr[i * 5], z - cr[i * 5 + 1]) / R;
+      if (q >= 2) continue;
+      const prof = q < 0.75 ? 0.35 : q < 1.3 ? 1 : 1 - (q - 1.3) / 0.7;
+      const w = Math.min(1, (f - 0.12) / 0.4) * prof;
+      if (w > best) {
+        best = w;
+        out[0] = R;
+      }
+    }
+    return best;
   }
 
   /** Final ground height at any world position. */

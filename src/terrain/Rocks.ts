@@ -614,7 +614,7 @@ float rockH(vec3 p, vec3 w) {
       const marsGeo = () => (v >= 2 ? layeredGeometry(311 + v * 13, tint) : angularGeometry(311 + v * 13, tint, v === 1, 4));
       const near = this.mars ? marsGeo() : rockGeometry(311 + v * 13, 5, tint, true);
       this.boulderNear.push(new THREE.InstancedMesh(near, mat, 600));
-      const far = new THREE.InstancedMesh(this.mars ? near : rockGeometry(311 + v * 13, 2, tint, true), mat, 2000);
+      const far = new THREE.InstancedMesh(this.mars ? near : rockGeometry(311 + v * 13, 2, tint, true), mat, 3000);
       // Far boulders are not drawn into the real-time shadow map (instanced meshes are not culled).
       this.boulderFar.push(far);
     }
@@ -625,6 +625,7 @@ float rockH(vec3 p, vec3 w) {
     for (const m of [...this.boulderNear, ...this.boulderFar, ...this.outcropMeshes]) this.prep(m);
     for (const m of this.boulderFar) m.castShadow = false;
     this.placeBoulders();
+    if (!mars) this.placeEjectaBlocks();
     if (this.mars && terrain.meta.sites?.rochette) this.placeArtuby(terrain.meta.sites.rochette.x, terrain.meta.sites.rochette.z);
     this.placeLandmarks(mat, tint);
   }
@@ -820,6 +821,39 @@ float rockH(vec3 p, vec3 w) {
   }
 
   /**
+   * Blocks thrown out by the fresh craters that reached through the regolith into the
+   * basalt (R ≥ 8 m on the Apollo 15 mare): ~0.15·R² of them per crater, most on and just
+   * outside the rim, thinning out to ~2 radii, a few on the floor; sizes by a power law
+   * up to ~0.08 R, in loose clumps (AS15 pans; LROC NAC boulder counts round fresh craters).
+   */
+  private placeEjectaBlocks(): void {
+    const t = this.terrain, cr = t.craters;
+    for (let i = 0; i < t.craterFresh.length; i++) {
+      const R = cr[i * 5 + 2], f = t.craterFresh[i];
+      if (R < 8 || f < 0.25) continue;
+      const rnd = mulberry32(Math.floor(hash2(i, 5, 7331) * 4294967296));
+      const n = Math.round(0.15 * R * R * Math.min(1, (f - 0.25) / 0.35));
+      const cx = cr[i * 5], cz = cr[i * 5 + 1];
+      // A few clumps (rays of the ejecta) the blocks gather toward.
+      const rays = Array.from({ length: 5 }, () => rnd() * Math.PI * 2);
+      for (let k = 0; k < n; k++) {
+        const floor = rnd() < 0.1;
+        const q = floor ? rnd() * 0.6 : 0.85 + 1.15 * rnd() * rnd();
+        const a = rnd() < 0.6 ? rays[Math.floor(rnd() * rays.length)] + (rnd() - 0.5) * 0.5 : rnd() * Math.PI * 2;
+        const x = cx + Math.cos(a) * q * R, z = cz + Math.sin(a) * q * R;
+        if (!t.inside(x, z)) continue;
+        const r = Math.min(0.08 * R, 0.25 * Math.pow(1 - rnd() * 0.999, -1 / 2.2));
+        const sx = r * (0.8 + rnd() * 0.4), sy = r * (0.5 + rnd() * 0.4), sz = r * (0.8 + rnd() * 0.4);
+        const y = t.height(x, z) - sy * 0.3;
+        if (this.overHole(x, z, y)) continue;
+        const q4 = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.8, rnd() * 6.28, (rnd() - 0.5) * 0.8));
+        // Fresh blocks: brighter than the mature soil (not yet space-weathered).
+        this.addBoulder({ x, y, z, r, sx, sy, sz, q: q4, v: Math.floor(rnd() * BOULDER_VARIANTS), albedo: 1.0 + rnd() * 0.45 });
+      }
+    }
+  }
+
+  /**
    * The Artuby ridge at Rochette (the first cores, Sol 190, PIA24840): a long band of
    * light, dust-coated plates breaking out of the ground, with Rochette itself - a
    * ~1.5 m lumpy block of altered basalt, its faces cleaner and greyer - lying beside
@@ -924,6 +958,30 @@ float rockH(vec3 p, vec3 w) {
     return out;
   }
 
+  private tmpB = [0];
+  private rimCache = new Map<string, Float32Array>();
+  /**
+   * How much each point of a cell (5 × 5, 8 m apart) stands above the ground around it
+   * (ring of 12 m): 0 on the plain, → 1 on a crater rim or crest raised ~1.2 m.
+   */
+  private rimGrid(cx: number, cz: number): Float32Array {
+    const key = `${cx},${cz}`;
+    let g = this.rimCache.get(key);
+    if (g) return g;
+    const t = this.terrain;
+    g = new Float32Array(25);
+    for (let j = 0; j < 5; j++)
+      for (let i = 0; i < 5; i++) {
+        const x = cx * CELL + i * 8, z = cz * CELL + j * 8;
+        let ring = 0;
+        for (let k = 0; k < 6; k++) ring += t.height(x + Math.cos(k * 1.047) * 12, z + Math.sin(k * 1.047) * 12);
+        g[j * 5 + i] = Math.min(1, Math.max(0, (t.height(x, z) - ring / 6 - 0.15) / 1.2));
+      }
+    if (this.rimCache.size > 4000) this.rimCache.clear();
+    this.rimCache.set(key, g);
+    return g;
+  }
+
   private cellRocks(cx: number, cz: number): Rock[] {
     const t = this.terrain;
     const rnd = mulberry32(Math.floor(hash2(cx, cz, 77) * 4294967296));
@@ -931,12 +989,32 @@ float rockH(vec3 p, vec3 w) {
     t.normal(x0 + CELL / 2, z0 + CELL / 2, this.tmpN, 6);
     const slope = 1 - this.tmpN[1];
     const density = this.q.rockDensity * this.abundance * (22 + slope * 400);
-    const n = Math.floor(density * (0.5 + rnd()));
+    // Moon: not strewn evenly. Rocks gather on crater rims and in the blocky ejecta of
+    // fresh craters; the mature plain between keeps fewer (Apollo pans and LROC NAC
+    // boulder maps). Candidates are thinned by that weight: ~half the old density on the
+    // plain, up to ~1.6x and bigger blocks on rims and ejecta.
+    const lunar = !this.mars;
+    const n = Math.floor(density * (0.5 + rnd()) * (lunar ? 1.6 : 1));
+    const rimG = lunar ? this.rimGrid(cx, cz) : null;
     const out: Rock[] = [];
     for (let i = 0; i < n; i++) {
       const x = x0 + rnd() * CELL, z = z0 + rnd() * CELL;
       // Cumulative N(>D) ~ D^-2.1: lots of cobbles, rare large rocks.
       let r = 0.05 * Math.pow(1 - rnd() * 0.9999, -1 / 2.1);
+      if (rimG) {
+        const keep = rnd();
+        // Bilinear rim weight from the 5 × 5 grid of the cell (8 m apart).
+        const gx = ((x - x0) / CELL) * 4, gz = ((z - z0) / CELL) * 4;
+        const ix = Math.min(3, Math.floor(gx)), iz = Math.min(3, Math.floor(gz)), tx = gx - ix, tz = gz - iz;
+        const rim = (rimG[iz * 5 + ix] * (1 - tx) + rimG[iz * 5 + ix + 1] * tx) * (1 - tz) + (rimG[iz * 5 + 5 + ix] * (1 - tx) + rimG[iz * 5 + 6 + ix] * tx) * tz;
+        const blocky = this.terrain.blockyAt(x, z, this.tmpB);
+        if (keep * 1.6 > 0.55 + 2.0 * rim + 3.0 * blocky) continue;
+        // Bigger where the ground was excavated: on a fresh crater's ejecta the blocks
+        // follow their own size law, scaled with the crater (the largest ~0.08 R).
+        r *= 1 + 1.2 * rim;
+        const cR = this.tmpB[0];
+        if (blocky > 0.05 && rnd() < blocky * 0.7) r = Math.max(r, Math.min(0.08 * cR, 0.006 * cR * Math.pow(1 - rnd() * 0.999, -1 / 2.0)));
+      }
       if (r > 1.5) r = 1.5;
       const sx = r * (0.8 + rnd() * 0.5), sy = r * (0.45 + rnd() * 0.45), sz = r * (0.8 + rnd() * 0.5);
       const y = t.height(x, z) - sy * 0.3;
