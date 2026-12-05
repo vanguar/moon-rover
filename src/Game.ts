@@ -51,6 +51,7 @@ import { MarsLanding } from './landing/MarsLanding';
 import { site, world } from './world';
 import { Occupancy } from './game/Occupancy';
 import { Rollover } from './game/Rollover';
+import { FeatureLabels } from './game/Features';
 
 /** Optional data for the scene; the centre orthophoto and the Milky Way map come later (setOrthoHi, setMilkyWay). */
 export interface GameExtras {
@@ -166,6 +167,8 @@ export class Game {
   private crew: { a: Astronaut; holder: THREE.Group; cdr: boolean }[] = [];
   /** The LRV gone over with the crew aboard: their reactions, climbing out, righting it. */
   private rollover: Rollover | null = null;
+  /** Names of the mountains, rilles and craters around the site in the 3D view (L). */
+  private features: FeatureLabels | null = null;
   private tmpGrip = new THREE.Vector3();
   private tmpUp = new THREE.Vector3();
   private startedResolve: () => void = () => undefined;
@@ -1111,6 +1114,9 @@ export class Game {
       this.zoom(1);
     } else if (a === 'drive') {
       this.setAutoDrive(!this.autoDrive);
+    } else if (a === 'labels' && this.features) {
+      this.features.setEnabled(!this.features.enabled);
+      this.toast(t(this.features.enabled ? 'labelsOn' : 'labelsOff'));
     } else if (a === 'eva') {
       this.toggleEva();
     } else if (a === 'mission') {
@@ -1280,6 +1286,7 @@ export class Game {
     const fp = this.landing ? this.landing.focus : this.heli ? this.heli.pos : this.eva ? this.eva.pos : p;
     this.rocks.update(fp);
     this.updateCamera(dt);
+    this.updateFeatures(dt);
     this.terrainR.update(this.camera.position, fp);
     this.detail?.update(fp.x, fp.z);
     this.detail?.tick(dt);
@@ -2076,6 +2083,20 @@ export class Game {
       `${t('heliFlights')} <b>${h.flights}</b> · ${t('heliTime')} <b>${Math.round(h.flightTime)}</b> ${t('hS')}` +
       (h.status ? `<div class="hs">${t(h.status)}</div>` : '') +
       `<div class="hk">${t('heliKeys')}</div>`;
+  }
+
+  private updateFeatures(dt: number): void {
+    if (world().id !== 'moon') return;
+    this.features ??= new FeatureLabels(this.terrain, site().id, world().radius);
+    // Not over the landing film, nor from the cockpit's photo view.
+    const hide = !!this.landing || !!this.debugCam;
+    if (hide) {
+      this.features.setVisibleNow(false);
+      return;
+    }
+    this.features.setVisibleNow(true);
+    const el = this.renderer.domElement;
+    this.features.update(this.camera, el.clientWidth, el.clientHeight, world().radius, dt);
   }
 
   private updateRollover(dt: number): void {

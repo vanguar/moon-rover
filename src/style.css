@@ -431,3 +431,16 @@ body.heli #tb-drive { display: none; }
 #fail h2 { margin: 0 0 8px; color: #ff7a6b; }
 #fail p { line-height: 1.5; margin: 0 0 14px; }
 #fail .fbtns { display: flex; gap: 10px; flex-wrap: wrap; }
+
+/* Names of the relief around the site (src/game/Features.ts). */
+#feature-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 2; }
+#feature-labels .feat {
+  position: absolute; left: 0; top: 0; opacity: 0; white-space: nowrap;
+  font: 600 12px/1.2 system-ui, sans-serif; color: #f2efe6; letter-spacing: .02em;
+  text-shadow: 0 1px 2px #000, 0 0 6px rgba(0,0,0,.85); padding-bottom: 7px;
+}
+#feature-labels .feat::after {
+  content: ''; position: absolute; left: 50%; bottom: 0; width: 1px; height: 6px; background: rgba(242,239,230,.75);
+}
+#feature-labels .feat-mount { font-size: 13px; }
+#feature-labels .feat-crater, #feature-labels .feat-rille { color: #dfe7f0; font-weight: 500; }
