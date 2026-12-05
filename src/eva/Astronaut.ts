@@ -608,8 +608,11 @@ if (uFolds > 0.5) {
     for (const sx of [-0.11, 0.11]) add(new THREE.BoxGeometry(0.03, 0.2, 0.012), betaShade, spine, [sx, 1.66, 0.2], J.spine).rotation.x = -0.35;
     for (const [cx, cy] of [[0.15, 1.4], [0.15, 1.32], [-0.15, 1.4], [-0.15, 1.32]] as const) {
       const sx = Math.sign(cx);
-      const pts = [new THREE.Vector3(cx, cy, 0.215), new THREE.Vector3(cx + sx * 0.06, cy - 0.12, 0.23), new THREE.Vector3(cx + sx * 0.14, 1.05, 0.17),
-        new THREE.Vector3(sx * 0.3, 1.02, 0.02), new THREE.Vector3(sx * 0.27, 1.12, -0.22)];
+      // Short sag from the connector, then along the side of the torso, round to the
+      // PLSS's lower corner - lying on the cloth, not standing off it.
+      const lo = cy < 1.36 ? 0.04 : 0;
+      const pts = [new THREE.Vector3(cx, cy, 0.215), new THREE.Vector3(cx + sx * 0.05, cy - 0.1, 0.205), new THREE.Vector3(sx * 0.23, 1.16 - lo, 0.16),
+        new THREE.Vector3(sx * 0.275, 1.12 - lo, 0.03), new THREE.Vector3(sx * 0.25, 1.15 - lo, -0.17), new THREE.Vector3(sx * 0.2, 1.17 - lo, -0.22)];
       add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 28, 0.016, 8), hose, spine, [0, 0, 0], J.spine);
     }
     add(new THREE.BoxGeometry(0.23, 0.02, 0.08), dark, spine, [0, 1.6, 0.22], J.spine);
