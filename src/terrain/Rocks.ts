@@ -110,6 +110,71 @@ function rockGeometry(seed: number, detail: number, tint: RockTint, blocky = fal
 }
 
 /**
+ * One piece of the station 6 split boulder (unit-body space): the lumpy breccia mass cut
+ * between two fracture planes. Built by ray-casting from the slab's centre to whichever
+ * comes first - the boulder's rough surface or a fracture plane (blended over a few cm,
+ * a broken edge rounded by 100 Myr of micrometeorites) - so the split faces are exactly
+ * flat and the outer surface stays lumpy and pitted; no folded triangles.
+ */
+function splitPieceGeometry(seed: number, a: { n: THREE.Vector3; d: number } | null, b: { n: THREE.Vector3; d: number } | null, tint: RockTint): THREE.BufferGeometry {
+  const n = noise3(seed);
+  const rnd = mulberry32(seed + 77);
+  const tmp = new THREE.Vector3();
+  // Rough body: radius along a direction; lumps of every size, a few big bulges.
+  // Plus old fracture facets, worn round: a blocky mass, not an egg.
+  const facets = Array.from({ length: 9 }, () => ({ n: new THREE.Vector3(rnd() - 0.5, (rnd() - 0.4) * 1.2, rnd() - 0.5).normalize(), d: 0.72 + rnd() * 0.22 }));
+  const bodyR = (u: THREE.Vector3) => {
+    // (The pits and knobs of the breccia down to ~5 cm.)
+    let r = 1 + 0.26 * fbm(n, u, 1.1, 2) + 0.1 * fbm(n, u, 3.3, 2) + 0.05 * fbm(n, u, 8, 2) + 0.03 * fbm(n, u, 20, 1) + 0.014 * fbm(n, u, 47, 1);
+    for (const f of facets) {
+      const k = u.dot(f.n);
+      if (k > 0.05) r = Math.min(r, r + (f.d / k - r) * 0.85 * Math.min(1, (k - 0.05) / 0.25));
+    }
+    return r;
+  };
+  const inside = (p: THREE.Vector3) => {
+    const l = p.length();
+    return l < 1e-4 || l < bodyR(tmp.copy(p).divideScalar(l));
+  };
+  // Slab centre: midway between the planes along the axis.
+  const da = a ? a.d : -1.2, db = b ? b.d : 1.2;
+  const c = new THREE.Vector3((Math.max(da, -0.95) + Math.min(db, 0.95)) / 2, -0.05, 0);
+  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 6);
+  g.deleteAttribute('uv');
+  g.deleteAttribute('normal');
+  g = mergeVertices(g);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const d = new THREE.Vector3(), q = new THREE.Vector3();
+  const smin = (x: number, y: number, k: number) => {
+    const h = Math.max(k - Math.abs(x - y), 0) / k;
+    return Math.min(x, y) - h * h * k * 0.25;
+  };
+  for (let i = 0; i < p.count; i++) {
+    d.fromBufferAttribute(p, i).normalize();
+    // March out to the body surface, then bisect.
+    let t0 = 0, t1 = 0.05;
+    while (t1 < 3 && inside(q.copy(c).addScaledVector(d, t1))) { t0 = t1; t1 += 0.05; }
+    for (let k = 0; k < 10; k++) {
+      const tm = (t0 + t1) / 2;
+      if (inside(q.copy(c).addScaledVector(d, tm))) t0 = tm; else t1 = tm;
+    }
+    let t = t0;
+    // Fracture planes: the slab is n·x > a.d and n·x < b.d.
+    for (const [pl, sign] of [[a, -1], [b, 1]] as const) {
+      if (!pl) continue;
+      const nd = pl.n.dot(d) * sign;
+      if (nd > 1e-4) t = smin(t, (sign * (pl.d - pl.n.dot(c))) / nd, 0.05);
+    }
+    q.copy(c).addScaledVector(d, t);
+    // Split faces are rough too, but only a little (fresh breccia).
+    q.addScaledVector(d, fbm(n, q, 14, 2) * 0.008 - 0.004 * rnd());
+    p.setXYZ(i, q.x, q.y, q.z);
+  }
+  g.computeVertexNormals();
+  return colorize(g, n, tint);
+}
+
+/**
  * Lunar block as photographed at Apollo 17 station 6 and by every Apollo pan
  * (AS17-140-21497): an impact fragment of breccia or basalt - a few large flat fracture
  * faces meeting at edges that micrometeorites have rounded a little, a spalled corner or
@@ -634,7 +699,9 @@ float rockH(vec3 p, vec3 w) {
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.196, 0.19), up * 0.5);
   // Soil fillet: regolith banked against the foot of the block by impacts and creep -
   // the base takes the soil's tone, with a ragged edge (no line where rock meets ground).
-  float fil = 1.0 - smoothstep(-0.62, -0.3, vRockY + (tri(vRockP * 6.0, w) - 0.5) * 0.18);
+  // (Some 10-30 cm high whatever the block's size: on a house-sized boulder only a skirt.)
+  float bandW = 0.32 * min(1.0, 0.8 / max(vRockS, 0.01));
+  float fil = 1.0 - smoothstep(-0.62, -0.62 + bandW, vRockY + (tri(vRockP * 6.0, w) - 0.5) * 0.18 * min(1.0, 0.8 / max(vRockS, 0.01)));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.187, 0.18), fil * 0.85);
 #endif
 }`,
@@ -710,42 +777,29 @@ float rockH(vec3 p, vec3 w) {
     };
     if (id === 'apollo17' && sites.st6) {
       const rnd = mulberry32(21497);
-      const base = rockGeometry(21497, 5, tint, true);
       // Along the slope (the boulder rolled down it): the long axis across the fall line.
       t.normal(sites.st6.x, sites.st6.z, this.tmpN, 8);
       const down = new THREE.Vector3(this.tmpN[0], 0, this.tmpN[2]).normalize();
       const yaw = Math.atan2(down.x, down.z) + Math.PI / 2;
-      const S = new THREE.Vector3(5.5, 3.2, 3.6);
-      // Four fracture planes, roughly across the long axis, each tilted its own way.
+      // ~11 x 6 x 7 m: a lumpy, rounded mass of breccia, as in AS17-140-21496.
+      const S = new THREE.Vector3(5.5, 3.0, 3.6);
+      // Four fracture planes roughly across the long axis, each tilted its own way.
       const cuts: { n: THREE.Vector3; d: number }[] = [];
       for (let k = 0; k < 4; k++) {
         const n = new THREE.Vector3(1, (rnd() - 0.5) * 0.5, (rnd() - 0.5) * 0.7).normalize();
         cuts.push({ n, d: -0.62 + k * 0.42 + (rnd() - 0.5) * 0.12 });
       }
       const cx = sites.st6.x - down.x * 6, cz = sites.st6.z - down.z * 6;
-      const bp = base.getAttribute('position') as THREE.BufferAttribute;
       for (let piece = 0; piece < 5; piece++) {
-        // Each piece: the boulder's points clipped to its slab, then their convex hull -
-        // flat, exact fracture faces (clamping the mesh itself folded triangles onto them).
-        const pts: THREE.Vector3[] = [];
-        for (let i = 0; i < bp.count; i++) {
-          const v = new THREE.Vector3().fromBufferAttribute(bp, i);
-          // Keep the slab between cut piece-1 and cut piece: outside vertices onto the planes.
-          if (piece > 0) { const c = cuts[piece - 1], k = v.dot(c.n) - c.d; if (k < 0) v.addScaledVector(c.n, -k); }
-          if (piece < 4) { const c = cuts[piece], k = v.dot(c.n) - c.d; if (k > 0) v.addScaledVector(c.n, -k); }
-          pts.push(v);
-        }
-        const g = new ConvexGeometry(pts);
-        const col = new Float32Array(g.getAttribute('position').count * 3);
-        for (let i = 0; i < col.length; i += 3) { const k = 0.9 + 0.2 * rnd(); col[i] = tint.base.r * k; col[i + 1] = tint.base.g * k; col[i + 2] = tint.base.b * k; }
-        g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        const g = splitPieceGeometry(21497, piece > 0 ? cuts[piece - 1] : null, piece < 4 ? cuts[piece] : null, tint);
         // The pieces moved apart along the axis and settled a little down the slope.
-        const along = (piece - 2) * (0.35 + rnd() * 0.35);
+        const along = (piece - 2) * (0.12 + rnd() * 0.14);
         const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.08, yaw + (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.1));
         const ax = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
-        const pos = new THREE.Vector3(cx + ax.x * along + down.x * rnd() * 0.6, 0, cz + ax.z * along + down.z * rnd() * 0.6);
-        pos.y = t.height(pos.x, pos.z) + S.y * (0.45 - rnd() * 0.1);
-        add(g, pos, q, S, 1.05 + rnd() * 0.15);
+        const pos = new THREE.Vector3(cx + ax.x * along * S.x + down.x * rnd() * 0.4, 0, cz + ax.z * along * S.x + down.z * rnd() * 0.4);
+        // Resting on the slope, sunk only ~1 m (it rolled down and stopped).
+        pos.y = t.height(cx, cz) + S.y * 0.62;
+        add(g, pos, q, S, 0.95 + rnd() * 0.15);
       }
     }
     if (id === 'apollo15' && sites.spur && sites.lm) {
