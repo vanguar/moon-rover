@@ -92,7 +92,24 @@ function smin(a: number, b: number, k: number): number {
   return Math.min(a, b) - h * h * k * 0.25;
 }
 /** Tapered capsule a→b (radii ra, rb) with bellows ripples within `rip` metres of each flagged end. */
-function limb(p: V3, a: V3, b: V3, ra: number, rb: number, ripA: boolean, ripB: boolean): number {
+/**
+ * Slack-cloth folds on a limb (AS11-40-5903, AS15-92-12424): rings round the limb a hand's
+ * width apart, tilted and warped as they go round, uneven in depth - broad sagging crests,
+ * narrow creases. bunch: extra folds toward the far end (the trouser leg gathering above
+ * the overshoe, the sleeve over the glove). Returns the radius change (m).
+ */
+interface Fold { seed: number; amp: number; lambda: number; bunch: number }
+function slack(f: Fold, s: number, L: number, ang: number): number {
+  const u = s / L;
+  const lam = f.lambda * (1 - 0.35 * f.bunch * u);
+  const ph = (s / lam) * Math.PI * 2 + 1.6 * Math.sin(ang + f.seed) + 0.7 * Math.sin(2 * ang + f.seed * 2.3) + 0.9 * Math.sin(s * 9 + f.seed * 1.7);
+  const prof = Math.cos(ph) + 0.3 * Math.cos(2 * ph);
+  // Depth wanders round and along the limb; fades at the ends (into the joints' bellows).
+  const depth = 0.55 + 0.45 * Math.sin(ang * 1.3 + s * 6 + f.seed * 3.1);
+  const ends = Math.min(1, u / 0.12, (1 - u) / 0.06);
+  return f.amp * (1 + f.bunch * u * u) * prof * depth * Math.max(0, ends);
+}
+function limb(p: V3, a: V3, b: V3, ra: number, rb: number, ripA: boolean, ripB: boolean, fold?: Fold): number {
   const bx = b[0] - a[0], by = b[1] - a[1], bz = b[2] - a[2];
   const px = p[0] - a[0], py = p[1] - a[1], pz = p[2] - a[2];
   const L2 = bx * bx + by * by + bz * bz, L = Math.sqrt(L2);
@@ -103,6 +120,17 @@ function limb(p: V3, a: V3, b: V3, ra: number, rb: number, ripA: boolean, ripB: 
   const ripple = (dist: number) => (dist < 0.09 ? 0.007 * Math.cos((dist / 0.034) * Math.PI * 2) * (1 - dist / 0.09) : 0);
   if (ripA) r += ripple(s);
   if (ripB) r += ripple(L - s);
+  if (fold) {
+    // Angle round the limb axis (reference: the axis crossed with +z, or +x for a z axis).
+    const ax = bx / L, ay = by / L, az = bz / L;
+    let ux = ay, uy = -ax, uz = 0;
+    let ul = Math.hypot(ux, uy, uz);
+    if (ul < 0.2) { ux = 0; uy = az; uz = -ay; ul = Math.hypot(ux, uy, uz); }
+    ux /= ul; uy /= ul; uz /= ul;
+    const vx = ay * uz - az * uy, vy = az * ux - ax * uz, vz = ax * uy - ay * ux;
+    const ang = Math.atan2(dx * vx + dy * vy + dz * vz, dx * ux + dy * uy + dz * uz);
+    r += slack(fold, s, L, ang);
+  }
   return Math.sqrt(dx * dx + dy * dy + dz * dz) - r;
 }
 function ellipsoid(p: V3, c: V3, r: V3): number {
@@ -117,6 +145,14 @@ function roundBox(p: V3, c: V3, h: V3, rad: number): number {
 /** Signed distance to the suit's cloth (negative inside). */
 function suitSdf(p: V3): number {
   let body = smin(ellipsoid(p, [0, 1.42, 0.01], [0.31, 0.35, 0.21]), ellipsoid(p, [0, 1.01, 0], [0.26, 0.18, 0.19]), 0.12);
+  // Horizontal sags across the belly and waist (the cloth bunches over the waist ring),
+  // front and sides only - the back is held flat by the PLSS.
+  if (p[1] > 0.95 && p[1] < 1.32 && p[2] > -0.08) {
+    const a = Math.atan2(p[0], p[2]);
+    const ph = (p[1] / 0.075) * Math.PI * 2 + 1.4 * Math.sin(a * 1.5 + 0.7) + 0.6 * Math.sin(p[0] * 21);
+    const w = Math.sin(((p[1] - 0.95) / 0.37) * Math.PI) * Math.min(1, (p[2] + 0.08) / 0.12);
+    body -= 0.009 * (Math.cos(ph) + 0.3 * Math.cos(2 * ph)) * w;
+  }
   // Flat back where the PLSS is strapped on (the suit's back plate under the harness).
   body = smin(body, roundBox(p, [0, 1.47, -0.1], [0.24, 0.3, 0.11], 0.06), 0.06);
   body = smin(body, limb(p, [0, 1.64, 0], [0, 1.73, 0.01], 0.17, 0.16, false, false), 0.05); // neck to the helmet ring
@@ -125,9 +161,12 @@ function suitSdf(p: V3): number {
     const f = (v: V3) => (m ? mir(v) : v);
     const sh = f(J.shoulder), el = f(J.elbow), wr = f(J.wrist), hip = f(J.hip), kn = f(J.knee), an = f(J.ankle);
     body = smin(body, ellipsoid(p, sh, [0.13, 0.13, 0.13]), 0.07);
-    const arm = smin(limb(p, sh, el, 0.105, 0.092, true, true), limb(p, el, wr, 0.09, 0.078, true, false), 0.03);
+    const sd = m ? 11 : 0;
+    const arm = smin(limb(p, sh, el, 0.105, 0.092, true, true, { seed: 1.3 + sd, amp: 0.009, lambda: 0.075, bunch: 0 }),
+      limb(p, el, wr, 0.09, 0.078, true, false, { seed: 4.1 + sd, amp: 0.008, lambda: 0.06, bunch: 0.8 }), 0.03);
     arms = Math.min(arms, smin(arm, ellipsoid(p, sh, [0.13, 0.13, 0.13]), 0.05));
-    const leg = smin(limb(p, [hip[0], hip[1] + 0.05, hip[2]], kn, 0.125, 0.113, false, true), limb(p, kn, an, 0.11, 0.097, true, false), 0.03);
+    const leg = smin(limb(p, [hip[0], hip[1] + 0.05, hip[2]], kn, 0.125, 0.113, false, true, { seed: 2.7 + sd, amp: 0.011, lambda: 0.09, bunch: 0 }),
+      limb(p, kn, an, 0.11, 0.097, true, false, { seed: 7.9 + sd, amp: 0.01, lambda: 0.075, bunch: 1.2 }), 0.03);
     // Lunar overshoe around the foot.
     const shoe = roundBox(p, [an[0], 0.065, 0.045], [0.076, 0.065, 0.168], 0.045);
     legs = Math.min(legs, smin(leg, shoe, 0.04));
@@ -137,7 +176,8 @@ function suitSdf(p: V3): number {
 }
 
 /** Grid of the polygonisation: a cube of 2.1 m around the body. */
-const MC_RES = 96, MC_HALF = 1.05, MC_CY = 0.95, MC_CZ = -0.03;
+// 1.94 cm cells: fine enough for the cloth's folds (~1 cm deep, 6-9 cm apart).
+const MC_RES = 108, MC_HALF = 1.05, MC_CY = 0.95, MC_CZ = -0.03;
 let suitGeometry: THREE.BufferGeometry | null = null;
 
 interface SuitArrays { pos: Float32Array; nor: Float32Array; si: Uint16Array; sw: Float32Array }
@@ -188,7 +228,7 @@ export function prepareSuit(): Promise<void> {
 
 /** The suit surface's arrays (marching cubes + skin weights). */
 export function suitArrays(): SuitArrays {
-  const mc = new MarchingCubes(MC_RES, new THREE.MeshBasicMaterial(), false, false, 120000);
+  const mc = new MarchingCubes(MC_RES, new THREE.MeshBasicMaterial(), false, false, 260000);
   mc.isolation = 0;
   const n = MC_RES, f = mc.field;
   const p: [number, number, number] = [0, 0, 0];
