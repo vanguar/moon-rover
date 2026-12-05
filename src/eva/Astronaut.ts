@@ -521,9 +521,12 @@ if (uFolds > 0.5) {
       this.materials.push(m);
       return m;
     };
-    const beta = this.fabric(0xdfdcd3), betaShade = this.fabric(0xd6d3cb, 0.5, 0.92, 0, false), pack = this.fabric(0xe4e2db, 0.2, 0.92, 0, false);
-    const red = plain(0xa3291f, 0.75), sole = plain(0x7f97aa, 0.75), glove = this.fabric(0x9ea6af, 0.6, 0.8, 0, false);
-    const tips = plain(0x30508a, 0.6), dark = plain(0x2b2d32, 0.55), metal = plain(0xbcc0c6, 0.3, 0.85);
+    // Beta cloth is a warm off-white in every Apollo colour frame (AS11-40-5903), not paper white.
+    const beta = this.fabric(0xdbd4c4), betaShade = this.fabric(0xd2cbbb, 0.5, 0.92, 0, false), pack = this.fabric(0xdfd9cb, 0.2, 0.92, 0, false);
+    // EV gloves: grey Chromel-R over the hand, grimed with soil; muted blue silicone tips.
+    const red = plain(0xa3291f, 0.75), sole = plain(0x7f97aa, 0.75), glove = this.fabric(0x8e8a80, 0.9, 0.85, 0, false);
+    const tips = plain(0x4a5f80, 0.6), dark = plain(0x2b2d32, 0.55), metal = plain(0xbcc0c6, 0.3, 0.85);
+    const hose = this.fabric(0xc9c4b6, 0.6, 0.8, 0, false), paper = plain(0xe8e4d8, 0.85);
     // LEVA gold visor: a vacuum-deposited gold film (bronze-gold, mirror-smooth) under a
     // clear protective coat that adds its own white glint of the Sun.
     const gold = new THREE.MeshPhysicalMaterial({
@@ -598,8 +601,17 @@ if (uFolds > 0.5) {
     add(new RoundedBoxGeometry(0.5, 0.64, 0.25, 3, 0.05), pack, spine, [0, 1.46, -0.335], J.spine);
     add(new RoundedBoxGeometry(0.46, 0.19, 0.23, 3, 0.04), betaShade, spine, [0, 1.875, -0.325], J.spine);
     add(new THREE.CylinderGeometry(0.008, 0.008, 0.3), metal, spine, [0.19, 2.06, -0.36], J.spine);
-    // RCU on the chest with the Hasselblad; red and blue oxygen connectors.
-    add(new RoundedBoxGeometry(0.25, 0.15, 0.1, 2, 0.02), betaShade, spine, [0, 1.52, 0.22], J.spine);
+    // RCU (Remote Control Unit) high on the chest, a deep box hung from the shoulder straps,
+    // with the Hasselblad bracket under it; red and blue oxygen connectors lower down, their
+    // umbilicals looping down past the waist and round to the PLSS (AS11-40-5903).
+    add(new RoundedBoxGeometry(0.27, 0.17, 0.13, 3, 0.025), betaShade, spine, [0, 1.53, 0.235], J.spine);
+    for (const sx of [-0.11, 0.11]) add(new THREE.BoxGeometry(0.03, 0.2, 0.012), betaShade, spine, [sx, 1.66, 0.2], J.spine).rotation.x = -0.35;
+    for (const [cx, cy] of [[0.15, 1.4], [0.15, 1.32], [-0.15, 1.4], [-0.15, 1.32]] as const) {
+      const sx = Math.sign(cx);
+      const pts = [new THREE.Vector3(cx, cy, 0.215), new THREE.Vector3(cx + sx * 0.06, cy - 0.12, 0.23), new THREE.Vector3(cx + sx * 0.14, 1.05, 0.17),
+        new THREE.Vector3(sx * 0.3, 1.02, 0.02), new THREE.Vector3(sx * 0.27, 1.12, -0.22)];
+      add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 28, 0.016, 8), hose, spine, [0, 0, 0], J.spine);
+    }
     add(new THREE.BoxGeometry(0.23, 0.02, 0.08), dark, spine, [0, 1.6, 0.22], J.spine);
     for (const kx of [-0.07, 0, 0.07]) add(new THREE.CylinderGeometry(0.012, 0.012, 0.02, 8), metal, spine, [kx, 1.615, 0.23], J.spine);
     add(new RoundedBoxGeometry(0.1, 0.1, 0.075, 2, 0.01), metal, spine, [0, 1.4, 0.29], J.spine);
@@ -645,6 +657,15 @@ if (uFolds > 0.5) {
       this.hands.push({ s, j: hand });
     }
     this.curl(0.45, 0.45);
+    // Cuff checklist on the left wrist: a spiral-bound booklet on the back of the forearm.
+    {
+      const fore = new THREE.Vector3(J.wrist[0] - J.elbow[0], J.wrist[1] - J.elbow[1], J.wrist[2] - J.elbow[2]).normalize();
+      const at: V3 = [J.wrist[0] + 0.055, J.wrist[1] + 0.07, J.wrist[2] + 0.01];
+      const book = add(new RoundedBoxGeometry(0.02, 0.12, 0.09, 2, 0.005), paper, elL, at, J.elbow);
+      book.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), fore);
+      const strap = add(new THREE.CylinderGeometry(0.075, 0.075, 0.025, 16, 1, true), dark, elL, [J.wrist[0], J.wrist[1] + 0.07, J.wrist[2]], J.elbow);
+      strap.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), fore);
+    }
     // Overshoe soles: blue-grey ribbed silicone under the boot, following its outline (a
     // rounded heel, a wider ball, a rounded toe) - no plank sticking out of the boot.
     const outline = new THREE.Shape();
