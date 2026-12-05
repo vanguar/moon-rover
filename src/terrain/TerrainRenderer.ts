@@ -370,8 +370,10 @@ vec4 clastField(vec2 p, float cell, float seed, float density, vec2 s2, float co
 vec4 crumb(vec2 p, float fp, vec2 s2, float cotEl) {
   vec3 acc = vec3(0.0);
   float shadowH = 0.0;
-  float cell = 0.07;
-  for (int o = 0; o < 3; o++) {
+  // Four sizes: decimetre clods (seen out to ~15 m, as the lumpy ground of AS11-40-5880),
+  // then 7, 3 and 1.3 cm cells.
+  float cell = 0.17;
+  for (int o = 0; o < 4; o++) {
     // A long fade: a crumb gives way to the soil around it as it shrinks from ~12 px to ~2 px.
     float wo = 1.0 - smoothstep(cell * 0.05, cell * 0.3, fp);
     if (wo > 0.0) {
@@ -387,8 +389,9 @@ vec4 crumb(vec2 p, float fp, vec2 s2, float cotEl) {
           // Not a pavement: most of the surface is fine powder; clods gather in patches
           // (kicked-up, compacted soil) and thin out to almost none elsewhere.
           // The smallest (granules) cover most of the ground: the soil is a loose, lumpy mass.
-          float dens = o == 0 ? 0.06 + 0.25 * smoothstep(0.4, 0.8, lnoised(cw * 1.6 + seed).x)
-                     : o == 1 ? 0.15 + 0.45 * smoothstep(0.3, 0.8, lnoised(cw * 1.6 + seed).x)
+          float dens = o == 0 ? 0.04 + 0.22 * smoothstep(0.4, 0.8, lnoised(cw * 0.7 + seed).x)
+                     : o == 1 ? 0.06 + 0.25 * smoothstep(0.4, 0.8, lnoised(cw * 1.6 + seed).x)
+                     : o == 2 ? 0.15 + 0.45 * smoothstep(0.3, 0.8, lnoised(cw * 1.6 + seed).x)
                      : 0.4 + 0.45 * smoothstep(0.2, 0.7, lnoised(cw * 1.6 + seed).x);
           if (lhash12(id + seed + 0.6) > dens) continue;
           vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 5.1), lhash12(id + seed + 9.7))) * cell;
@@ -967,7 +970,12 @@ if (wl2 > 0.0) {
 // centimetre clods (agglutinates, soil aggregates), granules and chips, each with a
 // tiny shadow in the low Sun - as in the Apollo close-up stereo frames (AS11-45-6699,
 // AS12-57-8448) and around every bootprint.
-float wl3 = 1.0 - smoothstep(0.004, 0.028, fp);
+// (Ultra out to ~15 m; High only to ~8 m - the decimetre clods cost a few ms a frame.)
+#if CRATERLETS > 2
+float wl3 = 1.0 - smoothstep(0.03, 0.06, fp);
+#else
+float wl3 = 1.0 - smoothstep(0.016, 0.032, fp);
+#endif
 if (wl3 > 0.0) {
   // Clods and chips, 3-15 mm, close to the soil's own tone.
   float wl3c = 1.0 - smoothstep(0.002, 0.009, fp);
