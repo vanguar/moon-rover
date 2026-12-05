@@ -203,6 +203,8 @@ export function buildLrvModel(): RoverModel {
   // ---- Wheels: woven wire-mesh tyre, titanium chevrons, inner bump-stop frame,
   // spun-aluminium hub disc, traction drive; a fender above each.
   const wheelPos = LRV_WHEELS;
+  // Spun aluminium, dusty: in the photographs the discs read light grey, not as mirrors of the black sky.
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0xc3c6c9, metalness: 0.45, roughness: 0.5, side: THREE.DoubleSide });
   const weave = weaveTexture(8);
   weave.repeat.set(40, 3); // 0.83 mm zinc-coated piano wire, woven in a fine diamond pattern
   const tireGeo = new THREE.CylinderGeometry(WHEEL_VIS_R, WHEEL_VIS_R, 0.23, 72, 3, true);
@@ -263,7 +265,9 @@ export function buildLrvModel(): RoverModel {
     add(flangeGeo, flangeMat, 0.115, 0, 0, spin);
     add(flangeGeo, flangeMat, -0.115, 0, 0, spin);
     const outward = Math.sign(x);
-    const disc = add(hubDisc, alu, outward * 0.02, 0, 0, spin);
+    // The spun-aluminium disc is a thin dish seen from either side (single-sided, it was
+    // culled on one side of the rover and the wheel read as an empty hoop).
+    const disc = add(hubDisc, hubMat, outward * 0.02, 0, 0, spin);
     if (outward < 0) disc.rotation.y = Math.PI;
     add(driveGeo, anod, -outward * 0.06, 0, 0, spin);
     const chevs: THREE.BufferGeometry[] = [];
