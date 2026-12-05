@@ -50,6 +50,7 @@ import { OrbitTerrain } from './landing/OrbitTerrain';
 import { MarsLanding } from './landing/MarsLanding';
 import { site, world } from './world';
 import { Occupancy } from './game/Occupancy';
+import { Rollover } from './game/Rollover';
 
 /** Optional data for the scene; the centre orthophoto and the Milky Way map come later (setOrthoHi, setMilkyWay). */
 export interface GameExtras {
@@ -163,6 +164,8 @@ export class Game {
   private wallWarnAt = 0;
   /** The astronauts seated on the LRV. */
   private crew: { a: Astronaut; holder: THREE.Group; cdr: boolean }[] = [];
+  /** The LRV gone over with the crew aboard: their reactions, climbing out, righting it. */
+  private rollover: Rollover | null = null;
   private tmpGrip = new THREE.Vector3();
   private tmpUp = new THREE.Vector3();
   private startedResolve: () => void = () => undefined;
@@ -450,6 +453,7 @@ export class Game {
     // surface is built (in a worker, a few seconds).
     for (const c of this.crew) c.a.dispose();
     this.crew = [];
+    this.rollover?.cancel();
     if (spec.id === 'lrv') {
       // Once loading is over (the menu is up): not during loading, where it would take the
       // CPU from the terrain; its shaders compile while the menu and briefing are shown.
@@ -1229,7 +1233,7 @@ export class Game {
     const rover = this.rover;
     this.explainStall(dt);
     const parkedInput = { throttle: 0, brake: 0, steer: 0, handbrake: true };
-    const drive = this.heli || this.eva ? parkedInput : this.autoDrive ? this.autopilot(dt) : this.input.drive;
+    const drive = this.heli || this.eva || this.rollover?.active ? parkedInput : this.autoDrive ? this.autopilot(dt) : this.input.drive;
     const alpha = this.physics.step(dt, (h) => rover.step(h, drive));
     if (this.heli) {
       const d = this.input.drive;
@@ -1287,6 +1291,7 @@ export class Game {
     if (this.meteors) this.meteors.update(dt, fp, this.camera);
     this.updateEnergy(dt);
     this.updateO2(dt);
+    this.updateRollover(dt);
     this.radio.update(dt);
     this.updateMission();
     this.updateCliff(dt);
@@ -2073,10 +2078,45 @@ export class Game {
       `<div class="hk">${t('heliKeys')}</div>`;
   }
 
+  private updateRollover(dt: number): void {
+    if (world().id !== 'moon' || !this.rover.spec.crew || this.heli || this.landing) return;
+    if (!this.rollover) {
+      if (!this.crew.length) return;
+      const ground = (gx: number, gz: number) => Math.max(this.terrain.height(gx, gz), this.rocks.surfaceAt(gx, gz));
+      // eslint-disable-next-line @typescript-eslint/no-this-alias
+      const game = this;
+      this.rollover = new Rollover({
+        terrain: this.terrain,
+        scene: this.scene,
+        // (The rover and crew can be replaced in the garage: always the current ones.)
+        get rover() {
+          return game.rover;
+        },
+        get crew() {
+          return game.crew;
+        },
+        ground,
+        // Not the rover itself: they walk right up to it to heave.
+        solid: (x, z, r) => {
+          const lm = this.lmSolid();
+          const gy = this.terrain.height(x, z);
+          return !!lm && lm.column(x, z, r * 0.7, gy + 0.12, gy + 1.9);
+        },
+        crewSay: (cdr, key, effort) => this.radio.crew(t(cdr ? 'crewCdr' : 'crewLmp'), key, effort),
+        houston: (key) => this.radio.say(key, { repeat: true }),
+      });
+    }
+    const was = this.rollover.active;
+    this.rollover.update(dt, !this.eva && this.crew.every((c) => c.holder.parent === this.rover.object));
+    // Out of the cab view when it starts (the eye would be in a seat lying on its side).
+    if (!was && this.rollover.active && this.cameraMode === 'cabin') this.setCameraMode('chase');
+  }
+
   private updateCamera(dt: number): void {
     // Crew: the commander is out on foot during an EVA; from the cabin view his own
     // body is not drawn (the eye is in his helmet).
-    for (const c of this.crew) c.holder.visible = c.cdr ? !this.eva && this.cameraMode !== 'cabin' : true;
+    const out = !!this.rollover?.crewOut;
+    for (const c of this.crew) c.holder.visible = out ? false : c.cdr ? !this.eva && this.cameraMode !== 'cabin' : true;
     // The crew ride the chassis (Astronaut.ride): what the seat does under them (Rover.rideF).
     for (const c of this.crew) if (c.holder.visible) c.a.ride(dt, this.rover.rideF, this.rover.rideAlpha);
     // The commander's right hand stays on the T-handle as it is pushed over.

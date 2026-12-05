@@ -1241,6 +1241,24 @@ if (uFolds > 0.5) {
    * up): palm on top of the handle, fingers closed round its front. Called every frame,
    * so the hand follows the stick as it is pushed over.
    */
+  /**
+   * Heaving at something (the overturned rover): both hands on it a shoulder-width apart,
+   * palms forward, the body leaning into it and the knees bent. Call after update().
+   */
+  pushAt(target: THREE.Vector3): void {
+    const [pelvis, spine] = this.bones;
+    pelvis.position.y -= 0.12;
+    pelvis.rotation.x += 0.25;
+    spine.rotation.x += 0.2;
+    this.object.updateMatrixWorld(true);
+    const q = this.object.getWorldQuaternion(new THREE.Quaternion());
+    const side = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const fwd = new THREE.Vector3(0, 0, 1);
+    this.reach(0, target.clone().addScaledVector(side, 0.22), fwd, 0.1);
+    this.reach(1, target.clone().addScaledVector(side, -0.22), fwd, 0.1);
+    this.curl(1.0, 1.0);
+  }
+
   holdControl(grip: THREE.Vector3, up: THREE.Vector3): void {
     this.object.updateWorldMatrix(true, false);
     const down = up.clone().negate().applyQuaternion(this.object.getWorldQuaternion(new THREE.Quaternion()).invert());

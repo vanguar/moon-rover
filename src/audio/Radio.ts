@@ -14,6 +14,8 @@ export class Radio {
   private time = 0;
   private el = document.getElementById('radio');
   private hideAt = 0;
+  /** A crew line is up: Houston may replace it after this time. */
+  private crewShown = 0;
   private said = new Set<string>();
   private out: () => { ctx: AudioContext; dest: AudioNode } | null;
 
@@ -28,13 +30,60 @@ export class Radio {
     this.queue.push({ at: this.time + (opt.delay ?? 0) + ROUND_TRIP, key, vars: opt.vars });
   }
 
+  /**
+   * A crewman on the suit loop (no delay, no Quindar - they hear each other at once):
+   * the subtitle, and a voiced exclamation - a short glottal "uh"/"ah" (sawtooth through
+   * two vowel formants, pitch falling) with breath noise, as heard through the VOX
+   * headset's narrow band. effort 0..1: a calm word to a strained cry.
+   */
+  crew(who: string, key: string, effort = 0.5): void {
+    const text = t(`crew_${key}`);
+    if (this.el) {
+      this.el.textContent = `${who}: ${text}`;
+      this.el.classList.remove('hidden');
+    }
+    this.hideAt = this.time + 2.2 + text.length * 0.045;
+    this.crewShown = this.time + 1.2;
+    const o = this.out();
+    if (!o || effort <= 0.15) return;
+    const { ctx, dest } = o;
+    const t0 = ctx.currentTime + 0.02, dur = 0.25 + 0.45 * effort;
+    const f0 = (who.length % 2 ? 125 : 105) * (1 + 0.5 * effort);
+    const src = ctx.createOscillator();
+    src.type = 'sawtooth';
+    src.frequency.setValueAtTime(f0 * 1.15, t0);
+    src.frequency.exponentialRampToValueAtTime(f0 * 0.8, t0 + dur);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0, t0);
+    env.gain.linearRampToValueAtTime(0.05 + 0.05 * effort, t0 + 0.04);
+    env.gain.setTargetAtTime(0, t0 + dur * 0.6, dur * 0.25);
+    // Vowel formants (an open "ah"), then the headset band.
+    const f1 = ctx.createBiquadFilter(), f2 = ctx.createBiquadFilter(), band = ctx.createBiquadFilter();
+    f1.type = f2.type = 'bandpass';
+    f1.frequency.value = 750; f1.Q.value = 6;
+    f2.frequency.value = 1250; f2.Q.value = 8;
+    band.type = 'bandpass'; band.frequency.value = 1200; band.Q.value = 0.6;
+    src.connect(env);
+    env.connect(f1).connect(band);
+    env.connect(f2).connect(band);
+    band.connect(dest);
+    src.start(t0);
+    src.stop(t0 + dur + 0.3);
+    // Breath.
+    this.static(0.0, dur * 0.8);
+  }
+
   update(dt: number): void {
     this.time += dt;
     if (this.el && this.hideAt && this.time > this.hideAt) {
       this.el.classList.add('hidden');
       this.hideAt = 0;
     }
-    if (!this.queue.length || this.queue[0].at > this.time || (this.hideAt && this.time < this.hideAt - 1)) return;
+    // Houston waits for its own previous message, but cuts in on a crewman's line once
+    // it has been up for a moment (the crew hear the Earth over their own chatter).
+    const busy = this.hideAt && this.time < this.hideAt - 1 && !(this.crewShown && this.time > this.crewShown);
+    if (!this.queue.length || this.queue[0].at > this.time || busy) return;
+    this.crewShown = 0;
     const m = this.queue.shift()!;
     let text = t(`radio_${m.key}`);
     for (const [k, v] of Object.entries(m.vars ?? {})) text = text.replace(`{${k}}`, v);

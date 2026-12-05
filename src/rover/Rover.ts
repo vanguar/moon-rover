@@ -633,8 +633,13 @@ export class Rover {
     }
   }
 
+  /** Set the whole rover's pose by hand (the crew heaving it back onto its wheels). */
+  setPose(x: number, y: number, z: number, q: THREE.Quaternion): void {
+    this.teleport(x, y, z, q);
+  }
+
   /** Chassis origin height above the ground for a teleport (wheels just touching). */
-  private rideHeight(): number {
+  rideHeight(): number {
     return -this.spec.axleY + this.wheelRadius + 0.12;
   }
 
