@@ -610,9 +610,11 @@ if (uFolds > 0.5) {
       const sx = Math.sign(cx);
       // Short sag from the connector, then along the side of the torso, round to the
       // PLSS's lower corner - lying on the cloth, not standing off it.
+      // (Kept above the waist: seated, the thighs come up to ~1.05 m and a lower loop ran
+      // through them.)
       const lo = cy < 1.36 ? 0.04 : 0;
-      const pts = [new THREE.Vector3(cx, cy, 0.215), new THREE.Vector3(cx + sx * 0.05, cy - 0.1, 0.205), new THREE.Vector3(sx * 0.23, 1.16 - lo, 0.16),
-        new THREE.Vector3(sx * 0.275, 1.12 - lo, 0.03), new THREE.Vector3(sx * 0.25, 1.15 - lo, -0.17), new THREE.Vector3(sx * 0.2, 1.17 - lo, -0.22)];
+      const pts = [new THREE.Vector3(cx, cy, 0.215), new THREE.Vector3(cx + sx * 0.05, cy - 0.08, 0.21), new THREE.Vector3(sx * 0.24, 1.25 - lo, 0.15),
+        new THREE.Vector3(sx * 0.285, 1.22 - lo, 0.03), new THREE.Vector3(sx * 0.26, 1.24 - lo, -0.17), new THREE.Vector3(sx * 0.2, 1.26 - lo, -0.22)];
       add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 28, 0.016, 8), hose, spine, [0, 0, 0], J.spine);
     }
     add(new THREE.BoxGeometry(0.23, 0.02, 0.08), dark, spine, [0, 1.6, 0.22], J.spine);
