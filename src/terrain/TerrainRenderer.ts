@@ -636,6 +636,7 @@ if (wc0 > 0.0) grad += craterField(vWorldP.xz + 31.0, 7.0, 53.0, ejecta).yz * wc
 ejecta *= wc0;
 if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0, ejecta).yz * wc1;
 #endif
+float slopeAlb = 1.0;
 #if MARS == 0
 {
   // Massif slopes (Hadley Delta, Mons Hadley, the North and South Massifs): the 1-2 m
@@ -650,6 +651,43 @@ if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0, ejecta).yz * wc1;
     if (wm3 > 0.0) grad += craterField(vWorldP.xz + 7.0, 4.0, 97.0, ejDummy).yz * wm3 * massif * 0.8;
     vec3 hm = lnoised(vWorldP.xz * 0.07 + 5.5);
     grad += hm.yz * 0.07 * 1.2 * massif * clamp(1.6 - fp * 0.3, 0.0, 1.0);
+    // The slope's frame from the smoothed DTM normal (the mesh normal jumps triangle to
+    // triangle): a down-slope and an along-contour axis.
+    vec2 dsl = (texBicubic(uDtmN, mapUv).rg - 0.5) * 2.0;
+    dsl = sign(dsl) * dsl * dsl * 5.0 * (1.0 - 2.0 * mod(floor(mapUv), 2.0));
+    float dl = length(dsl);
+    if (dl > 0.05) {
+      vec2 dn = dsl / dl, ct = vec2(-dn.y, dn.x);
+      float a = dot(vWorldP.xz, dn), b = dot(vWorldP.xz, ct);
+      // "Elephant hide" (LROC NAC, every steep lunar slope): a net of low ridges and
+      // troughs a few metres apart, drawn out along the contours, from regolith creeping
+      // down-slope. Two crossing sets of stretched ridged noise; ~10 cm relief.
+      // Patchy: strong in places, gone in others (no even carpet of ridges).
+      float wE = massif * smoothstep(0.08, 0.25, dl) * clamp(1.6 - fp * 1.6, 0.0, 1.0) * smoothstep(0.3, 0.7, lnoised(vWorldP.xz * 0.025 + 31.0).x);
+      if (wE > 0.0) {
+        for (int k = 0; k < 2; k++) {
+          float sk = k == 0 ? 1.0 : -1.0;
+          // Each set turned ±25° off the contour; frequencies 0.45 / 0.12 per metre.
+          vec2 ax = normalize(dn + ct * sk * 0.47), bx = vec2(-ax.y, ax.x);
+          vec2 q = vec2(dot(vWorldP.xz, ax) * 0.35, dot(vWorldP.xz, bx) * 0.18) + float(k) * 19.3;
+          // Strong 2-D warp: crests wander, fork and end instead of running in ruled rows.
+          vec2 wq = vec2(lnoised(q * 0.27 + 4.0).x, lnoised(q * 0.27 + 11.0).x) - 0.5;
+          vec3 nE = lnoised(q + wq * 3.0 + (lnoised(q * 0.8 + 2.0).x - 0.5) * 0.8);
+          float sE = nE.x * 2.0 - 1.0;
+          // Ridged: sharp crests, broad troughs; slope = d|s| in world axes.
+          vec2 gq = -sign(sE) * 2.0 * nE.yz * vec2(0.35, 0.18);
+          grad += (ax * gq.x + bx * gq.y) * 0.07 * wE * (0.6 + 0.4 * float(1 - k));
+        }
+      }
+      // Down-slope streaks: brighter fresh material and darker mature lanes, drawn out
+      // down the slope by mass wasting (Hadley Delta, the North Massif's flanks).
+      float wS = massif * smoothstep(0.1, 0.3, dl);
+      // Warped and broken: each streak wanders, starts and stops, its contrast patchy.
+      float wb = (lnoised(vec2(a, b) * 0.02 + 17.0).x - 0.5) * 40.0;
+      float st = (lnoised(vec2((b + wb) * 0.05, a * 0.012) + 3.0).x - 0.5) * 0.7 + (lnoised(vec2((b + wb * 0.5) * 0.2, a * 0.04) + 9.0).x - 0.5) * 0.3;
+      st *= smoothstep(0.25, 0.65, lnoised(vWorldP.xz * 0.006 + 7.0).x);
+      slopeAlb = 1.0 + st * 0.3 * wS;
+    }
   }
 }
 #endif
@@ -857,7 +895,7 @@ float alb = clamp(ortho * 0.9 * (1.0 + albedoVar * 1.2), 0.005, 1.0);
 float aMean = textureLod(uOrtho, mapUv, 7.0).r * 0.9;
 float aRel = alb / max(aMean, 0.01);
 alb = aMean * (aRel < 1.35 ? aRel : 1.35 + (aRel - 1.35) * 0.35);
-diffuseColor.rgb = regolith * alb;
+diffuseColor.rgb = regolith * alb * slopeAlb;
 // Shorty's orange soil (74220): volcanic glass beads, a band a metre or two wide and some
 // metres long on the rim where Schmitt trenched it - ragged edges, brightest in its core.
 if (uOrange.w > 0.0) {
