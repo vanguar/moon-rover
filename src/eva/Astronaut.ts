@@ -1117,8 +1117,11 @@ if (uFolds > 0.5) {
     this.armV += (-25 * this.arm - 2 * 0.35 * 5 * this.armV - this.acc * 2.2) * dt;
     this.arm = THREE.MathUtils.clamp(this.arm + this.armV * dt, -0.5, 0.5);
     for (const [sh, el, off] of arms) {
-      sh.rotation.x = -0.12 * Math.sin(ph + off + Math.PI) * amp - 0.15 - 0.2 * lope - (air ? 0.3 * Math.max(0, this.vel.y / 1.3) + 0.1 : 0) + this.arm;
-      el.rotation.x = -0.45 - 0.45 * lope - 0.15 * skip - 0.3 * this.squat;
+      // The pressurised suit's neutral posture (NASA-STD-3000 neutral body posture, and
+      // every Apollo frame): upper arms a little forward, elbows bent ~60°, hands held in
+      // front of the waist - an A7L would not let the arms hang straight.
+      sh.rotation.x = -0.12 * Math.sin(ph + off + Math.PI) * amp - 0.28 - 0.15 * lope - (air ? 0.3 * Math.max(0, this.vel.y / 1.3) + 0.1 : 0) + this.arm;
+      el.rotation.x = -1.0 - 0.3 * lope - 0.15 * skip - 0.3 * this.squat;
     }
     // Cloth folds follow the joints.
     const b = this.bend.value, b2 = this.bend2.value;
