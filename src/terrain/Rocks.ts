@@ -110,6 +110,54 @@ function rockGeometry(seed: number, detail: number, tint: RockTint, blocky = fal
 }
 
 /**
+ * Lunar block as photographed at Apollo 17 station 6 and by every Apollo pan
+ * (AS17-140-21497): an impact fragment of breccia or basalt - a few large flat fracture
+ * faces meeting at edges that micrometeorites have rounded a little, a spalled corner or
+ * two, a broad base sunk in the regolith. Flat faces come from projecting the surface
+ * onto fracture planes; the edge rounding from a soft clamp near each plane.
+ */
+function lunarBlockGeometry(seed: number, tint: RockTint, detail: number): THREE.BufferGeometry {
+  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, detail);
+  g.deleteAttribute('uv');
+  g.deleteAttribute('normal');
+  g = mergeVertices(g);
+  const rnd = mulberry32(seed);
+  const n = noise3(seed);
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  // Resting face and 5-8 fracture planes, biased to the sides and top (a block, not a
+  // pebble): some deep (big faces), some shallow (chipped corners).
+  const planes: [THREE.Vector3, number][] = [[new THREE.Vector3((rnd() - 0.5) * 0.3, -1, (rnd() - 0.5) * 0.3).normalize(), 0.35 + rnd() * 0.2]];
+  const nP = 5 + Math.floor(rnd() * 4);
+  for (let k = 0; k < nP; k++) {
+    const a = (k / nP) * Math.PI * 2 + rnd() * 0.9;
+    const up = k === 0 ? 0.8 + rnd() * 0.4 : (rnd() * 2 - 0.6) * 0.8;
+    planes.push([new THREE.Vector3(Math.cos(a), up, Math.sin(a)).normalize(), 0.45 + rnd() * 0.4]);
+  }
+  const el = new THREE.Vector3(0.9 + rnd() * 0.45, 0.6 + rnd() * 0.35, 0.75 + rnd() * 0.4);
+  const v = new THREE.Vector3();
+  const R = 0.06; // edge rounding (in unit-body terms)
+  for (let i = 0; i < p.count; i++) {
+    v.fromBufferAttribute(p, i);
+    v.multiplyScalar(1 + fbm(n, v, 1.3, 2) * 0.16);
+    for (const [nn, d] of planes) {
+      const k = v.dot(nn);
+      // Soft clamp: past d - R the surface eases onto the plane (rounded edge, flat face).
+      if (k > d - R) {
+        const e = k - (d - R);
+        const target = d - R + R * (1 - Math.exp(-e / R));
+        v.addScaledVector(nn, target - k);
+      }
+    }
+    // Faces are not polished: shallow pitting and a little relief.
+    v.multiplyScalar(1 + fbm(n, v, 7.0, 2) * 0.018 + fbm(n, v, 17.0, 1) * 0.008);
+    v.multiply(el);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return colorize(g, n, tint);
+}
+
+/**
  * Angular rock: a fresh fragment from weathering and rockfall - the convex hull of
  * points on an irregular, elongated body, so it has flat fracture faces and sharp
  * edges (flat shading), plus a few spalled-off corners.
@@ -584,6 +632,10 @@ float rockH(vec3 p, vec3 w) {
   // Lunar rocks carry a thin coat of fine soil on their upper faces (zap pits, dust).
   float up = smoothstep(0.35, 0.9, normalize(vRockN).y) * (0.5 + 0.5 * tri(vRockP * 4.0, w));
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.196, 0.19), up * 0.5);
+  // Soil fillet: regolith banked against the foot of the block by impacts and creep -
+  // the base takes the soil's tone, with a ragged edge (no line where rock meets ground).
+  float fil = 1.0 - smoothstep(-0.62, -0.3, vRockY + (tri(vRockP * 6.0, w) - 0.5) * 0.18);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.187, 0.18), fil * 0.85);
 #endif
 }`,
         );
@@ -598,7 +650,7 @@ float rockH(vec3 p, vec3 w) {
       const angular = true;
       const geo = this.mars
         ? v === VARIANTS - 1 ? layeredGeometry(100 + v * 7, tint) : angularGeometry(100 + v * 7, tint, v % 2 === 0)
-        : rockGeometry(100 + v * 7, 3, tint, true);
+        : lunarBlockGeometry(100 + v * 7, tint, 3);
       const m = new THREE.InstancedMesh(geo, mat, this.capacity());
       this.prep(m);
       this.meshes.push(m);
@@ -612,9 +664,9 @@ float rockH(vec3 p, vec3 w) {
       // Two rounded and two angular boulder shapes.
       // Mars boulders: an angular block, a tabular slab, two layered blocks.
       const marsGeo = () => (v >= 2 ? layeredGeometry(311 + v * 13, tint) : angularGeometry(311 + v * 13, tint, v === 1, 4));
-      const near = this.mars ? marsGeo() : rockGeometry(311 + v * 13, 5, tint, true);
+      const near = this.mars ? marsGeo() : lunarBlockGeometry(311 + v * 13, tint, 5);
       this.boulderNear.push(new THREE.InstancedMesh(near, mat, 600));
-      const far = new THREE.InstancedMesh(this.mars ? near : rockGeometry(311 + v * 13, 2, tint, true), mat, 3000);
+      const far = new THREE.InstancedMesh(this.mars ? near : lunarBlockGeometry(311 + v * 13, tint, 2), mat, 3000);
       // Far boulders are not drawn into the real-time shadow map (instanced meshes are not culled).
       this.boulderFar.push(far);
     }
@@ -848,7 +900,7 @@ float rockH(vec3 p, vec3 w) {
         if (this.overHole(x, z, y)) continue;
         const q4 = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.8, rnd() * 6.28, (rnd() - 0.5) * 0.8));
         // Fresh blocks: brighter than the mature soil (not yet space-weathered).
-        this.addBoulder({ x, y, z, r, sx, sy, sz, q: q4, v: Math.floor(rnd() * BOULDER_VARIANTS), albedo: 1.0 + rnd() * 0.45 });
+        this.addBoulder({ x, y, z, r, sx, sy, sz, q: q4, v: Math.floor(rnd() * BOULDER_VARIANTS), albedo: 0.9 + rnd() * 0.35 });
       }
     }
   }
@@ -1021,7 +1073,7 @@ float rockH(vec3 p, vec3 w) {
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.6, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.6));
       // Fresh rock is brighter than space-weathered regolith; albedo varies by lithology.
       if (this.overHole(x, z, y)) continue;
-      out.push({ x, y, z, r, sx, sy, sz, q, v: Math.floor(rnd() * VARIANTS), albedo: 0.75 + rnd() * 0.6 });
+      out.push({ x, y, z, r, sx, sy, sz, q, v: Math.floor(rnd() * VARIANTS), albedo: (this.mars ? 0.75 : 0.68) + rnd() * (this.mars ? 0.6 : 0.45) });
     }
     return out;
   }
