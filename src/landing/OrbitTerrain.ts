@@ -13,6 +13,13 @@ import { dataUrl } from '../version';
  */
 export class OrbitTerrain {
   readonly mesh: THREE.Mesh;
+  /**
+   * The "mineral Moon" view, 0 off .. 1 on: Clementine UVVIS colour ratios laid as a tint
+   * over the albedo (titanium-rich basalt blue, low-Ti / iron-rich orange, highlands
+   * red-brown) - enhanced false colour, as in the amateur "mineral Moon" photographs, not
+   * what the eye sees. Off by default; eased in and out.
+   */
+  static mineral = { value: 0 };
   private constructor(mesh: THREE.Mesh) {
     this.mesh = mesh;
   }
@@ -37,6 +44,10 @@ export class OrbitTerrain {
         return x;
       });
       const [trackN, areaN] = await Promise.all([ld('orbit_track_n.png'), ld('orbit_n.png')]);
+      // Optional: the colour-ratio map (a grey 1 x 1 until it arrives or if it is missing).
+      const mineralTex = { value: new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1) as THREE.Texture };
+      mineralTex.value.needsUpdate = true;
+      void ld('orbit_mineral.jpg').then((m) => (mineralTex.value = m)).catch(() => undefined);
       const nx = png.width, nz = png.height, st = info.step as number;
       const hs = (info.hmax - info.hmin) / 65535;
       const H = new Float32Array(nx * nz);
@@ -89,6 +100,8 @@ export class OrbitTerrain {
         shader.uniforms.uTrackN = { value: trackN };
         shader.uniforms.uAreaN = { value: areaN };
         shader.uniforms.uAreaBox = { value: new THREE.Vector4(info.xmin, info.xmax, info.zmin, info.zmax) };
+        shader.uniforms.uMineral = mineralTex;
+        shader.uniforms.uMineralK = OrbitTerrain.mineral;
         shader.vertexShader = shader.vertexShader
           // The local vertical tilts with the curvature (16 deg 480 km east): the Sun stands
           // higher there than over the site. Tilt the normals the same way.
@@ -103,6 +116,8 @@ uniform sampler2D uTrack;
 uniform vec4 uTrackBox;
 uniform sampler2D uTrackN, uAreaN;
 uniform vec4 uAreaBox;
+uniform sampler2D uMineral;
+uniform float uMineralK;
 ${NOISE_GLSL}
 vec2 slopeAt(sampler2D t, vec2 uv) { return (texture2D(t, uv).rg - 0.5) * 2.0; }
 // Small degraded craters below the DTM's resolution (soft bowls, irregular, sparse).
@@ -149,7 +164,16 @@ float opx = length(fwidth(vOW.xz));
 vec3 m1 = lnoised(vOW.xz * 0.012 + 3.0), m2 = lnoised(vOW.xz * 0.05 + 7.0);
 diffuseColor.rgb *= 1.0 + (m1.x - 0.5) * 0.18 * (1.0 - smoothstep(30.0, 90.0, opx)) + (m2.x - 0.5) * 0.14 * (1.0 - smoothstep(8.0, 25.0, opx));
 // Brightness matched to the ground at the site (the WAC mosaic's scale is darker).
-diffuseColor.rgb = vec3(1.0, 0.985, 0.965) * diffuseColor.rgb * 2.1;`);
+diffuseColor.rgb = vec3(1.0, 0.985, 0.965) * diffuseColor.rgb * 2.1;
+if (uMineralK > 0.0) {
+  vec3 mc = texture2D(uMineral, (vOW.xz - uAreaBox.xz) / (uAreaBox.yw - uAreaBox.xz)).rgb;
+  // 0.5 = neutral grey; the deviation saturates the colour, brightness kept.
+  // (The mafic band reads green in the raw ratio composite; the mineral-Moon look is
+  // blue / orange / brown, so it is muted.)
+  vec3 tint = max(vec3(0.0), 1.0 + (mc - 0.5) * vec3(1.7, 0.8, 1.7));
+  tint /= dot(tint, vec3(0.3, 0.59, 0.11));
+  diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * tint, uMineralK);
+}`);
       });
       const mesh = new THREE.Mesh(g, mat);
       mesh.frustumCulled = false;

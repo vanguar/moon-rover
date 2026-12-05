@@ -2474,6 +2474,7 @@ export class Game {
     const keys = (e: KeyboardEvent) => {
       if (e.repeat) return;
       if (e.code === 'KeyC') l.toggleView();
+      else if (e.code === 'KeyM') l.toggleMineral();
       else if (e.code === 'Space' || e.code === 'Enter') l.skip();
       else return;
       e.preventDefault();
@@ -2489,6 +2490,7 @@ export class Game {
         orbit.dispose();
       }
       this.timeScale = savedScale;
+      OrbitTerrain.mineral.value = 0;
       this.sky?.group.scale.setScalar(1);
       const cel2 = (this.sky as unknown as { celestial?: THREE.Object3D } | null)?.celestial;
       if (cel2) cel2.visible = true;

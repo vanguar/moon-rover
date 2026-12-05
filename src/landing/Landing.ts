@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OrbitTerrain } from './OrbitTerrain';
 import { LandingDust } from './LandingDust';
 import type { TerrainData } from '../terrain/TerrainData';
 import { t } from '../i18n';
@@ -240,6 +241,7 @@ export class Landing {
       hint.appendChild(b);
     };
     btn(t('landViewBtn'), () => this.toggleView());
+    btn(t('landMineralBtn'), () => this.toggleMineral());
     btn(t('landSkipBtn'), () => this.skip());
     this.overlay.append(this.windowSvg, this.tele, this.caption, hint);
     document.body.appendChild(this.overlay);
@@ -282,6 +284,13 @@ export class Landing {
     this.capTimer = secs;
   }
 
+  /** Mineral (colour-ratio) view of the ground from orbit, on or off. */
+  private mineralOn = false;
+  toggleMineral(): void {
+    this.mineralOn = !this.mineralOn;
+    this.showCaption(t(this.mineralOn ? 'landMineralOn' : 'landMineralOff'), 5);
+  }
+
   toggleView(): void {
     this.view = this.view === 'cabin' ? 'outside' : 'cabin';
     this.camRel.set(0, 0, 0);
@@ -298,6 +307,9 @@ export class Landing {
 
   /** Advance; places the LM and drives the sound. */
   update(dt: number): void {
+    // Ease the mineral colours in and out (~0.7 s).
+    const mk = OrbitTerrain.mineral;
+    mk.value += THREE.MathUtils.clamp((this.mineralOn ? 1 : 0) - mk.value, -dt * 1.5, dt * 1.5);
     if (this.done) return;
     this.t += dt;
     // Keep the recording in step (it may start late on a slow load, or after a skip).
