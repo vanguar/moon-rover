@@ -448,11 +448,11 @@ if (uFolds > 0.5) {
   vec3 SA = vec3(3.5, 21.0, 3.5);
   vec4 cA = crease(p * SA + 3.0);
   float aA = m * (1.0 - smoothstep(0.004, 0.012, px));
-  suitG += SA * cA.yzw * 0.011 * aA;
+  suitG += SA * cA.yzw * 0.02 * aA;
   vec3 SB = vec3(3.0, 15.0, 3.0);
   vec4 cB = crease((Rm * p) * SB + 11.0);
   float aB = m * (1.0 - smoothstep(0.004, 0.012, px));
-  suitG += transpose(Rm) * (SB * cB.yzw) * 0.008 * aB;
+  suitG += transpose(Rm) * (SB * cB.yzw) * 0.014 * aB;
   vec3 SC = vec3(14.0, 60.0, 14.0);
   vec4 cC = crease((Rm * Rm * p) * SC + 5.0);
   float aC = m * (1.0 - smoothstep(0.0015, 0.004, px));
@@ -475,7 +475,7 @@ if (uFolds > 0.5) {
 }
 // Lunar soil itself: albedo ~0.1 (the cloth ~0.75) - a dusty shin is nearly as dark as the ground.
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.095, 0.092, 0.088), dust * dust * 0.95);
-diffuseColor.rgb *= 1.0 - 0.4 * suitCav;`,
+diffuseColor.rgb *= 1.0 - 0.5 * suitCav;`,
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -522,7 +522,7 @@ if (uFolds > 0.5) {
       return m;
     };
     // Beta cloth is a warm off-white in every Apollo colour frame (AS11-40-5903), not paper white.
-    const beta = this.fabric(0xdbd4c4), betaShade = this.fabric(0xd2cbbb, 0.5, 0.92, 0, false), pack = this.fabric(0xdfd9cb, 0.2, 0.92, 0, false);
+    const beta = this.fabric(0xcdc6b5), betaShade = this.fabric(0xd2cbbb, 0.5, 0.92, 0, false), pack = this.fabric(0xdfd9cb, 0.2, 0.92, 0, false);
     // EV gloves: grey Chromel-R over the hand, grimed with soil; muted blue silicone tips.
     const red = plain(0xa3291f, 0.75), sole = plain(0x7f97aa, 0.75), glove = this.fabric(0x8e8a80, 0.9, 0.85, 0, false);
     const tips = plain(0x4a5f80, 0.6), dark = plain(0x2b2d32, 0.55), metal = plain(0xbcc0c6, 0.3, 0.85);
