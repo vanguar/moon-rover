@@ -30,9 +30,14 @@ const mat3 LM_R2 = mat3(0.36, -0.80, 0.48, 0.48, 0.60, 0.64, -0.80, 0.0, 0.60);
 float lmCrease(vec3 p) {
   vec3 q = LM_R1 * p;
   q += 0.9 * vec3(lmVn(q * 0.45 + 3.1), lmVn(q * 0.45 + 7.7), lmVn(q * 0.45 + 12.9)) - 0.45;
+  // Big, irregular creases a hand's width apart carry most of the relief (AS15-86-11603:
+  // broad crumpled sheets catching the Sun in patches), the fine crinkle much weaker,
+  // and the crumpling itself patchy - smoother stretches between crumpled ones.
+  float big = 1.0 - abs(2.0 * lmVn(q * 0.42 + 5.0) - 1.0);
   float a = 1.0 - abs(2.0 * lmVn(q) - 1.0);
   float b = 1.0 - abs(2.0 * lmVn(LM_R2 * q * 2.17 + 17.0) - 1.0);
-  return a * a * 0.7 + b * b * 0.3;
+  float patchy = 0.35 + 0.65 * smoothstep(0.25, 0.7, lmVn(q * 0.15 + 9.0));
+  return big * big * 1.0 + (a * a * 0.55 + b * b * 0.15) * patchy;
 }`;
 
 function finish(m: THREE.MeshStandardMaterial, crAmp: number, crFreq: number, crRough: number): void {
