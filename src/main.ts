@@ -577,9 +577,57 @@ function setupMenu(game: Game): void {
     game.setPaused(false);
   });
   game.onBriefing = () => (brief.classList.contains('hidden') ? openBrief() : closeBrief());
-  $('#mission').addEventListener('pointerdown', (e) => {
+  // Phones: the task panel and the toolbar fold away so the landscape shows; the choice is
+  // remembered. A folded task still shows its heading, step and arrow and opens on a tap;
+  // a new step unfolds it for a few seconds.
+  const missionEl = $('#mission');
+  const remember = (k: string, on: boolean) => {
+    try {
+      localStorage.setItem(k, on ? '1' : '0');
+    } catch {
+      /* storage unavailable */
+    }
+  };
+  const recall = (k: string, def: boolean) => {
+    try {
+      const v = localStorage.getItem(k);
+      return v === null ? def : v === '1';
+    } catch {
+      return def;
+    }
+  };
+  let missionFolded = isMobile && recall('ui-mission-folded', false);
+  let peekTimer = 0;
+  const foldMission = (on: boolean) => {
+    missionFolded = on;
+    clearTimeout(peekTimer);
+    missionEl.classList.toggle('folded', on);
+    remember('ui-mission-folded', on);
+  };
+  missionEl.classList.toggle('folded', missionFolded);
+  missionEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
-    openBrief();
+    if (!isMobile) openBrief();
+    else if ((e.target as HTMLElement).closest('.mfold')) foldMission(!missionEl.classList.contains('folded'));
+    else if (missionEl.classList.contains('folded')) foldMission(false);
+    else openBrief();
+  });
+  missionEl.addEventListener('step', () => {
+    if (!missionFolded) return;
+    missionEl.classList.remove('folded');
+    clearTimeout(peekTimer);
+    peekTimer = window.setTimeout(() => missionEl.classList.toggle('folded', missionFolded), 7000);
+  });
+  const moreBtn = $('#tb-more');
+  const foldToolbar = (on: boolean) => {
+    toolbar.classList.toggle('folded', on);
+    remember('ui-toolbar-folded', on);
+  };
+  toolbar.classList.toggle('folded', isMobile && recall('ui-toolbar-folded', true));
+  moreBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    foldToolbar(!toolbar.classList.contains('folded'));
   });
   $('#mission-reset').addEventListener('click', () => {
     game.mission.reset();

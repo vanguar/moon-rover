@@ -204,7 +204,11 @@ export class Missions {
     this.arrow.className = 'marrow';
     this.dist = document.createElement('span');
     row.append(this.arrow, this.dist);
-    p.append(head, this.text, this.hint, row);
+    // Fold / unfold (phones): the panel shrinks to its heading and the arrow.
+    const fold = document.createElement('i');
+    fold.className = 'mfold';
+    fold.title = t('mFold');
+    p.append(fold, head, this.text, this.hint, row);
     this.render();
   }
 
@@ -214,6 +218,7 @@ export class Missions {
     const head = this.panel.querySelector('.mh')!;
     head.textContent = `${t(`${this.id}_title`)} · ${Math.min(this.index + 1, this.steps.length)}/${this.steps.length}`;
     this.text.textContent = this.text_(this.stepKey);
+    this.panel.querySelector<HTMLElement>('.mfold')?.setAttribute('title', t('mFold'));
     if (this.hint) {
       // Optional "<step>_hint" (and "<step>_hint_touch" on phones).
       const hk = `${this.stepKey}_hint`, h = this.text_(hk);
@@ -249,6 +254,7 @@ export class Missions {
         this.index++;
         this.save();
         this.render();
+        this.panel?.dispatchEvent(new Event('step'));
         this.onStep?.(this.stepKey, this.finished);
       }
     }
@@ -259,6 +265,7 @@ export class Missions {
     if (!tg) {
       this.arrow.style.visibility = 'hidden';
       this.dist.textContent = '';
+      this.arrow.parentElement!.style.display = 'none';
       this.nav?.classList.add('off');
       return;
     }
@@ -267,6 +274,7 @@ export class Missions {
     let brg = (Math.atan2(dx, -dz) * 180) / Math.PI;
     if (brg < 0) brg += 360;
     this.arrow.style.visibility = 'visible';
+    this.arrow.parentElement!.style.display = '';
     this.arrow.style.transform = `rotate(${brg - cameraHeadingDeg}deg)`;
     // Big translucent chevron on the road ahead, as in a car navigator.
     if (this.nav && this.navText) {

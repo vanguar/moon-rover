@@ -504,3 +504,30 @@ body.tg #menu { padding-top: calc(24px + var(--safe-t)); }
 #paywall #pay-status { margin: 12px 0 0; min-height: 1.5em; color: #9fb0d8; }
 #paywall button:disabled { opacity: 0.6; cursor: progress; }
 #paywall #pay-status:empty { display: none; }
+
+/* ===== Phones: foldable task panel and toolbar (the landscape stays in view) ===== */
+#mission .mfold, .tb-more { display: none; }
+body.mobile #mission { padding-inline-end: 30px; }
+body.mobile #mission .mfold {
+  display: block; position: absolute; top: 0; right: 0; width: 30px; height: 30px;
+  background: no-repeat center/14px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 15l6-6 6 6' fill='none' stroke='%23ffc46b' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+[dir='rtl'] body.mobile #mission .mfold { right: auto; left: 0; }
+body.mobile #mission.folded .mt, body.mobile #mission.folded .mhint { display: none; }
+body.mobile #mission.folded .mh { margin-bottom: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.mobile #mission.folded .md { margin-top: 2px; }
+body.mobile #mission.folded .mfold { transform: rotate(180deg); }
+body.mobile #mission.folded { border-color: rgba(255, 196, 107, 0.45); }
+
+body.mobile #toolbar .tb-more { display: grid; border-color: rgba(255, 196, 107, 0.55); }
+body.mobile #toolbar .tb-more svg + svg { display: none; }
+body.mobile #toolbar:not(.folded) .tb-more svg:first-child { display: none; }
+body.mobile #toolbar:not(.folded) .tb-more svg + svg { display: block; }
+body.mobile #toolbar.folded { grid-template-columns: repeat(4, 38px); }
+body.mobile #toolbar.folded .tb:not(.keep):not(.tb-more) { display: none; }
+
+/* Houston's subtitles at the bottom centre, between the joystick and the pedals. */
+body.mobile #radio {
+  top: auto; bottom: calc(10px + var(--safe-b)); max-width: min(46vw, 420px);
+  font-size: 11.5px; line-height: 1.35; padding: 6px 10px;
+}
