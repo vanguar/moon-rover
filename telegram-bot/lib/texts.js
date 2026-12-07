@@ -21,6 +21,35 @@ export const SHORT = {
   zh: '在依据 NASA 轨道数据重建的真实月球和火星地形上驾驶月球车与火星车。',
 };
 
+/** Languages in the order of the game's own list, with the names it shows. */
+export const LANG_NAMES = { ru: 'Русский', uk: 'Українська', en: 'English', de: 'Deutsch', ar: 'العربية', zh: '中文' };
+
+/** The language prompt of /start: before any language is known, so in all of them. */
+export const CHOOSE = '🌐 Choose your language\nВыберите язык · Оберіть мову\nSprache wählen · اختر اللغة · 选择语言';
+
+/** The first launch downloads the terrain data (cached afterwards). */
+export const LOADING = {
+  en: '⏳ The first launch takes a minute or two: the game downloads real terrain data. Wait until it has fully loaded; later launches are fast.',
+  ru: '⏳ Первый запуск занимает минуту-две: игра скачивает настоящие данные рельефа. Дождитесь полной загрузки, дальше игра будет открываться быстро.',
+  uk: '⏳ Перший запуск триває хвилину-дві: гра завантажує справжні дані рельєфу. Дочекайтеся повного завантаження, далі гра відкриватиметься швидко.',
+  de: '⏳ Der erste Start dauert ein bis zwei Minuten: Das Spiel lädt echte Geländedaten. Warte, bis alles geladen ist; danach startet es schnell.',
+  ar: '⏳ يستغرق التشغيل الأول دقيقة أو دقيقتين: تنزّل اللعبة بيانات تضاريس حقيقية. انتظر حتى يكتمل التحميل؛ بعد ذلك ستفتح بسرعة.',
+  zh: '⏳ 首次启动需要一两分钟：游戏要下载真实地形数据。请等待完全加载，之后再打开会很快。',
+};
+
+const START = {
+  en: '👇 Start the bot, choose your language and play.',
+  ru: '👇 Запустите бота, выберите язык и играйте.',
+  uk: '👇 Запустіть бота, оберіть мову і грайте.',
+  de: '👇 Starte den Bot, wähle deine Sprache und spiele.',
+  ar: '👇 شغّل البوت، اختر لغتك وابدأ اللعب.',
+  zh: '👇 启动机器人，选择语言，开始游戏。',
+};
+
+/** The bot's profile ("What can this bot do?", shown before /start; at most 512 characters). */
+export const PROFILE = Object.fromEntries(LANGS.map((l) => [l, `${SHORT[l]}\n\n${LOADING[l]}\n\n${START[l]}`]));
+
+/** The full description, sent after the language is chosen. */
 export const DESCRIPTION = {
   en:
     '🚀 Regolith Rover is a realistic rover simulator on real terrain.\n\n' +
@@ -63,9 +92,8 @@ export const DESCRIPTION = {
 export const T = {
   en: {
     play: '🚀 Play',
-    welcome:
-      '🌕 <b>Regolith Rover</b>\n\nDrive real rovers on the real terrain of the Moon and Mars. Tap <b>Play</b> below.\n\n' +
-      'Tip: in the game menu (Settings) you can add the game to your phone home screen and switch the language.',
+    language: '🌐 Language',
+    tip: 'Tip: in the game menu (Settings) you can add the game to your phone home screen and switch the language.',
     thanks: '⭐ Thank you! The full game is unlocked for your Telegram account on all devices. Have a good drive!',
     support:
       'Payment support: describe the problem in a reply to this message and give the date of the payment. ' +
@@ -74,14 +102,14 @@ export const T = {
       'Terms: 2 minutes of play are free. A one-time payment in Telegram Stars unlocks the full game for your Telegram account. ' +
       'The purchase is a digital good; refunds on request via /paysupport.',
     cmdStart: 'Start the game',
+    cmdLang: 'Choose the language',
     cmdSupport: 'Payment support',
     cmdTerms: 'Terms of purchase',
   },
   ru: {
     play: '🚀 Играть',
-    welcome:
-      '🌕 <b>Regolith Rover</b>\n\nНастоящие планетоходы на настоящем рельефе Луны и Марса. Нажмите <b>Играть</b> ниже.\n\n' +
-      'Совет: в меню игры (Настройки) можно добавить игру на главный экран телефона и сменить язык.',
+    language: '🌐 Язык',
+    tip: 'Совет: в меню игры (Настройки) можно добавить игру на главный экран телефона и сменить язык.',
     thanks: '⭐ Спасибо! Полная игра открыта для вашего аккаунта Telegram на всех устройствах. Хорошей поездки!',
     support:
       'Поддержка по оплате: опишите проблему ответом на это сообщение и укажите дату платежа. ' +
@@ -90,14 +118,14 @@ export const T = {
       'Условия: 2 минуты игры бесплатно. Разовая оплата звёздами Telegram открывает полную игру для вашего аккаунта Telegram. ' +
       'Покупка — цифровой товар, возврат по запросу через /paysupport.',
     cmdStart: 'Запустить игру',
+    cmdLang: 'Выбрать язык',
     cmdSupport: 'Поддержка по оплате',
     cmdTerms: 'Условия покупки',
   },
   uk: {
     play: '🚀 Грати',
-    welcome:
-      '🌕 <b>Regolith Rover</b>\n\nСправжні планетоходи на справжньому рельєфі Місяця та Марса. Натисніть <b>Грати</b> нижче.\n\n' +
-      'Порада: у меню гри (Налаштування) можна додати гру на головний екран телефона і змінити мову.',
+    language: '🌐 Мова',
+    tip: 'Порада: у меню гри (Налаштування) можна додати гру на головний екран телефона і змінити мову.',
     thanks: '⭐ Дякуємо! Повну гру відкрито для вашого акаунта Telegram на всіх пристроях. Гарної поїздки!',
     support:
       'Підтримка з оплати: опишіть проблему у відповідь на це повідомлення і вкажіть дату платежу. ' +
@@ -106,14 +134,14 @@ export const T = {
       'Умови: 2 хвилини гри безкоштовно. Разова оплата зірками Telegram відкриває повну гру для вашого акаунта Telegram. ' +
       'Покупка — цифровий товар, повернення на запит через /paysupport.',
     cmdStart: 'Запустити гру',
+    cmdLang: 'Обрати мову',
     cmdSupport: 'Підтримка з оплати',
     cmdTerms: 'Умови покупки',
   },
   de: {
     play: '🚀 Spielen',
-    welcome:
-      '🌕 <b>Regolith Rover</b>\n\nEchte Rover auf dem echten Gelände von Mond und Mars. Tippe unten auf <b>Spielen</b>.\n\n' +
-      'Tipp: Im Spielmenü (Einstellungen) kannst du das Spiel zum Startbildschirm hinzufügen und die Sprache wechseln.',
+    language: '🌐 Sprache',
+    tip: 'Tipp: Im Spielmenü (Einstellungen) kannst du das Spiel zum Startbildschirm hinzufügen und die Sprache wechseln.',
     thanks: '⭐ Danke! Das volle Spiel ist für dein Telegram-Konto auf allen Geräten freigeschaltet. Gute Fahrt!',
     support:
       'Zahlungssupport: Beschreibe das Problem als Antwort auf diese Nachricht und nenne das Datum der Zahlung. ' +
@@ -122,14 +150,14 @@ export const T = {
       'Bedingungen: 2 Minuten Spielzeit sind kostenlos. Eine einmalige Zahlung mit Telegram-Sternen schaltet das volle Spiel für dein Telegram-Konto frei. ' +
       'Der Kauf ist ein digitales Gut; Erstattung auf Anfrage über /paysupport.',
     cmdStart: 'Spiel starten',
+    cmdLang: 'Sprache wählen',
     cmdSupport: 'Zahlungssupport',
     cmdTerms: 'Kaufbedingungen',
   },
   ar: {
     play: '🚀 العب',
-    welcome:
-      '🌕 <b>Regolith Rover</b>\n\nمركبات حقيقية على تضاريس القمر والمريخ الحقيقية. اضغط <b>العب</b> أدناه.\n\n' +
-      'نصيحة: من قائمة اللعبة (الإعدادات) يمكنك إضافة اللعبة إلى الشاشة الرئيسية وتغيير اللغة.',
+    language: '🌐 اللغة',
+    tip: 'نصيحة: من قائمة اللعبة (الإعدادات) يمكنك إضافة اللعبة إلى الشاشة الرئيسية وتغيير اللغة.',
     thanks: '⭐ شكرًا! تم فتح اللعبة الكاملة لحسابك في تيليجرام على جميع الأجهزة. رحلة موفقة!',
     support:
       'دعم الدفع: صف المشكلة في رد على هذه الرسالة واذكر تاريخ الدفع. ' + 'تُسترد نجوم اللعبة الكاملة عند الطلب خلال 14 يومًا من الشراء.',
@@ -137,18 +165,19 @@ export const T = {
       'الشروط: دقيقتان من اللعب مجانًا. دفعة واحدة بنجوم تيليجرام تفتح اللعبة الكاملة لحسابك في تيليجرام. ' +
       'الشراء منتج رقمي؛ الاسترداد عند الطلب عبر /paysupport.',
     cmdStart: 'ابدأ اللعبة',
+    cmdLang: 'اختيار اللغة',
     cmdSupport: 'دعم الدفع',
     cmdTerms: 'شروط الشراء',
   },
   zh: {
     play: '🚀 开始游戏',
-    welcome:
-      '🌕 <b>Regolith Rover</b>\n\n在真实的月球和火星地形上驾驶真实的巡视器。点击下方 <b>开始游戏</b>。\n\n' +
-      '提示：在游戏菜单（设置）中可以把游戏添加到手机主屏幕并切换语言。',
+    language: '🌐 语言',
+    tip: '提示：在游戏菜单（设置）中可以把游戏添加到手机主屏幕并切换语言。',
     thanks: '⭐ 谢谢！完整游戏已为你的 Telegram 账号在所有设备上解锁。祝你一路顺风！',
     support: '支付支持：请回复此消息描述问题并注明付款日期。完整游戏的星星可在购买后 14 天内申请退款。',
     terms: '条款：前 2 分钟免费。使用 Telegram 星星一次性付款即可为你的 Telegram 账号解锁完整游戏。购买为数字商品；可通过 /paysupport 申请退款。',
     cmdStart: '开始游戏',
+    cmdLang: '选择语言',
     cmdSupport: '支付支持',
     cmdTerms: '购买条款',
   },

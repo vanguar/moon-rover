@@ -1,8 +1,12 @@
 import type { Lang } from './i18n';
 
-/** Texts of the Telegram Mini App: the trial paywall and "add to home screen" (src/telegram.ts). */
+/**
+ * Texts of the Telegram Mini App: the trial paywall and "add to home screen" (src/telegram.ts),
+ * and the first-visit loading note (the bot warns about the same wait).
+ */
 export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
   ru: {
+    loadFirst: 'Первый запуск: игра скачивает настоящие данные рельефа, это может занять минуту-две. Дождитесь полной загрузки, дальше игра будет открываться быстро.',
     tgPayTitle: 'Пробная поездка окончена',
     tgPayText: 'Две бесплатные минуты позади. Откройте полную игру один раз и навсегда: все места посадки на Луне и Марсе, все планетоходы, миссии и выход астронавта — без ограничений по времени.',
     tgPayBtn: 'Открыть за {n} ⭐',
@@ -16,6 +20,7 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgHome: 'На главный экран',
   },
   uk: {
+    loadFirst: 'Перший запуск: гра завантажує справжні дані рельєфу, це може тривати хвилину-дві. Дочекайтеся повного завантаження, далі гра відкриватиметься швидко.',
     tgPayTitle: 'Пробну поїздку завершено',
     tgPayText: 'Дві безкоштовні хвилини позаду. Відкрийте повну гру один раз і назавжди: усі місця посадки на Місяці та Марсі, усі планетоходи, місії й вихід астронавта — без обмежень часу.',
     tgPayBtn: 'Відкрити за {n} ⭐',
@@ -29,6 +34,7 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgHome: 'На головний екран',
   },
   en: {
+    loadFirst: 'First launch: the game downloads real terrain data, which can take a minute or two. Please wait until it has fully loaded; later launches are fast.',
     tgPayTitle: 'Your test drive is over',
     tgPayText: 'The two free minutes are up. Unlock the full game once and for all: every landing site on the Moon and Mars, every rover, the missions and the astronaut EVA, with no time limit.',
     tgPayBtn: 'Unlock for {n} ⭐',
@@ -42,6 +48,7 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgHome: 'Add to home screen',
   },
   de: {
+    loadFirst: 'Erster Start: Das Spiel lädt echte Geländedaten, das kann ein bis zwei Minuten dauern. Bitte warte, bis alles geladen ist; danach startet es schnell.',
     tgPayTitle: 'Die Probefahrt ist zu Ende',
     tgPayText: 'Die zwei kostenlosen Minuten sind vorbei. Schalte das volle Spiel einmalig und dauerhaft frei: alle Landestellen auf Mond und Mars, alle Rover, die Missionen und den Astronautenausstieg – ohne Zeitlimit.',
     tgPayBtn: 'Für {n} ⭐ freischalten',
@@ -55,6 +62,7 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgHome: 'Zum Startbildschirm',
   },
   ar: {
+    loadFirst: 'التشغيل الأول: تنزّل اللعبة بيانات تضاريس حقيقية، وقد يستغرق ذلك دقيقة أو دقيقتين. انتظر حتى يكتمل التحميل؛ بعد ذلك ستفتح بسرعة.',
     tgPayTitle: 'انتهت رحلة التجربة',
     tgPayText: 'انتهت الدقيقتان المجانيتان. افتح اللعبة الكاملة مرة واحدة وإلى الأبد: كل مواقع الهبوط على القمر والمريخ، وكل المركبات، والمهام، وخروج رائد الفضاء — دون حد زمني.',
     tgPayBtn: 'افتح مقابل {n} ⭐',
@@ -68,6 +76,7 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgHome: 'إلى الشاشة الرئيسية',
   },
   zh: {
+    loadFirst: '首次启动：游戏要下载真实地形数据，可能需要一两分钟。请等待完全加载，之后再打开会很快。',
     tgPayTitle: '试驾结束',
     tgPayText: '两分钟免费体验已结束。一次解锁完整游戏，永久有效：月球和火星的所有着陆点、所有巡视器、任务和宇航员出舱，不限时间。',
     tgPayBtn: '{n} ⭐ 解锁',

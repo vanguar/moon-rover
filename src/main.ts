@@ -144,7 +144,23 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#toolbar .tb:not(.
   row.append(icon, label);
   $('.tabpane[data-pane="tc"]').append(row);
 }
+// ?lang= (the language chosen in the Telegram bot): applied once per choice, so a later
+// change in Settings is kept until another language is chosen in the bot.
+const urlLang = new URLSearchParams(location.search).get('lang');
+if (LANGS.some((l) => l.id === urlLang)) {
+  try {
+    if (localStorage.getItem('lang-from-url') !== urlLang) {
+      localStorage.setItem('lang-from-url', urlLang!);
+      settings.lang = urlLang as Lang;
+      saveSettings(settings);
+    }
+  } catch {
+    settings.lang = urlLang as Lang; // no storage: this session only
+  }
+}
 setLang(settings.lang ?? detectLang(telegramLang()));
+// First visit (no service worker yet): the terrain data has to be downloaded once.
+if (!navigator.serviceWorker?.controller) $('#load-note').classList.remove('hidden');
 
 const loadBar = $<HTMLDivElement>('#load-bar');
 const loadText = $<HTMLDivElement>('#load-text');

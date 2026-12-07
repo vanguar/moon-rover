@@ -164,6 +164,7 @@ body.mobile .tb.desk { display: none; }
 #loading .bar { height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: hidden; max-width: 560px; }
 #load-bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan), var(--accent)); transition: width 0.2s; }
 #load-text { font: 15px var(--mono); color: var(--dim); margin-top: 10px; }
+#load-note { font-size: 14px; line-height: 1.45; color: var(--dim); margin-top: 8px; max-width: 560px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 22px; }
 button.primary {
   display: inline-flex; align-items: center; gap: 14px; cursor: pointer;

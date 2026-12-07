@@ -1,9 +1,9 @@
 // Routes of the bot backend as one Web-standard handler: handle(Request, env) -> Response.
 //   POST /api/status   {initData}       -> {paid, price}   has this user bought the game?
 //   POST /api/invoice  {initData, lang} -> {url, price}    Stars invoice (WebApp.openInvoice)
-//   POST /api/webhook  Telegram updates: checkout confirmation, chat commands
+//   POST /api/webhook  Telegram updates: checkout confirmation, language choice, chat commands
 //   GET  /api/setup?key=<BOT_TOKEN>     one-time bot setup (webhook, commands, menu button, texts)
-import { DESCRIPTION, INVOICE, LANGS, langOf, NAME, SHORT, T } from './texts.js';
+import { CHOOSE, DESCRIPTION, INVOICE, LANG_NAMES, LANGS, langOf, LOADING, NAME, PROFILE, SHORT, T } from './texts.js';
 import { api, hasPaid, PAYLOAD, price, token, useEnv, verifyInitData, webAppUrl, webhookSecret } from './tg.js';
 
 // CORS: the game's page (GitHub Pages) calls status and invoice; it posts text/plain (no preflight).
@@ -48,6 +48,31 @@ async function invoice(lang) {
   return { url, price: price() };
 }
 
+/** The game in a chosen language (?lang=, applied by src/main.ts). */
+function gameUrl(lang) {
+  const url = new URL(webAppUrl());
+  url.searchParams.set('lang', lang);
+  return url.toString();
+}
+
+const playButton = (lang) => ({ inline_keyboard: [[{ text: T[lang].play, web_app: { url: gameUrl(lang) } }]] });
+
+/** The language prompt: the game's six languages, two per row. */
+function chooser() {
+  const buttons = Object.entries(LANG_NAMES).map(([l, name]) => ({ text: name, callback_data: `lang:${l}` }));
+  const rows = [];
+  for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+  return { text: CHOOSE, reply_markup: { inline_keyboard: rows } };
+}
+
+/** The full description in the chosen language, the first-load note, Play and a way back to the languages. */
+function welcome(lang) {
+  const t = T[lang];
+  const markup = playButton(lang);
+  markup.inline_keyboard.push([{ text: t.language, callback_data: 'langs' }]);
+  return { text: `${DESCRIPTION[lang]}\n\n${LOADING[lang]}\n\n${t.tip}`, reply_markup: markup };
+}
+
 async function webhook(request, u) {
   if (!token() || request.headers.get('x-telegram-bot-api-secret-token') !== webhookSecret()) return new Response(null, { status: 401 });
   try {
@@ -57,16 +82,26 @@ async function webhook(request, u) {
       const ok = q.invoice_payload === PAYLOAD && q.currency === 'XTR' && q.total_amount === price();
       await api('answerPreCheckoutQuery', ok ? { pre_checkout_query_id: q.id, ok } : { pre_checkout_query_id: q.id, ok, error_message: 'The price has changed, please reopen the game.' });
     }
+    // Language buttons: the prompt turns into the description in that language, with Play.
+    const cb = u.callback_query;
+    if (cb) {
+      await api('answerCallbackQuery', { callback_query_id: cb.id });
+      const lang = /^lang:(\w+)$/.exec(cb.data ?? '')?.[1];
+      const target = cb.message && { chat_id: cb.message.chat.id, message_id: cb.message.message_id };
+      if (target && T[lang]) await api('editMessageText', { ...target, ...welcome(lang) });
+      else if (target && cb.data === 'langs') await api('editMessageText', { ...target, ...chooser() });
+    }
     const m = u.message;
     if (m) {
-      const t = T[langOf(m.from?.language_code)];
-      const play = { reply_markup: { inline_keyboard: [[{ text: t.play, web_app: { url: webAppUrl() } }]] } };
-      const send = (text, extra = {}) => api('sendMessage', { chat_id: m.chat.id, text, parse_mode: 'HTML', ...extra });
+      const lang = langOf(m.from?.language_code);
+      const t = T[lang];
+      const send = (msg) => api('sendMessage', { chat_id: m.chat.id, ...msg });
       const cmd = (m.text ?? '').split(/[\s@]/)[0];
-      if (m.successful_payment) await send(t.thanks, play);
-      else if (cmd === '/paysupport') await send(t.support);
-      else if (cmd === '/terms') await send(t.terms);
-      else if (m.chat.type === 'private') await send(t.welcome, play);
+      if (m.successful_payment) await send({ text: t.thanks, reply_markup: playButton(lang) });
+      else if (cmd === '/paysupport') await send({ text: t.support });
+      else if (cmd === '/terms') await send({ text: t.terms });
+      // /start, /language and anything else in a private chat: choose the language first.
+      else if (m.chat.type === 'private') await send(chooser());
     }
   } catch (e) {
     console.error(e);
@@ -88,7 +123,7 @@ async function setup(url) {
   await step('webhook', 'setWebhook', {
     url: `${url.origin}${url.pathname.replace(/setup\/?$/, 'webhook')}`,
     secret_token: webhookSecret(),
-    allowed_updates: ['message', 'pre_checkout_query'],
+    allowed_updates: ['message', 'pre_checkout_query', 'callback_query'],
     drop_pending_updates: true,
   });
   for (const lang of LANGS) {
@@ -97,13 +132,14 @@ async function setup(url) {
     await step(`commands_${lang}`, 'setMyCommands', {
       commands: [
         { command: 'start', description: t.cmdStart },
+        { command: 'language', description: t.cmdLang },
         { command: 'paysupport', description: t.cmdSupport },
         { command: 'terms', description: t.cmdTerms },
       ],
       ...lc,
     });
     await step(`name_${lang}`, 'setMyName', { name: NAME, ...lc });
-    await step(`description_${lang}`, 'setMyDescription', { description: DESCRIPTION[lang], ...lc });
+    await step(`description_${lang}`, 'setMyDescription', { description: PROFILE[lang], ...lc });
     await step(`short_${lang}`, 'setMyShortDescription', { short_description: SHORT[lang], ...lc });
   }
   await step('menu_button', 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Play', web_app: { url: webAppUrl() } } });

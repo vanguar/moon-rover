@@ -36,7 +36,7 @@ const MOCK = `(() => {
 
 const browser = await chromium.launch({ headless: true, channel: 'chrome', args: ['--use-angle=d3d11'] });
 
-async function open({ telegram, played = 0, lang, paidOnServer = false }) {
+async function open({ telegram, played = 0, lang, paidOnServer = false, query = '' }) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const log = { errors: [], tgScript: 0, api: [] };
@@ -59,15 +59,16 @@ async function open({ telegram, played = 0, lang, paidOnServer = false }) {
       sessionStorage.setItem('seeded', '1');
     }
   }, [telegram ? played : null]);
-  let url = URL;
+  let url = URL + query;
   if (telegram) {
     const user = JSON.stringify({ id: 42, first_name: 'Test', language_code: lang ?? 'en' });
     const data = new URLSearchParams({ user, auth_date: '1700000000', hash: 'ab' }).toString();
     url += `#tgWebAppData=${encodeURIComponent(data)}&tgWebAppVersion=8.0&tgWebAppPlatform=android`;
   }
   await page.goto(url);
+  log.noteOnLoad = await page.isVisible('#load-note');
   await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
-  return { page, ctx, log };
+  return { page, ctx, log, url };
 }
 
 const visible = (page, sel) => page.isVisible(sel);
@@ -185,6 +186,23 @@ const start = async (page) => {
   await page.click('#land-watch');
   await page.waitForTimeout(800);
   check((await visible(page, '#paywall')) && !(await page.evaluate(() => window.game.isLanding)), 'tg over: no landing film past the trial');
+  await ctx.close();
+}
+
+// 5. Language chosen in the bot (?lang=): applied once, a later change in Settings is kept.
+{
+  const { page, ctx, log, url } = await open({ telegram: true, lang: 'en', query: '&lang=uk' });
+  check(log.noteOnLoad, 'first visit: loading note shown');
+  check(await page.evaluate(() => document.documentElement.lang === 'uk'), 'bot language uk applied');
+  await page.evaluate(() => document.querySelector('[data-mt="settings"]').click());
+  await page.selectOption('#lang', 'de');
+  await page.reload();
+  await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
+  check(await page.evaluate(() => document.documentElement.lang === 'de'), 'Settings choice kept on relaunch with the same ?lang');
+  await page.goto(url.replace('lang=uk', 'lang=zh'));
+  await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
+  check(await page.evaluate(() => document.documentElement.lang === 'zh'), 'a new bot choice (zh) applied');
+  check(log.errors.length === 0, `lang: no errors ${log.errors.join(' | ')}`);
   await ctx.close();
 }
 
