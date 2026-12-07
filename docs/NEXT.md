@@ -20,8 +20,10 @@
 Игра как Mini App «Regolith Rover»: 2 минуты пробной езды, затем разовая покупка за 150 ⭐,
 «на главный экран», язык из Telegram. Бэкенд — `telegram-bot/` (Cloudflare Worker). Всё описано в
 `docs/TELEGRAM.md`; проверка — `npm run test:tg` (dev-сервер с `VITE_TG_API=https://tgapi.test`).
-**Ждёт владельца:** создать бота, задеплоить Worker, задать переменную репозитория `TG_API`
-(раздел «Что сделать владельцу»). Пока `TG_API` не задана, окна оплаты нет.
+Запущено 07.12.2026: бот @RegolithRoverBot, Worker `https://regolith-rover-bot.vanguar-games.workers.dev`
+(Cloudflare, аккаунт tzvanguardia; деплой `npx wrangler@3 deploy` из `telegram-bot/` — локальный Node 20,
+Wrangler 4 требует 22), `/api/setup` пройден, переменная репозитория `TG_API` задана.
+**Осталось владельцу:** включить Mini App в BotFather (шаг 5 в `docs/TELEGRAM.md`) и проверить покупку.
 
 ## Сделано в сессии 24.11.2026
 
