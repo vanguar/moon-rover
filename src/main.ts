@@ -12,10 +12,10 @@ import { loadNasaModel } from './rover/models/nasa';
 import { ROVERS, roversFor } from './rover/specs';
 import { loadTerrainData } from './terrain/TerrainData';
 import { Garage } from './ui/Garage';
-import { prefetchSite } from './ui/prefetch';
+import { prefetchInBackground, prefetchSite } from './ui/prefetch';
 import { dataUrl } from './version';
 import { enterDrive, homeScreen, inTelegram, leaveDrive, loadTelegram, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
-import { setSite, setWorld, type WorldId } from './world';
+import { setSite, setWorld, WORLDS, type WorldId } from './world';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -292,6 +292,48 @@ async function boot(): Promise<void> {
   game.setMenuOpen(true);
   game.renderer.setAnimationLoop(() => game.idleFrame());
   setupMenu(game);
+  loadOtherSites();
+}
+
+/** Background downloads of the other sites; stopped when a switch starts its own. */
+const background = new AbortController();
+
+/**
+ * After the current site has loaded, the other sites download quietly one by one (the
+ * other world's saved site first): their buttons are faded with a thin bar until ready.
+ */
+function loadOtherSites(): void {
+  const other: WorldId = W.id === 'moon' ? 'mars' : 'moon';
+  const saved = (w: WorldId) => (WORLDS[w].sites.find((s) => s.id === settings.site[w]) ?? WORLDS[w].sites[0]).id;
+  const queue: [WorldId, string][] = [
+    [other, saved(other)],
+    ...WORLDS[W.id].sites.filter((s) => s.id !== SITE.id).map((s): [WorldId, string] => [W.id, s.id]),
+    ...WORLDS[other].sites.filter((s) => s.id !== saved(other)).map((s): [WorldId, string] => [other, s.id]),
+  ];
+  const buttons = (w: WorldId, s: string) =>
+    w === W.id ? document.querySelectorAll<HTMLElement>(`.site-btn[data-site="${s}"]`) : s === saved(w) ? document.querySelectorAll<HTMLElement>(`.world[data-world="${w}"]`) : [];
+  void prefetchInBackground(
+    queue,
+    (w, s, f) => {
+      for (const b of buttons(w, s)) {
+        let bar = b.querySelector<HTMLElement>('.pf');
+        if (f >= 1) {
+          bar?.remove();
+          b.classList.remove('loading');
+          continue;
+        }
+        b.classList.add('loading');
+        if (!bar) {
+          bar = document.createElement('i');
+          bar.className = 'pf';
+          bar.append(document.createElement('i'));
+          b.append(bar);
+        }
+        (bar.firstChild as HTMLElement).style.width = `${Math.round(f * 100)}%`;
+      }
+    },
+    background.signal,
+  );
 }
 
 /**
@@ -301,6 +343,7 @@ async function boot(): Promise<void> {
  */
 function switchTo(w: WorldId, siteId: string | undefined, key: string, drop: string[]): void {
   if (document.body.classList.contains('switching')) return;
+  background.abort();
   $('#world-note').textContent = $('#switch-text').textContent = t(key);
   document.body.classList.add('switching');
   void keepScreenOn();

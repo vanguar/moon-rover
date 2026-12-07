@@ -73,6 +73,12 @@ body.switching .m-wrap { opacity: 0.55; transition: opacity 0.3s; }
 }
 .site-btn img { width: 64px; height: 48px; border-radius: 8px; object-fit: cover; filter: grayscale(1) brightness(1.15); flex: none; }
 .site-btn span { display: flex; flex-direction: column; line-height: 1.2; }
+/* A site still downloading in the background (src/ui/prefetch.ts): faded, with a thin bar; still clickable. */
+.world, .site-btn { position: relative; }
+.world.loading .planet, .site-btn.loading img { opacity: 0.4; transition: opacity 0.4s; }
+.world.loading b, .site-btn.loading b { opacity: 0.6; }
+.pf { position: absolute; left: 12px; right: 12px; bottom: 4px; height: 3px; border-radius: 2px; overflow: hidden; background: rgba(255, 255, 255, 0.12); pointer-events: none; }
+.pf i { display: block; height: 100%; width: 0; background: var(--cyan); transition: width 0.3s; }
 .site-btn b { font: 800 15px system-ui; color: inherit; }
 .site-btn small { font-size: 12px; opacity: 0.8; }
 .site-btn:hover { color: inherit; border-color: var(--edge-hi); }
