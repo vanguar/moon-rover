@@ -227,6 +227,19 @@ const start = async (page) => {
   await ctx.close();
 }
 
+// 7. Switching the world from a Telegram address without ?world= (only #tgWebAppData): must reload.
+{
+  const { page, ctx, log, url } = await open({ telegram: true, paidOnServer: true });
+  const tgUrl = 'http://localhost:5173/moon-rover/?lang=en' + url.slice(url.indexOf('#'));
+  await page.goto(tgUrl);
+  await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
+  await page.evaluate(() => document.querySelector('.world[data-world="mars"]').click());
+  const ok = await page.waitForFunction(() => document.body.classList.contains('world-mars') && !!document.querySelector('#start') && getComputedStyle(document.querySelector('#ready')).display !== 'none', null, { timeout: 120000 }).then(() => true, () => false);
+  check(ok, 'switch to Mars from a Telegram address reloads into Mars');
+  check(log.errors.length === 0, `switch: no errors ${log.errors.join(' | ')}`);
+  await ctx.close();
+}
+
 await browser.close();
 console.log(failed ? `${failed} FAILED` : 'ALL OK');
 process.exit(failed ? 1 : 0);

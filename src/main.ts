@@ -12,6 +12,7 @@ import { loadNasaModel } from './rover/models/nasa';
 import { ROVERS, roversFor } from './rover/specs';
 import { loadTerrainData } from './terrain/TerrainData';
 import { Garage } from './ui/Garage';
+import { prefetchSite } from './ui/prefetch';
 import { dataUrl } from './version';
 import { enterDrive, homeScreen, inTelegram, leaveDrive, loadTelegram, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
 import { setSite, setWorld, type WorldId } from './world';
@@ -217,6 +218,7 @@ const mark = (what: string) => console.info(`[load] ${what} ${((performance.now(
 
 async function boot(): Promise<void> {
   loadText.textContent = t('loading');
+  void keepScreenOn();
   // The physics engine (Rapier, ~4 MB with its WebAssembly) is a separate chunk,
   // downloaded in parallel with the terrain data instead of before anything shows.
   const physicsModule = import('./physics/Physics');
@@ -292,6 +294,46 @@ async function boot(): Promise<void> {
   setupMenu(game);
 }
 
+/**
+ * Reload into another world or landing site: its data are downloaded first under the
+ * full-screen overlay with a real percentage (src/ui/prefetch.ts), then the new page
+ * starts from the cache. drop: URL parameters that would override the saved choice.
+ */
+function switchTo(w: WorldId, siteId: string | undefined, key: string, drop: string[]): void {
+  if (document.body.classList.contains('switching')) return;
+  $('#world-note').textContent = $('#switch-text').textContent = t(key);
+  document.body.classList.add('switching');
+  void keepScreenOn();
+  const bar = $('#switch-bar');
+  const pct = $('#switch-pct');
+  const u = new URL(location.href);
+  for (const p of drop) u.searchParams.delete(p);
+  void prefetchSite(w, siteId, (f) => {
+    const v = Math.round(f * 100);
+    bar.style.width = `${v}%`;
+    pct.textContent = `${v} %`;
+  }).finally(() => {
+    // The same address (no ?world= to drop, e.g. a Telegram launch with its #tgWebAppData)
+    // would only be a same-document fragment navigation: reload explicitly.
+    if (u.href === location.href) location.reload();
+    else location.replace(u.href);
+  });
+}
+
+let wakeLock: { release(): Promise<void> } | null = null;
+/** Keep a phone's screen from going dark during a long load (Screen Wake Lock, where supported). */
+async function keepScreenOn(): Promise<void> {
+  try {
+    wakeLock ??= await (navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> } }).wakeLock?.request('screen') ?? null;
+  } catch {
+    /* not supported, or the page is hidden */
+  }
+}
+function letScreenSleep(): void {
+  void wakeLock?.release().catch(() => undefined);
+  wakeLock = null;
+}
+
 function setupMenu(game: Game): void {
   const menu = $('#menu');
   const paywall = $('#paywall');
@@ -337,22 +379,13 @@ function setupMenu(game: Game): void {
       // A different body needs its own terrain, physics and sky: reload into it.
       settings.world = w;
       saveSettings(settings);
-      $('#world-note').textContent = $('#switch-text').textContent = t('worldLoading');
-      document.body.classList.add('switching');
-      const u = new URL(location.href);
-      u.searchParams.delete('world');
-      u.searchParams.delete('site');
-      setTimeout(() => location.replace(u.toString()), 60);
+      switchTo(w, settings.site[w], 'worldLoading', ['world', 'site']);
     },
     (id) => {
       // Another landing site: its own terrain and sky - reload into it, as for a world.
       settings.site[W.id] = id;
       saveSettings(settings);
-      $('#world-note').textContent = $('#switch-text').textContent = t('siteLoading');
-      document.body.classList.add('switching');
-      const u = new URL(location.href);
-      u.searchParams.delete('site');
-      setTimeout(() => location.replace(u.toString()), 60);
+      switchTo(W.id, id, 'siteLoading', ['site']);
     },
   );
   mtabs.forEach((b) => b.addEventListener('click', () => showSection(b.dataset.mt!)));
@@ -691,6 +724,7 @@ boot()
     loadText.textContent = `${t('loadError')}: ${e instanceof Error ? e.message : e}`;
   })
   .finally(() => {
+    letScreenSleep();
     // First visit: install the worker (offline play, PWA) now that the game is loaded.
     if (useServiceWorker && !navigator.serviceWorker.controller) registerServiceWorker();
   });

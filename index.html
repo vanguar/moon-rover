@@ -75,7 +75,13 @@
         </div>
       </div>
     </div>
-    <div id="switching"><div class="spin"></div><div id="switch-text"></div></div>
+    <div id="switching">
+      <div class="spin"></div>
+      <div id="switch-text"></div>
+      <div class="bar"><div id="switch-bar"></div></div>
+      <b id="switch-pct">0 %</b>
+      <div class="wait" data-i18n="loadWait">Подождите и не выключайте экран</div>
+    </div>
     <div id="paywall" class="hidden">
       <div class="bbox">
         <h2 data-i18n="tgPayTitle">Пробная поездка окончена</h2>
@@ -185,6 +191,7 @@
         <div id="loading">
           <div class="bar"><div id="load-bar"></div></div>
           <div class="load-row"><span id="load-text">…</span><b id="load-pct">0 %</b></div>
+          <div class="wait" data-i18n="loadWait">Подождите и не выключайте экран</div>
           <div id="load-note" class="hidden" data-i18n="loadFirst"></div>
         </div>
 

@@ -162,12 +162,12 @@ body.mobile .tb.desk { display: none; }
 }
 .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
 /* Loading: a thick bar with moving stripes (alive even while a stage holds the percentage). */
-#loading .bar {
+#loading .bar, #switching .bar {
   height: 14px; max-width: 560px; border-radius: 7px; overflow: hidden;
   background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(89, 208, 255, 0.35);
 }
-#load-bar { position: relative; height: 100%; width: 0; min-width: 14px; background: linear-gradient(90deg, var(--cyan), var(--accent)); transition: width 0.3s; }
-#load-bar::after {
+#load-bar, #switch-bar { position: relative; height: 100%; width: 0; min-width: 14px; background: linear-gradient(90deg, var(--cyan), var(--accent)); transition: width 0.3s; }
+#load-bar::after, #switch-bar::after {
   content: ''; position: absolute; inset: 0; background-size: 28px 28px;
   background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.3) 25%, transparent 25% 50%, rgba(255, 255, 255, 0.3) 50% 75%, transparent 75%);
   animation: load-stripes 0.7s linear infinite;
@@ -182,6 +182,10 @@ body.switching #switching {
   display: grid; position: fixed; inset: 0; z-index: 40; place-content: center; justify-items: center; gap: 18px;
   background: rgba(4, 7, 12, 0.82); color: #fff; font: 600 20px system-ui;
 }
+#switching .bar { width: min(420px, 80vw); }
+#switch-pct { font: 700 18px var(--mono); margin-top: -6px; }
+.wait { font-size: 14px; color: var(--accent); margin-top: 8px; }
+#switching .wait { font-size: 15px; margin-top: 0; text-align: center; padding: 0 16px; }
 #switching .spin { width: 56px; height: 56px; border-radius: 50%; border: 5px solid rgba(255, 255, 255, 0.15); border-top-color: var(--cyan); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #load-note { font-size: 14px; line-height: 1.45; color: var(--dim); margin-top: 8px; max-width: 560px; }

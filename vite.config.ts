@@ -4,6 +4,9 @@ import { join, relative, sep } from 'node:path';
 import { defineConfig } from 'vite';
 import { WORLDS } from './src/world';
 
+/** Size in bytes of every game data file (the switch overlay's percentage, src/ui/prefetch.ts). */
+const DATA_SIZES: Record<string, number> = {};
+
 /**
  * Content hash of every game data file (public/data, public/models), keyed by its path
  * under public/: part of that file's URL (src/version.ts). A release re-downloads only
@@ -15,7 +18,11 @@ function dataHashes(): Record<string, string> {
     for (const name of readdirSync(dir).sort()) {
       const p = join(dir, name);
       if (statSync(p).isDirectory()) walk(p);
-      else out[relative('public', p).split(sep).join('/')] = createHash('sha1').update(readFileSync(p)).digest('hex').slice(0, 8);
+      else {
+        const key = relative('public', p).split(sep).join('/');
+        out[key] = createHash('sha1').update(readFileSync(p)).digest('hex').slice(0, 8);
+        DATA_SIZES[key] = statSync(p).size;
+      }
     }
   };
   for (const d of ['public/data', 'public/models']) {
@@ -77,6 +84,7 @@ export default defineConfig({
     // Build stamp shown on the title screen (which version is really running).
     __DATA_VERSION__: JSON.stringify(DATA_VERSION),
     __DATA_HASHES__: JSON.stringify(DATA_HASHES),
+    __DATA_SIZES__: JSON.stringify(DATA_SIZES),
     __APP_BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16).replace('T', ' ')),
   },
   build: {
