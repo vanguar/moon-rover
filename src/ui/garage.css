@@ -173,6 +173,17 @@ body.mobile .d-desc { display: none; }
 body.mobile .worlds { margin-bottom: 8px; }
 body.mobile .world { padding: 4px 12px 4px 4px; }
 body.mobile .planet { width: 28px; height: 28px; }
+/* Phone held upright: one column, the vehicles as a sideways-scrolling strip of cards. */
+@media (orientation: portrait) {
+  body.mobile .g-grid { grid-template-columns: minmax(0, 1fr); }
+  body.mobile .rail, body.mobile .rail.three {
+    grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(140px, 42%);
+    max-height: none; overflow-x: auto; overflow-y: hidden; padding-bottom: 4px;
+  }
+  body.mobile .rail.three .rcard { flex-direction: column; }
+  body.mobile .rail.three .rc-ph { width: auto; }
+  body.mobile .detail { grid-template-columns: minmax(0, 1fr); }
+}
 
 button.ghost.small { font-size: 13px; padding: 6px 12px; border-radius: 8px; }
 .ver { font: 600 12px var(--mono); color: var(--dim); }
