@@ -283,12 +283,16 @@ body.mobile .lead { font-size: 15px; margin: 10px 0; }
 body.mobile .chips { margin-bottom: 12px; }
 body.mobile button.primary { font-size: 19px; padding: 13px 26px; }
 
+/* Only over the drive: loading and the title screen work in portrait too (Telegram on a
+   phone opens Mini Apps upright, and with auto-rotate off the window never turns). */
 @media (orientation: portrait) {
-  body.mobile #rotate {
+  body.mobile.driving #rotate {
     display: flex; position: fixed; inset: 0; z-index: 20; align-items: center; justify-content: center;
     background: #000; color: var(--txt); font-size: 20px; text-align: center; padding: 24px;
   }
 }
+#rotate p { margin: 0 0 12px; }
+#rotate .rot-hint { font-size: 15px; color: var(--dim); margin-bottom: 22px; }
 @media (max-height: 400px) {
   body.mobile #joy { width: 124px; height: 124px; }
   body.mobile .pedal { width: 62px; height: 104px; }

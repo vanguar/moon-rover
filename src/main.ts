@@ -553,6 +553,7 @@ function setupMenu(game: Game): void {
       /* storage unavailable */
     }
     if (menu.classList.contains('hidden') && paywall.classList.contains('hidden')) game.setPaused(false);
+    syncPortrait();
   };
   $('#b-ok').addEventListener('click', closeBrief);
   const fail = $('#fail');
@@ -605,7 +606,28 @@ function setupMenu(game: Game): void {
     hud.classList.toggle('hidden', !on);
     toolbar.classList.toggle('hidden', !on);
     touch.classList.toggle('hidden', !on || !isMobile);
+    document.body.classList.toggle('driving', on);
+    syncPortrait();
   };
+
+  // A phone held upright over the drive: "rotate the phone" covers it and the game waits.
+  const portrait = matchMedia('(orientation: portrait)');
+  let portraitPaused = false;
+  const syncPortrait = () => {
+    const block = isMobile && portrait.matches && document.body.classList.contains('driving');
+    if (block && !game.paused) {
+      game.setPaused(true);
+      portraitPaused = true;
+    } else if (!block && portraitPaused) {
+      portraitPaused = false;
+      if (document.body.classList.contains('driving') && brief.classList.contains('hidden') && paywall.classList.contains('hidden')) game.setPaused(false);
+    }
+  };
+  portrait.addEventListener('change', syncPortrait);
+  $('#rotate-menu').addEventListener('click', () => {
+    portraitPaused = false;
+    openMenu();
+  });
 
   const openMenu = () => {
     if (!started) return;
@@ -698,6 +720,7 @@ function setupMenu(game: Game): void {
       started = true;
       game.start();
     } else game.setPaused(false);
+    syncPortrait();
     syncToolbar();
     game.mission.render();
     briefIfNew();
