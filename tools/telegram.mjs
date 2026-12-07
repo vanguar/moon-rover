@@ -20,9 +20,11 @@ const MOCK = `(() => {
   const rec = (n) => (...a) => calls.push([n, ...a]);
   const raw = new URLSearchParams(location.hash.slice(1)).get('tgWebAppData') || '';
   window.Telegram = { WebApp: {
-    initData: raw, initDataUnsafe: {}, version: '8.0', platform: 'android',
+    initData: raw, initDataUnsafe: {}, version: '8.0', platform: window.__tgPlatform || 'android', isFullscreen: false,
     isVersionAtLeast: (v) => parseFloat(v) <= 8,
-    ready: rec('ready'), expand: rec('expand'), requestFullscreen: rec('requestFullscreen'), lockOrientation: rec('lockOrientation'),
+    ready: rec('ready'), expand: rec('expand'), lockOrientation: rec('lockOrientation'),
+    requestFullscreen() { calls.push(['requestFullscreen']); this.isFullscreen = true; },
+    exitFullscreen() { calls.push(['exitFullscreen']); this.isFullscreen = false; },
     disableVerticalSwipes: rec('disableVerticalSwipes'), setHeaderColor: rec('setHeaderColor'), setBackgroundColor: rec('setBackgroundColor'),
     setBottomBarColor: rec('setBottomBarColor'), addToHomeScreen: () => { calls.push(['addToHomeScreen']); (handlers.homeScreenAdded || []).forEach((f) => f()); },
     checkHomeScreenStatus: (cb) => setTimeout(() => cb('missed'), 10),
@@ -36,7 +38,7 @@ const MOCK = `(() => {
 
 const browser = await chromium.launch({ headless: true, channel: 'chrome', args: ['--use-angle=d3d11'] });
 
-async function open({ telegram, played = 0, lang, paidOnServer = false, query = '' }) {
+async function open({ telegram, played = 0, lang, paidOnServer = false, query = '', platform }) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 }, serviceWorkers: 'block' });
   const page = await ctx.newPage();
   const log = { errors: [], tgScript: 0, api: [] };
@@ -53,6 +55,7 @@ async function open({ telegram, played = 0, lang, paidOnServer = false, query = 
     const json = path.endsWith('/status') ? { paid: paidOnServer, price: 150 } : { url: 'https://t.me/$test-invoice', price: 150 };
     return r.fulfill({ contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(json) });
   });
+  if (platform) await page.addInitScript((pl) => (window.__tgPlatform = pl), platform);
   await page.addInitScript(([p]) => {
     if (p !== null && !sessionStorage.getItem('seeded')) {
       localStorage.setItem('tg-played', String(p));
@@ -203,6 +206,24 @@ const start = async (page) => {
   await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
   check(await page.evaluate(() => document.documentElement.lang === 'zh'), 'a new bot choice (zh) applied');
   check(log.errors.length === 0, `lang: no errors ${log.errors.join(' | ')}`);
+  await ctx.close();
+}
+
+// 6. Telegram Desktop: the menu in the narrow window, full screen for the drive, back on Exit.
+{
+  const { page, ctx, log } = await open({ telegram: true, platform: 'tdesktop', paidOnServer: true });
+  await page.setViewportSize({ width: 470, height: 780 });
+  await page.waitForTimeout(300);
+  check(await page.evaluate(() => !window.__tg.some((c) => c[0] === 'requestFullscreen')), 'desktop: no full screen for the menu');
+  check(await page.evaluate(() => document.querySelector('#menu').scrollWidth <= innerWidth), 'desktop: menu fits the narrow window');
+  await start(page);
+  check(await page.evaluate(() => window.__tg.some((c) => c[0] === 'requestFullscreen') && !window.__tg.some((c) => c[0] === 'lockOrientation')), 'desktop: full screen on start');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await page.click('#exit');
+  await page.waitForTimeout(400);
+  check(await page.evaluate(() => window.__tg.some((c) => c[0] === 'exitFullscreen')), 'desktop: Exit leaves full screen');
+  check(log.errors.length === 0, `desktop: no errors ${log.errors.join(' | ')}`);
   await ctx.close();
 }
 

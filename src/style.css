@@ -309,6 +309,20 @@ kbd { min-width: 27px; height: 27px; font-size: 13px; }
 @media (max-width: 900px) {
   .cards { grid-template-columns: 1fr; }
 }
+/* Narrow portrait window (Telegram Desktop opens Mini Apps at ~480 px): no sideways scrolling. */
+@media (max-width: 600px) {
+  #menu { padding-inline: 14px; }
+  .m-head { gap: 12px; }
+  .mark { width: 52px; height: 52px; }
+  .kicker { font-size: 11px; letter-spacing: 0.12em; }
+  #menu h1 { font-size: min(44px, 9.4vw); letter-spacing: 0.06em; }
+  .chip { font-size: 12px; padding: 4px 9px; }
+  .mtabs { flex-wrap: wrap; }
+  .tabpane[data-pane='kb'].on { grid-template-columns: 1fr; }
+  .mtab { padding: 7px 10px; font-size: 12.5px; letter-spacing: 0.04em; gap: 6px; }
+  button.primary { font-size: 18px; padding: 12px 22px; }
+  button.ghost { font-size: 14px; padding: 11px 14px; }
+}
 
 /* ===== Ingenuity telemetry ===== */
 #heli-hud {

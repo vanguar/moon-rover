@@ -13,7 +13,7 @@ import { ROVERS, roversFor } from './rover/specs';
 import { loadTerrainData } from './terrain/TerrainData';
 import { Garage } from './ui/Garage';
 import { dataUrl } from './version';
-import { homeScreen, inTelegram, loadTelegram, lockLandscape, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
+import { enterDrive, homeScreen, inTelegram, leaveDrive, loadTelegram, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
 import { setSite, setWorld, type WorldId } from './world';
 
 const BASE = import.meta.env.BASE_URL;
@@ -594,7 +594,7 @@ function setupMenu(game: Game): void {
     garage.stop();
     showGameUi(true);
     void game.audio.start(settings.volume);
-    if (inTelegram) void telegram.then(lockLandscape);
+    if (inTelegram) void telegram.then(enterDrive);
     else if (isMobile) {
       try {
         if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
@@ -643,6 +643,7 @@ function setupMenu(game: Game): void {
     // Leave the drive: back to the title screen, out of fullscreen, sound off.
     game.setPaused(true);
     if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
+    if (inTelegram) void telegram.then(leaveDrive);
     (screen.orientation as ScreenOrientation & { unlock?: () => void }).unlock?.();
     startLabel.textContent = t('continue');
     restartBtn.classList.remove('hidden');

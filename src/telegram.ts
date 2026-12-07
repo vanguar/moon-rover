@@ -31,6 +31,7 @@ export interface TgWebApp {
   ready(): void;
   expand(): void;
   requestFullscreen(): void;
+  exitFullscreen(): void;
   lockOrientation(): void;
   disableVerticalSwipes(): void;
   setHeaderColor(c: string): void;
@@ -112,11 +113,27 @@ export function setupWebApp(wa: TgWebApp): void {
 
 const isPhone = (wa: TgWebApp) => wa.platform === 'android' || wa.platform === 'ios';
 
-/** Keep the current (landscape) orientation while driving on a phone. */
-export function lockLandscape(wa: TgWebApp | null): void {
-  if (!wa || !isPhone(wa) || !can(wa, '8.0') || innerWidth < innerHeight) return;
+/**
+ * Into the drive: on a phone keep the current (landscape) orientation; on a computer ask
+ * for full screen - Telegram Desktop opens Mini Apps in a narrow portrait window, fine for
+ * the menu but not for driving.
+ */
+export function enterDrive(wa: TgWebApp | null): void {
+  if (!wa || !can(wa, '8.0')) return;
   try {
-    wa.lockOrientation();
+    if (!isPhone(wa)) {
+      if (!wa.isFullscreen) wa.requestFullscreen();
+    } else if (innerWidth > innerHeight) wa.lockOrientation();
+  } catch {
+    /* older client */
+  }
+}
+
+/** Leaving the drive (Exit): a computer goes back to the normal window. */
+export function leaveDrive(wa: TgWebApp | null): void {
+  if (!wa || isPhone(wa) || !can(wa, '8.0') || !wa.isFullscreen) return;
+  try {
+    wa.exitFullscreen();
   } catch {
     /* older client */
   }
