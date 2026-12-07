@@ -161,9 +161,29 @@ body.mobile .tb.desk { display: none; }
   background: rgba(89, 208, 255, 0.07); border: 1px solid rgba(89, 208, 255, 0.25); font: 600 14px var(--mono); color: #d6e6ef;
 }
 .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 8px var(--cyan); }
-#loading .bar { height: 6px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: hidden; max-width: 560px; }
-#load-bar { height: 100%; width: 0; background: linear-gradient(90deg, var(--cyan), var(--accent)); transition: width 0.2s; }
-#load-text { font: 15px var(--mono); color: var(--dim); margin-top: 10px; }
+/* Loading: a thick bar with moving stripes (alive even while a stage holds the percentage). */
+#loading .bar {
+  height: 14px; max-width: 560px; border-radius: 7px; overflow: hidden;
+  background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(89, 208, 255, 0.35);
+}
+#load-bar { position: relative; height: 100%; width: 0; min-width: 14px; background: linear-gradient(90deg, var(--cyan), var(--accent)); transition: width 0.3s; }
+#load-bar::after {
+  content: ''; position: absolute; inset: 0; background-size: 28px 28px;
+  background-image: linear-gradient(45deg, rgba(255, 255, 255, 0.3) 25%, transparent 25% 50%, rgba(255, 255, 255, 0.3) 50% 75%, transparent 75%);
+  animation: load-stripes 0.7s linear infinite;
+}
+@keyframes load-stripes { to { background-position: 28px 0; } }
+.load-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; max-width: 560px; margin-top: 10px; }
+#load-text { font: 15px var(--mono); color: var(--dim); }
+#load-pct { font: 700 16px var(--mono); color: #fff; }
+/* Switching the world or the landing site reloads the page: say so over the whole screen. */
+#switching { display: none; }
+body.switching #switching {
+  display: grid; position: fixed; inset: 0; z-index: 40; place-content: center; justify-items: center; gap: 18px;
+  background: rgba(4, 7, 12, 0.82); color: #fff; font: 600 20px system-ui;
+}
+#switching .spin { width: 56px; height: 56px; border-radius: 50%; border: 5px solid rgba(255, 255, 255, 0.15); border-top-color: var(--cyan); animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 #load-note { font-size: 14px; line-height: 1.45; color: var(--dim); margin-top: 8px; max-width: 560px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 22px; }
 button.primary {

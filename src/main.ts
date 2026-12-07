@@ -164,10 +164,21 @@ if (!navigator.serviceWorker?.controller) $('#load-note').classList.remove('hidd
 
 const loadBar = $<HTMLDivElement>('#load-bar');
 const loadText = $<HTMLDivElement>('#load-text');
+const loadPct = $('#load-pct');
 const progress = { height: 0, ortho: 0, other: 0 };
-const showProgress = () => {
-  const p = progress.height * 0.5 + progress.ortho * 0.3 + progress.other * 0.2;
-  loadBar.style.width = `${Math.round(p * 100)}%`;
+/** Share of the bar already reached by the stages after the downloads (physics, terrain, shaders). */
+let stageFloor = 0;
+const setBar = (p: number) => {
+  const v = Math.round(Math.max(p, stageFloor) * 100);
+  loadBar.style.width = `${v}%`;
+  loadPct.textContent = `${v} %`;
+};
+// The downloads fill the bar to 80 %, the stages after them the rest.
+const showProgress = () => setBar((progress.height * 0.5 + progress.ortho * 0.3 + progress.other * 0.2) * 0.8);
+const loadStage = (key: string, floor: number) => {
+  loadText.textContent = t(key);
+  stageFloor = floor;
+  setBar(0);
 };
 
 /**
@@ -243,7 +254,7 @@ async function boot(): Promise<void> {
   const orthoHi = loadTexture(dataUrl(`${D}ortho_hi.webp`), 'late', false).catch(() => undefined);
   const milkyWay = loadTexture(dataUrl(moon ? `${C}milkyway.jpg` : `${BASE}data/milkyway.jpg`), 'late', true).catch(() => undefined);
   await models;
-  loadText.textContent = t('loadPhysics');
+  loadStage('loadPhysics', 0.85);
   const { Physics } = await physicsModule;
   const physics = await Physics.create(terrain);
   mark('physics');
@@ -258,7 +269,7 @@ async function boot(): Promise<void> {
   (window as unknown as { ROVERS_: unknown }).ROVERS_ = ROVERS;
   mark('game');
 
-  loadText.textContent = t('loadBuild');
+  loadStage('loadBuild', 0.9);
   await new Promise<void>((resolve) => {
     const t0 = performance.now();
     const tick = () => {
@@ -268,6 +279,8 @@ async function boot(): Promise<void> {
     tick();
   });
   mark('terrain built');
+  stageFloor = 0.95;
+  setBar(0);
   // Compile all shaders in parallel (KHR_parallel_shader_compile) without freezing the page.
   await game.renderer.compileAsync(game.scene, game.camera).catch(() => undefined);
   mark('shaders');
@@ -324,7 +337,7 @@ function setupMenu(game: Game): void {
       // A different body needs its own terrain, physics and sky: reload into it.
       settings.world = w;
       saveSettings(settings);
-      $('#world-note').textContent = t('worldLoading');
+      $('#world-note').textContent = $('#switch-text').textContent = t('worldLoading');
       document.body.classList.add('switching');
       const u = new URL(location.href);
       u.searchParams.delete('world');
@@ -335,7 +348,7 @@ function setupMenu(game: Game): void {
       // Another landing site: its own terrain and sky - reload into it, as for a world.
       settings.site[W.id] = id;
       saveSettings(settings);
-      $('#world-note').textContent = t('siteLoading');
+      $('#world-note').textContent = $('#switch-text').textContent = t('siteLoading');
       document.body.classList.add('switching');
       const u = new URL(location.href);
       u.searchParams.delete('site');
