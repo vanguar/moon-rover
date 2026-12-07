@@ -1,9 +1,6 @@
 # Telegram Mini App «Regolith Rover»
 
-Игра открывается в Telegram как Mini App с Cloudflare: `https://regolith-rover.vanguar-games.workers.dev/`
-(та же сборка, что на GitHub Pages, но с корнем `/` и годовым кэшем данных — `wrangler.jsonc`, `public/_headers`).
-GitHub Pages отдаёт файлы с кэшем CDN всего 10 минут: первая загрузка там шла до 2 минут, на Cloudflare — секунды.
-Обе копии выкладывает `.github/workflows/deploy.yml` при каждом push (job `cloudflare` — с секретом `CLOUDFLARE_API_TOKEN`; он же выкладывает бота).
+Игра открывается в Telegram как Mini App того же сайта (`https://vanguar.github.io/moon-rover/`).
 Обычный сайт не меняется: скрипт Telegram грузится только когда страница открыта из Telegram.
 
 ## Что работает в Telegram

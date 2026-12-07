@@ -23,9 +23,7 @@
 Запущено 07.12.2026: бот @RegolithRoverBot, Worker `https://regolith-rover-bot.vanguar-games.workers.dev`
 (Cloudflare, аккаунт tzvanguardia; деплой `npx wrangler@3 deploy` из `telegram-bot/` — локальный Node 20,
 Wrangler 4 требует 22), `/api/setup` пройден, переменная репозитория `TG_API` задана.
-Игра переносится на Cloudflare (`regolith-rover.vanguar-games.workers.dev`, быстрая первая загрузка);
-CI выкладывает игру и бота при секрете `CLOUDFLARE_API_TOKEN`. **Осталось владельцу:** токен Cloudflare в секреты
-GitHub, затем новый URL Mini App в BotFather, проверить покупку. Открыт вопрос: «экран завис после нажатия» в Telegram Desktop.
+**Осталось владельцу:** включить Mini App в BotFather (шаг 5 в `docs/TELEGRAM.md`) и проверить покупку.
 
 ## Сделано в сессии 24.11.2026
 
