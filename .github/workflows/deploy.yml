@@ -34,6 +34,33 @@ jobs:
         with:
           path: dist
 
+  # The same game served from Cloudflare (wrangler.jsonc, at the site root), and the
+  # Telegram bot backend (telegram-bot/). Skipped until the CLOUDFLARE_API_TOKEN secret exists.
+  cloudflare:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        if: env.CLOUDFLARE_API_TOKEN != ''
+      - uses: actions/setup-node@v4
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        if: env.CLOUDFLARE_API_TOKEN != ''
+      - run: npm run build
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        env:
+          BASE_PATH: /
+          VITE_TG_API: ${{ vars.TG_API }}
+      - run: npx --yes wrangler@4 deploy
+        if: env.CLOUDFLARE_API_TOKEN != ''
+      - run: npx --yes wrangler@4 deploy
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: telegram-bot
+
   deploy:
     needs: build
     runs-on: ubuntu-latest

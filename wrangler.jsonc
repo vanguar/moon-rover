@@ -1,0 +1,9 @@
+// The game on Cloudflare (static files only, no Worker code): built with BASE_PATH=/
+// and deployed by .github/workflows/deploy.yml next to GitHub Pages. Static asset
+// requests are free and unlimited on the Workers Free plan; cache rules: public/_headers.
+{
+  "name": "regolith-rover",
+  "account_id": "cbc72cd0c09a16401b0523e61048ff2f",
+  "compatibility_date": "2025-09-01",
+  "assets": { "directory": "./dist" }
+}
