@@ -5,7 +5,7 @@ import './ui/garage.css';
 import { autoQuality, isMobile, loadSettings, makeQuality, saveSettings, type QualityLevel } from './config';
 import { Game } from './Game';
 import type { WeatherMode } from './fx/MarsWeather';
-import { detectLang, LANGS, setLang, setTouch, setVariant, t, type Lang } from './i18n';
+import { detectLang, lang, LANGS, setLang, setTouch, setVariant, t, type Lang } from './i18n';
 import type { Action } from './input/Input';
 import { fetchBlob } from './net';
 import { loadNasaModel } from './rover/models/nasa';
@@ -13,6 +13,7 @@ import { ROVERS, roversFor } from './rover/specs';
 import { loadTerrainData } from './terrain/TerrainData';
 import { Garage } from './ui/Garage';
 import { dataUrl } from './version';
+import { homeScreen, inTelegram, loadTelegram, lockLandscape, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
 import { setSite, setWorld, type WorldId } from './world';
 
 const BASE = import.meta.env.BASE_URL;
@@ -113,6 +114,12 @@ installStableShadows();
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
 
 if (isMobile) document.body.classList.add('mobile');
+// Opened as a Telegram Mini App: Telegram's script loads alongside the game data.
+if (inTelegram) document.body.classList.add('tg');
+const telegram = loadTelegram().then((wa) => {
+  if (wa) setupWebApp(wa);
+  return wa;
+});
 
 const settings = loadSettings() as ReturnType<typeof loadSettings> & { lang?: Lang };
 // ?world=mars in the URL overrides the saved choice (shareable links).
@@ -137,7 +144,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>('#toolbar .tb:not(.
   row.append(icon, label);
   $('.tabpane[data-pane="tc"]').append(row);
 }
-setLang(settings.lang ?? detectLang());
+setLang(settings.lang ?? detectLang(telegramLang()));
 
 const loadBar = $<HTMLDivElement>('#load-bar');
 const loadText = $<HTMLDivElement>('#load-text');
@@ -258,6 +265,7 @@ async function boot(): Promise<void> {
 
 function setupMenu(game: Game): void {
   const menu = $('#menu');
+  const paywall = $('#paywall');
   const hud = $('#hud');
   const touch = $('#touch');
   const toolbar = $('#toolbar');
@@ -363,6 +371,7 @@ function setupMenu(game: Game): void {
     garage.updateTexts();
     game.mission.render();
     startLabel.textContent = t(started ? 'continue' : 'start');
+    payLabel();
   });
   quality.addEventListener('change', () => {
     settings.quality = quality.value as QualityLevel | 'auto';
@@ -438,7 +447,7 @@ function setupMenu(game: Game): void {
     } catch {
       /* storage unavailable */
     }
-    if (menu.classList.contains('hidden')) game.setPaused(false);
+    if (menu.classList.contains('hidden') && paywall.classList.contains('hidden')) game.setPaused(false);
   };
   $('#b-ok').addEventListener('click', closeBrief);
   const fail = $('#fail');
@@ -505,14 +514,72 @@ function setupMenu(game: Game): void {
     exitBtn.classList.remove('hidden');
   };
 
-  const play = async () => {
+  // Telegram Mini App: "add to home screen" and the trial - two minutes of driving, then
+  // the drive stops until the full game is bought with Telegram Stars (src/telegram.ts).
+  let trial: Trial | null = null;
+  let tgActive = true;
+  const payBtn = $<HTMLButtonElement>('#pay-buy');
+  const payStatus = $('#pay-status');
+  const payLabel = () => {
+    $('#pay-label').textContent = trial?.price ? t('tgPayBtn').replace('{n}', String(trial.price)) : t('tgPayBtnNoPrice');
+  };
+  const showPaywall = () => {
+    game.setPaused(true);
+    payLabel();
+    payStatus.textContent = '';
+    paywall.classList.remove('hidden');
+  };
+  const hidePaywall = () => paywall.classList.add('hidden');
+  payBtn.addEventListener('click', async () => {
+    if (!trial) return;
+    payBtn.disabled = true;
+    payStatus.textContent = t('tgPayWait');
+    const status = await trial.buy(lang());
+    payBtn.disabled = false;
+    payLabel();
+    payStatus.textContent = status === 'network' ? t('tgPayNet') : status === 'failed' ? t('tgPayFail') : status === 'pending' ? t('tgPayCheck') : '';
+    if (status === 'pending') void trial.refresh();
+  });
+  $('#pay-menu').addEventListener('click', () => {
+    hidePaywall();
+    if (menu.classList.contains('hidden')) openMenu();
+  });
+  void telegram.then((wa) => {
+    if (!wa) return;
+    const add = homeScreen(wa, (on) => document.querySelectorAll('.tg-home').forEach((e) => e.classList.toggle('hidden', !on)));
+    document.querySelectorAll('button.tg-home, .tg-home-btn').forEach((b) => b.addEventListener('click', add));
+    // The app minimised inside Telegram (the page itself may stay visible).
+    wa.onEvent('deactivated', () => (tgActive = false));
+    wa.onEvent('activated', () => (tgActive = true));
+    if (!TG_API || !wa.initData) return;
+    // Counted only while the drive really runs (not the menu, a pause or the landing film).
+    const driving = () => playing && tgActive && !document.hidden && !game.paused && menu.classList.contains('hidden') && !(watchingLanding && game.isLanding);
+    trial = new Trial(wa, driving, showPaywall);
+    trial.onUnlocked = () => {
+      if (paywall.classList.contains('hidden')) return;
+      hidePaywall();
+      game.toast(t('tgPaid'));
+      // Bought from the paywall over the drive or over the menu's Start: into the drive.
+      if (menu.classList.contains('hidden')) game.setPaused(false);
+      else void play();
+    };
+    trial.start();
+  });
+
+  /** Into the drive; false when the trial is over and the paywall is shown instead. */
+  const play = async (): Promise<boolean> => {
+    if (trial?.blocked) {
+      showPaywall();
+      return false;
+    }
     playing = true;
     menu.classList.add('hidden');
     game.setMenuOpen(false);
     garage.stop();
     showGameUi(true);
     void game.audio.start(settings.volume);
-    if (isMobile) {
+    if (inTelegram) void telegram.then(lockLandscape);
+    else if (isMobile) {
       try {
         if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
         await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.('landscape');
@@ -529,6 +596,7 @@ function setupMenu(game: Game): void {
     syncToolbar();
     game.mission.render();
     briefIfNew();
+    return true;
   };
 
   startBtn.addEventListener('click', play);
@@ -538,7 +606,10 @@ function setupMenu(game: Game): void {
   landBtn.addEventListener('click', async () => {
     // The mission briefing waits until the LM is down (it would pause the descent).
     watchingLanding = true;
-    await play();
+    if (!(await play())) {
+      watchingLanding = false;
+      return;
+    }
     if (game.startLanding()) landBtn.classList.add('hidden');
     else watchingLanding = false;
   });
@@ -572,7 +643,10 @@ function setupMenu(game: Game): void {
       return;
     }
     watchingLanding = false;
-    if (menu.classList.contains('hidden')) openMenu();
+    if (!paywall.classList.contains('hidden')) {
+      paywall.classList.add('hidden');
+      if (menu.classList.contains('hidden')) openMenu();
+    } else if (menu.classList.contains('hidden')) openMenu();
     else if (started) void play();
   });
   document.addEventListener('visibilitychange', () => {

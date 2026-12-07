@@ -15,6 +15,14 @@
   явно отмечать в `docs/REALISM.md`.
 - Без регрессий и техдолга: проверять обе планеты (`?world=moon`, `?world=mars`), `npx tsc --noEmit`, `npm run build`.
 
+## Telegram Mini App (07.12.2026)
+
+Игра как Mini App «Regolith Rover»: 2 минуты пробной езды, затем разовая покупка за 150 ⭐,
+«на главный экран», язык из Telegram. Бэкенд — `telegram-bot/` (Cloudflare Worker). Всё описано в
+`docs/TELEGRAM.md`; проверка — `npm run test:tg` (dev-сервер с `VITE_TG_API=https://tgapi.test`).
+**Ждёт владельца:** создать бота, задеплоить Worker, задать переменную репозитория `TG_API`
+(раздел «Что сделать владельцу»). Пока `TG_API` не задана, окна оплаты нет.
+
 ## Сделано в сессии 24.11.2026
 
 | Коммит | Что |

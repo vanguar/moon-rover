@@ -1,0 +1,10 @@
+name = "regolith-rover-bot"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+# node:crypto (HMAC of the Telegram launch data).
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+WEBAPP_URL = "https://vanguar.github.io/moon-rover/"
+PRICE_STARS = "150"
+# BOT_TOKEN is a secret: npx wrangler secret put BOT_TOKEN

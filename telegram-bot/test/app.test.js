@@ -1,0 +1,143 @@
+// Tests of the bot backend with the Telegram Bot API mocked: node --test
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { beforeEach, test } from 'node:test';
+import { handle } from '../lib/app.js';
+import { DESCRIPTION, INVOICE, SHORT } from '../lib/texts.js';
+import { useEnv, webhookSecret } from '../lib/tg.js';
+
+const ENV = { BOT_TOKEN: '123456:TEST-token', PRICE_STARS: '150', WEBAPP_URL: 'https://example.org/game/' };
+const BASE = 'https://bot.example.workers.dev/api';
+
+/** Launch data signed like Telegram does. */
+function initData(user = { id: 42, language_code: 'ru' }, authDate = Math.floor(Date.now() / 1000), token = ENV.BOT_TOKEN) {
+  const p = new URLSearchParams({ auth_date: String(authDate), query_id: 'AAE', user: JSON.stringify(user), signature: 'sig' });
+  const dcs = [...p.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+  p.set('hash', createHmac('sha256', secret).update(dcs).digest('hex'));
+  return p.toString();
+}
+
+let calls;
+let transactions;
+beforeEach(() => {
+  calls = [];
+  transactions = [];
+  globalThis.fetch = async (url, init) => {
+    const method = String(url).split('/').pop();
+    const params = JSON.parse(init.body);
+    calls.push({ method, params });
+    const result = method === 'getStarTransactions' ? { transactions: transactions.slice(params.offset, params.offset + params.limit) } : method === 'createInvoiceLink' ? 'https://t.me/$invoice' : true;
+    return new Response(JSON.stringify({ ok: true, result }));
+  };
+});
+
+const post = (route, body, headers = {}) => handle(new Request(`${BASE}/${route}`, { method: 'POST', headers: { 'content-type': 'text/plain', ...headers }, body: JSON.stringify(body) }), ENV);
+const payment = (id, payload = 'unlock-v1') => ({ id: `p${id}`, amount: 150, source: { type: 'user', user: { id }, invoice_payload: payload } });
+const refund = (id) => ({ id: `r${id}`, amount: 150, receiver: { type: 'user', user: { id } } });
+
+test('status: forged, expired or foreign-bot launch data is refused', async () => {
+  for (const d of [initData().replace('query_id=AAE', 'query_id=AAF'), initData(undefined, 1_000_000), initData(undefined, undefined, '999:other'), '', undefined]) {
+    const r = await post('status', { initData: d });
+    assert.equal(r.status, 401);
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('status: not paid, paid, refunded, other payloads and pages of 100', async () => {
+  let r = await post('status', { initData: initData() });
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { paid: false, price: 150 });
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+
+  transactions = [payment(7), payment(42, 'other')];
+  assert.equal((await (await post('status', { initData: initData() })).json()).paid, false);
+
+  // The buyer's payment on the second page.
+  transactions = [...Array.from({ length: 100 }, (_, i) => payment(1000 + i)), payment(42)];
+  assert.equal((await (await post('status', { initData: initData() })).json()).paid, true);
+  assert.deepEqual(calls.filter((c) => c.method === 'getStarTransactions').slice(-2).map((c) => c.params.offset), [0, 100]);
+
+  transactions = [refund(42), payment(42)];
+  assert.equal((await (await post('status', { initData: initData() })).json()).paid, false);
+});
+
+test('invoice: Stars, the configured price, localized', async () => {
+  const r = await post('invoice', { initData: initData(), lang: 'en' });
+  assert.deepEqual(await r.json(), { url: 'https://t.me/$invoice', price: 150 });
+  const c = calls.find((x) => x.method === 'createInvoiceLink').params;
+  assert.equal(c.currency, 'XTR');
+  assert.equal(c.payload, 'unlock-v1');
+  assert.deepEqual(c.prices, [{ label: INVOICE.en.title, amount: 150 }]);
+  assert.equal(c.provider_token, undefined);
+  await post('invoice', { initData: initData({ id: 5, language_code: 'uk' }) });
+  assert.equal(calls.at(-1).params.title, INVOICE.ru.title);
+});
+
+test('Telegram API errors come back as 502 with the price', async () => {
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, description: 'Bad Request' }));
+  const r = await post('status', { initData: initData() });
+  assert.equal(r.status, 502);
+  assert.equal((await r.json()).price, 150);
+});
+
+test('webhook: secret required; checkout approved only for this product and price', async () => {
+  assert.equal((await post('webhook', {})).status, 401);
+  assert.equal((await post('webhook', {}, { 'x-telegram-bot-api-secret-token': 'wrong' })).status, 401);
+  useEnv(ENV);
+  const h = { 'x-telegram-bot-api-secret-token': webhookSecret() };
+  const q = { id: 'q1', currency: 'XTR', total_amount: 150, invoice_payload: 'unlock-v1', from: { id: 42 } };
+  assert.equal((await post('webhook', { pre_checkout_query: q }, h)).status, 200);
+  assert.deepEqual(calls.at(-1), { method: 'answerPreCheckoutQuery', params: { pre_checkout_query_id: 'q1', ok: true } });
+  await post('webhook', { pre_checkout_query: { ...q, total_amount: 100 } }, h);
+  assert.equal(calls.at(-1).params.ok, false);
+  await post('webhook', { pre_checkout_query: { ...q, invoice_payload: 'x' } }, h);
+  assert.equal(calls.at(-1).params.ok, false);
+});
+
+test('webhook: /start, payment thanks, /paysupport, /terms, groups ignored', async () => {
+  useEnv(ENV);
+  const h = { 'x-telegram-bot-api-secret-token': webhookSecret() };
+  const msg = (extra) => ({ message: { chat: { id: 9, type: 'private' }, from: { id: 9, language_code: 'en' }, ...extra } });
+  await post('webhook', msg({ text: '/start' }), h);
+  let s = calls.at(-1).params;
+  assert.match(s.text, /Regolith Rover/);
+  assert.equal(s.reply_markup.inline_keyboard[0][0].web_app.url, ENV.WEBAPP_URL);
+  await post('webhook', msg({ successful_payment: { currency: 'XTR', total_amount: 150 } }), h);
+  assert.match(calls.at(-1).params.text, /Thank you/);
+  await post('webhook', msg({ text: '/paysupport' }), h);
+  assert.match(calls.at(-1).params.text, /Payment support/);
+  await post('webhook', msg({ text: '/terms@RegolithRoverBot', from: { language_code: 'ru' } }), h);
+  assert.match(calls.at(-1).params.text, /Условия/);
+  const n = calls.length;
+  await post('webhook', { message: { chat: { id: -1, type: 'group' }, text: 'hi' } }, h);
+  assert.equal(calls.length, n);
+});
+
+test('setup: needs the token as key; sets webhook, commands, texts, menu button', async () => {
+  const get = (q) => handle(new Request(`${BASE}/setup${q}`), ENV);
+  assert.equal((await get('?key=nope')).status, 401);
+  assert.equal(calls.length, 0);
+  const out = await (await get(`?key=${encodeURIComponent(ENV.BOT_TOKEN)}`)).json();
+  assert.ok(Object.values(out).every((v) => v === true), JSON.stringify(out));
+  const wh = calls.find((c) => c.method === 'setWebhook').params;
+  assert.equal(wh.url, `${BASE}/webhook`);
+  assert.equal(wh.secret_token, webhookSecret());
+  assert.match(wh.secret_token, /^[A-Za-z0-9_-]{1,256}$/);
+  assert.equal(calls.find((c) => c.method === 'setChatMenuButton').params.menu_button.web_app.url, ENV.WEBAPP_URL);
+});
+
+test('CORS preflight and unknown routes', async () => {
+  const r = await handle(new Request(`${BASE}/status`, { method: 'OPTIONS' }), ENV);
+  assert.equal(r.status, 204);
+  assert.equal(r.headers.get('access-control-allow-origin'), '*');
+  assert.equal((await post('nothing', {})).status, 404);
+});
+
+test('texts fit Telegram limits', () => {
+  for (const l of ['en', 'ru']) {
+    assert.ok(DESCRIPTION[l].length <= 512, `description ${l} ${DESCRIPTION[l].length}`);
+    assert.ok(SHORT[l].length <= 120, `short ${l} ${SHORT[l].length}`);
+    assert.ok(INVOICE[l].title.length <= 32 && INVOICE[l].description.length <= 255);
+  }
+});

@@ -1,6 +1,7 @@
 import { GAME_STRINGS } from './i18nGame';
 import { MISSION_STRINGS } from './i18nMission';
 import { SITE_STRINGS } from './i18nSites';
+import { TELEGRAM_STRINGS } from './i18nTelegram';
 import { WORLD_STRINGS } from './i18nWorlds';
 
 export type Lang = 'ru' | 'uk' | 'en' | 'de' | 'ar' | 'zh';
@@ -608,7 +609,7 @@ const zh: Dict = {
 };
 
 const DICTS: Record<Lang, Dict> = { ru, uk, en, de, ar, zh };
-for (const l of Object.keys(DICTS) as Lang[]) Object.assign(DICTS[l], WORLD_STRINGS[l], GAME_STRINGS[l] ?? {}, MISSION_STRINGS[l] ?? {}, SITE_STRINGS[l] ?? {});
+for (const l of Object.keys(DICTS) as Lang[]) Object.assign(DICTS[l], WORLD_STRINGS[l], GAME_STRINGS[l] ?? {}, MISSION_STRINGS[l] ?? {}, SITE_STRINGS[l] ?? {}, TELEGRAM_STRINGS[l]);
 let current: Lang = 'ru';
 /**
  * Variants, most specific first: keys `<key>_<site>` override `<key>` at that landing
@@ -620,8 +621,9 @@ export function setVariant(v: 'moon' | 'mars', site?: string): void {
   variants = [site ? `_${site}` : '', v === 'mars' ? '_mars' : ''].filter((x) => x);
 }
 
-export function detectLang(): Lang {
-  const l = (navigator.language || 'en').toLowerCase();
+/** The device language, or code (the Telegram user's language) when given. */
+export function detectLang(code?: string): Lang {
+  const l = (code || navigator.language || 'en').toLowerCase();
   if (l.startsWith('ru') || l.startsWith('be') || l.startsWith('kk')) return 'ru';
   if (l.startsWith('uk')) return 'uk';
   if (l.startsWith('de')) return 'de';

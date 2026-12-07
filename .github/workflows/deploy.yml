@@ -27,6 +27,8 @@ jobs:
       - run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          # Telegram bot backend (telegram-bot/): repository variable, Settings > Variables > Actions.
+          VITE_TG_API: ${{ vars.TG_API }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "data": "python tools/prepare_terrain.py",
     "shots": "node tools/shots.mjs",
-    "probe": "node tools/probe.mjs"
+    "probe": "node tools/probe.mjs",
+    "test:tg": "node tools/telegram.mjs && npm --prefix telegram-bot test"
   },
   "dependencies": {
     "@dimforge/rapier3d": "^0.21.0",
