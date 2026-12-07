@@ -74,5 +74,3 @@ export async function hasPaid(userId) {
   }
   return balance > 0;
 }
-
-export const isRu = (code) => /^(ru|uk|be|kk)/.test(code ?? '');

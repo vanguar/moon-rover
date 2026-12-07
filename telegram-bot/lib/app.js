@@ -3,8 +3,8 @@
 //   POST /api/invoice  {initData, lang} -> {url, price}    Stars invoice (WebApp.openInvoice)
 //   POST /api/webhook  Telegram updates: checkout confirmation, chat commands
 //   GET  /api/setup?key=<BOT_TOKEN>     one-time bot setup (webhook, commands, menu button, texts)
-import { DESCRIPTION, INVOICE, NAME, SHORT, T } from './texts.js';
-import { api, hasPaid, isRu, PAYLOAD, price, token, useEnv, verifyInitData, webAppUrl, webhookSecret } from './tg.js';
+import { DESCRIPTION, INVOICE, LANGS, langOf, NAME, SHORT, T } from './texts.js';
+import { api, hasPaid, PAYLOAD, price, token, useEnv, verifyInitData, webAppUrl, webhookSecret } from './tg.js';
 
 // CORS: the game's page (GitHub Pages) calls status and invoice; it posts text/plain (no preflight).
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type' };
@@ -37,7 +37,7 @@ export async function handle(request, env) {
 }
 
 async function invoice(lang) {
-  const txt = INVOICE[isRu(lang) ? 'ru' : 'en'];
+  const txt = INVOICE[langOf(lang)];
   const url = await api('createInvoiceLink', {
     title: txt.title,
     description: txt.description,
@@ -59,7 +59,7 @@ async function webhook(request, u) {
     }
     const m = u.message;
     if (m) {
-      const t = T[isRu(m.from?.language_code) ? 'ru' : 'en'];
+      const t = T[langOf(m.from?.language_code)];
       const play = { reply_markup: { inline_keyboard: [[{ text: t.play, web_app: { url: webAppUrl() } }]] } };
       const send = (text, extra = {}) => api('sendMessage', { chat_id: m.chat.id, text, parse_mode: 'HTML', ...extra });
       const cmd = (m.text ?? '').split(/[\s@]/)[0];
@@ -91,7 +91,7 @@ async function setup(url) {
     allowed_updates: ['message', 'pre_checkout_query'],
     drop_pending_updates: true,
   });
-  for (const lang of ['en', 'ru']) {
+  for (const lang of LANGS) {
     const lc = lang === 'en' ? {} : { language_code: lang };
     const t = T[lang];
     await step(`commands_${lang}`, 'setMyCommands', {
@@ -106,6 +106,6 @@ async function setup(url) {
     await step(`description_${lang}`, 'setMyDescription', { description: DESCRIPTION[lang], ...lc });
     await step(`short_${lang}`, 'setMyShortDescription', { short_description: SHORT[lang], ...lc });
   }
-  await step('menu_button', 'setChatMenuButton', { menu_button: { type: 'web_app', text: T.en.menu, web_app: { url: webAppUrl() } } });
+  await step('menu_button', 'setChatMenuButton', { menu_button: { type: 'web_app', text: 'Play', web_app: { url: webAppUrl() } } });
   return json(out);
 }

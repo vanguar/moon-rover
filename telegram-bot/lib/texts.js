@@ -1,9 +1,24 @@
-// Texts of the bot: its profile (description) and its chat replies, in English and Russian.
+// Texts of the bot: its profile (description) and its chat replies, in the game's languages.
+// Telegram shows the profile in the user's app language; 'en' is the default for all others.
 export const NAME = 'Regolith Rover';
+export const LANGS = ['en', 'ru', 'uk', 'de', 'ar', 'zh'];
+
+/** The bot's language for a Telegram language_code. */
+export function langOf(code) {
+  const c = (code ?? '').toLowerCase();
+  if (c.startsWith('uk')) return 'uk';
+  if (/^(ru|be|kk)/.test(c)) return 'ru';
+  for (const l of ['de', 'ar', 'zh']) if (c.startsWith(l)) return l;
+  return 'en';
+}
 
 export const SHORT = {
   en: 'Drive Apollo, Lunokhod and Mars rovers on the real terrain of the Moon and Mars, built from NASA orbital data.',
   ru: 'Луноходы и марсоходы на настоящем рельефе Луны и Марса по орбитальным данным NASA.',
+  uk: 'Місяцеходи й марсоходи на справжньому рельєфі Місяця та Марса за орбітальними даними NASA.',
+  de: 'Mond- und Marsrover auf dem echten Gelände von Mond und Mars, gebaut aus NASA-Orbitaldaten.',
+  ar: 'قُد مركبات القمر والمريخ على تضاريس حقيقية للقمر والمريخ مبنية من بيانات ناسا المدارية.',
+  zh: '在依据 NASA 轨道数据重建的真实月球和火星地形上驾驶月球车与火星车。',
 };
 
 export const DESCRIPTION = {
@@ -19,12 +34,35 @@ export const DESCRIPTION = {
     '🔴 Марс: Езеро, Гейл и гора Павлина по данным HiRISE: пылевые вихри, бури, затмения Фобосом.\n\n' +
     '🚙 Ровер «Аполлона», «Луноход», «Юйту-2», Sojourner, Curiosity, Perseverance, «Чжужун», Ingenuity. Выход астронавта, посадка, миссии.\n\n' +
     '⭐ 2 минуты бесплатно, затем полная игра навсегда за звёзды Telegram.',
+  uk:
+    '🚀 Regolith Rover — реалістичний симулятор планетохода на справжньому рельєфі.\n\n' +
+    '🌕 Місяць: місця посадки «Аполлона-15» (борозна Хедлі) та «Аполлона-17» (Тавр-Літтров) за моделями рельєфу й знімками LRO.\n' +
+    '🔴 Марс: Єзеро, Гейл і гора Павича за даними HiRISE: пилові вихори, бурі, затемнення Фобосом.\n\n' +
+    '🚙 Ровер «Аполлона», «Луноход», «Юйту-2», Sojourner, Curiosity, Perseverance, «Чжужун», Ingenuity. Вихід астронавта, посадка, місії.\n\n' +
+    '⭐ 2 хвилини безкоштовно, далі повна гра назавжди за зірки Telegram.',
+  de:
+    '🚀 Regolith Rover ist ein realistischer Rover-Simulator auf echtem Gelände.\n\n' +
+    '🌕 Mond: die Landestellen von Apollo 15 (Hadley-Rille) und Apollo 17 (Taurus-Littrow) aus LRO-Höhenmodellen und Fotos.\n' +
+    '🔴 Mars: Jezero, Gale und Pavonis Mons aus HiRISE-Daten: Staubteufel, Stürme, Phobos-Finsternisse.\n\n' +
+    '🚙 Apollo-LRV, Lunochod, Yutu-2, Sojourner, Curiosity, Perseverance, Zhurong, Ingenuity. Astronautenausstieg, Landung, Missionen.\n\n' +
+    '⭐ 2 Minuten gratis, dann das volle Spiel einmalig mit Telegram-Sternen freischalten.',
+  ar:
+    '🚀 Regolith Rover محاكي واقعي لمركبات استكشاف الكواكب على تضاريس حقيقية.\n\n' +
+    '🌕 القمر: موقعا هبوط أبولو 15 (أخدود هادلي) وأبولو 17 (توروس-ليترو) من نماذج الارتفاع وصور LRO.\n' +
+    '🔴 المريخ: جيزيرو وغيل وجبل بافونيس من بيانات HiRISE: دوامات غبار وعواصف وكسوف فوبوس.\n\n' +
+    '🚙 مركبة أبولو، لونوخود، يوتو-2، سوجورنر، كيوريوسيتي، بيرسيفيرانس، تشورونغ، إنجينيويتي. خروج رائد الفضاء، الهبوط، المهام.\n\n' +
+    '⭐ دقيقتان مجانًا، ثم افتح اللعبة الكاملة مرة واحدة بنجوم تيليجرام.',
+  zh:
+    '🚀 Regolith Rover 是基于真实地形的写实巡视器模拟游戏。\n\n' +
+    '🌕 月球：阿波罗 15 号（哈德利月溪）和阿波罗 17 号（金牛-利特罗）着陆点，依据 LRO 高程模型和照片重建。\n' +
+    '🔴 火星：杰泽罗、盖尔和孔雀山，依据 HiRISE 数据：尘卷风、沙尘暴、火卫一凌日。\n\n' +
+    '🚙 阿波罗月球车、月球车 1 号、玉兔二号、旅居者号、好奇号、毅力号、祝融号、机智号。宇航员出舱、着陆、任务。\n\n' +
+    '⭐ 免费体验 2 分钟，之后用 Telegram 星星一次性解锁完整游戏。',
 };
 
 export const T = {
   en: {
     play: '🚀 Play',
-    menu: 'Play',
     welcome:
       '🌕 <b>Regolith Rover</b>\n\nDrive real rovers on the real terrain of the Moon and Mars. Tap <b>Play</b> below.\n\n' +
       'Tip: in the game menu (Settings) you can add the game to your phone home screen and switch the language.',
@@ -41,7 +79,6 @@ export const T = {
   },
   ru: {
     play: '🚀 Играть',
-    menu: 'Играть',
     welcome:
       '🌕 <b>Regolith Rover</b>\n\nНастоящие планетоходы на настоящем рельефе Луны и Марса. Нажмите <b>Играть</b> ниже.\n\n' +
       'Совет: в меню игры (Настройки) можно добавить игру на главный экран телефона и сменить язык.',
@@ -56,9 +93,72 @@ export const T = {
     cmdSupport: 'Поддержка по оплате',
     cmdTerms: 'Условия покупки',
   },
+  uk: {
+    play: '🚀 Грати',
+    welcome:
+      '🌕 <b>Regolith Rover</b>\n\nСправжні планетоходи на справжньому рельєфі Місяця та Марса. Натисніть <b>Грати</b> нижче.\n\n' +
+      'Порада: у меню гри (Налаштування) можна додати гру на головний екран телефона і змінити мову.',
+    thanks: '⭐ Дякуємо! Повну гру відкрито для вашого акаунта Telegram на всіх пристроях. Гарної поїздки!',
+    support:
+      'Підтримка з оплати: опишіть проблему у відповідь на це повідомлення і вкажіть дату платежу. ' +
+      'Зірки за повну гру повертаються на запит протягом 14 днів після покупки.',
+    terms:
+      'Умови: 2 хвилини гри безкоштовно. Разова оплата зірками Telegram відкриває повну гру для вашого акаунта Telegram. ' +
+      'Покупка — цифровий товар, повернення на запит через /paysupport.',
+    cmdStart: 'Запустити гру',
+    cmdSupport: 'Підтримка з оплати',
+    cmdTerms: 'Умови покупки',
+  },
+  de: {
+    play: '🚀 Spielen',
+    welcome:
+      '🌕 <b>Regolith Rover</b>\n\nEchte Rover auf dem echten Gelände von Mond und Mars. Tippe unten auf <b>Spielen</b>.\n\n' +
+      'Tipp: Im Spielmenü (Einstellungen) kannst du das Spiel zum Startbildschirm hinzufügen und die Sprache wechseln.',
+    thanks: '⭐ Danke! Das volle Spiel ist für dein Telegram-Konto auf allen Geräten freigeschaltet. Gute Fahrt!',
+    support:
+      'Zahlungssupport: Beschreibe das Problem als Antwort auf diese Nachricht und nenne das Datum der Zahlung. ' +
+      'Sterne für das volle Spiel werden auf Anfrage innerhalb von 14 Tagen nach dem Kauf erstattet.',
+    terms:
+      'Bedingungen: 2 Minuten Spielzeit sind kostenlos. Eine einmalige Zahlung mit Telegram-Sternen schaltet das volle Spiel für dein Telegram-Konto frei. ' +
+      'Der Kauf ist ein digitales Gut; Erstattung auf Anfrage über /paysupport.',
+    cmdStart: 'Spiel starten',
+    cmdSupport: 'Zahlungssupport',
+    cmdTerms: 'Kaufbedingungen',
+  },
+  ar: {
+    play: '🚀 العب',
+    welcome:
+      '🌕 <b>Regolith Rover</b>\n\nمركبات حقيقية على تضاريس القمر والمريخ الحقيقية. اضغط <b>العب</b> أدناه.\n\n' +
+      'نصيحة: من قائمة اللعبة (الإعدادات) يمكنك إضافة اللعبة إلى الشاشة الرئيسية وتغيير اللغة.',
+    thanks: '⭐ شكرًا! تم فتح اللعبة الكاملة لحسابك في تيليجرام على جميع الأجهزة. رحلة موفقة!',
+    support:
+      'دعم الدفع: صف المشكلة في رد على هذه الرسالة واذكر تاريخ الدفع. ' + 'تُسترد نجوم اللعبة الكاملة عند الطلب خلال 14 يومًا من الشراء.',
+    terms:
+      'الشروط: دقيقتان من اللعب مجانًا. دفعة واحدة بنجوم تيليجرام تفتح اللعبة الكاملة لحسابك في تيليجرام. ' +
+      'الشراء منتج رقمي؛ الاسترداد عند الطلب عبر /paysupport.',
+    cmdStart: 'ابدأ اللعبة',
+    cmdSupport: 'دعم الدفع',
+    cmdTerms: 'شروط الشراء',
+  },
+  zh: {
+    play: '🚀 开始游戏',
+    welcome:
+      '🌕 <b>Regolith Rover</b>\n\n在真实的月球和火星地形上驾驶真实的巡视器。点击下方 <b>开始游戏</b>。\n\n' +
+      '提示：在游戏菜单（设置）中可以把游戏添加到手机主屏幕并切换语言。',
+    thanks: '⭐ 谢谢！完整游戏已为你的 Telegram 账号在所有设备上解锁。祝你一路顺风！',
+    support: '支付支持：请回复此消息描述问题并注明付款日期。完整游戏的星星可在购买后 14 天内申请退款。',
+    terms: '条款：前 2 分钟免费。使用 Telegram 星星一次性付款即可为你的 Telegram 账号解锁完整游戏。购买为数字商品；可通过 /paysupport 申请退款。',
+    cmdStart: '开始游戏',
+    cmdSupport: '支付支持',
+    cmdTerms: '购买条款',
+  },
 };
 
 export const INVOICE = {
   en: { title: 'Regolith Rover: full game', description: 'Unlimited play on the Moon and Mars: all landing sites, rovers and missions. One-time purchase.' },
   ru: { title: 'Regolith Rover: полная игра', description: 'Игра без ограничений на Луне и Марсе: все места посадки, планетоходы и миссии. Разовая покупка.' },
+  uk: { title: 'Regolith Rover: повна гра', description: 'Гра без обмежень на Місяці та Марсі: усі місця посадки, планетоходи й місії. Разова покупка.' },
+  de: { title: 'Regolith Rover: Vollversion', description: 'Unbegrenzt spielen auf Mond und Mars: alle Landestellen, Rover und Missionen. Einmaliger Kauf.' },
+  ar: { title: 'Regolith Rover: اللعبة الكاملة', description: 'لعب بلا حدود على القمر والمريخ: كل مواقع الهبوط والمركبات والمهام. شراء لمرة واحدة.' },
+  zh: { title: 'Regolith Rover：完整版', description: '在月球和火星上无限畅玩：所有着陆点、巡视器和任务。一次性购买。' },
 };

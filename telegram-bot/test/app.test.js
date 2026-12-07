@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { beforeEach, test } from 'node:test';
 import { handle } from '../lib/app.js';
-import { DESCRIPTION, INVOICE, SHORT } from '../lib/texts.js';
+import { DESCRIPTION, INVOICE, LANGS, langOf, SHORT, T } from '../lib/texts.js';
 import { useEnv, webhookSecret } from '../lib/tg.js';
 
 const ENV = { BOT_TOKEN: '123456:TEST-token', PRICE_STARS: '150', WEBAPP_URL: 'https://example.org/game/' };
@@ -71,7 +71,9 @@ test('invoice: Stars, the configured price, localized', async () => {
   assert.deepEqual(c.prices, [{ label: INVOICE.en.title, amount: 150 }]);
   assert.equal(c.provider_token, undefined);
   await post('invoice', { initData: initData({ id: 5, language_code: 'uk' }) });
-  assert.equal(calls.at(-1).params.title, INVOICE.ru.title);
+  assert.equal(calls.at(-1).params.title, INVOICE.uk.title);
+  await post('invoice', { initData: initData({ id: 5, language_code: 'pt-br' }) });
+  assert.equal(calls.at(-1).params.title, INVOICE.en.title);
 });
 
 test('Telegram API errors come back as 502 with the price', async () => {
@@ -124,6 +126,7 @@ test('setup: needs the token as key; sets webhook, commands, texts, menu button'
   assert.equal(wh.url, `${BASE}/webhook`);
   assert.equal(wh.secret_token, webhookSecret());
   assert.match(wh.secret_token, /^[A-Za-z0-9_-]{1,256}$/);
+  assert.equal(calls.filter((c) => c.method === 'setMyDescription').length, LANGS.length);
   assert.equal(calls.find((c) => c.method === 'setChatMenuButton').params.menu_button.web_app.url, ENV.WEBAPP_URL);
 });
 
@@ -135,7 +138,9 @@ test('CORS preflight and unknown routes', async () => {
 });
 
 test('texts fit Telegram limits', () => {
-  for (const l of ['en', 'ru']) {
+  assert.deepEqual(['uk', 'ru', 'be', 'de-AT', 'ar', 'zh-hans', 'fr', undefined].map(langOf), ['uk', 'ru', 'ru', 'de', 'ar', 'zh', 'en', 'en']);
+  for (const l of LANGS) {
+    assert.deepEqual(Object.keys(T[l]).sort(), Object.keys(T.en).sort(), `chat texts ${l}`);
     assert.ok(DESCRIPTION[l].length <= 512, `description ${l} ${DESCRIPTION[l].length}`);
     assert.ok(SHORT[l].length <= 120, `short ${l} ${SHORT[l].length}`);
     assert.ok(INVOICE[l].title.length <= 32 && INVOICE[l].description.length <= 255);
