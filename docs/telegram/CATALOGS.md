@@ -87,7 +87,20 @@ Regolith Rover — реалістичний 3D-симулятор плането
 
 ⭐ 2 хвилини їзди безкоштовно, далі повна гра назавжди за зірки Telegram.
 
-## Каталоги
+## Отправлено автоматически (9 декабря 2026)
+
+| Каталог | Статус |
+|---|---|
+| [botCat](https://botcat.online) | «Thanks — your bot has been submitted for review», категория Games |
+| [BestTelegramBot](https://besttelegrambot.com) | Принято, ответ в течение 48 часов на obivan.ua@gmail.com, категория Gaming |
+| [BotsPulse](https://botspulse.com) | Добавлен и отправлен на модерацию (категории «Игры», «Наука и образование»); владельцу нужно один раз нажать Start: https://t.me/botspulsebot?start=d53a1b057fcbea2584e933bf9f32414aecbe87fe_confirm |
+| [awesome-telegram-mini-apps](https://github.com/telegram-mini-apps-dev/awesome-telegram-mini-apps) | PR [#143](https://github.com/telegram-mini-apps-dev/awesome-telegram-mini-apps/pull/143) в раздел Products |
+
+Не подошли: TopTelegramBots (подтверждение через их Telegram-бота), besttelegram.com (форма ничего
+не отправляет), tdirectory.me (reCAPTCHA), telegramic.org, tgdr.io, telegram-store.com (вход через Telegram),
+tgram.me, tghot.ru, bothost.ru, allbots.store (не открылись из этой сети), telehunt.org, DoShard (HTTP 522).
+
+## Каталоги со входом через Telegram
 
 | Каталог | Как подать | Особенности формы |
 |---|---|---|
