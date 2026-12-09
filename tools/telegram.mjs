@@ -26,7 +26,7 @@ const MOCK = `(() => {
     requestFullscreen() { calls.push(['requestFullscreen']); this.isFullscreen = true; },
     exitFullscreen() { calls.push(['exitFullscreen']); this.isFullscreen = false; },
     disableVerticalSwipes: rec('disableVerticalSwipes'), setHeaderColor: rec('setHeaderColor'), setBackgroundColor: rec('setBackgroundColor'),
-    setBottomBarColor: rec('setBottomBarColor'), addToHomeScreen: () => { calls.push(['addToHomeScreen']); (handlers.homeScreenAdded || []).forEach((f) => f()); },
+    setBottomBarColor: rec('setBottomBarColor'), openTelegramLink: rec('openTelegramLink'), addToHomeScreen: () => { calls.push(['addToHomeScreen']); (handlers.homeScreenAdded || []).forEach((f) => f()); },
     checkHomeScreenStatus: (cb) => setTimeout(() => cb('missed'), 10),
     onEvent: (e, f) => (handlers[e] ||= []).push(f),
     openInvoice: (url, cb) => { calls.push(['openInvoice', url]); setTimeout(() => cb(window.__invoiceResult || 'paid'), 50); },
@@ -237,6 +237,30 @@ const start = async (page) => {
   const ok = await page.waitForFunction(() => document.body.classList.contains('world-mars') && !!document.querySelector('#start') && getComputedStyle(document.querySelector('#ready')).display !== 'none', null, { timeout: 120000 }).then(() => true, () => false);
   check(ok, 'switch to Mars from a Telegram address reloads into Mars');
   check(log.errors.length === 0, `switch: no errors ${log.errors.join(' | ')}`);
+  await ctx.close();
+}
+
+// 8. A Mini App link with ?startapp=gale (AstroPoint's Mars globe) opens Gale once; a later
+//    switch keeps the player's choice; the AstroPoint line under the menu opens its bot in Telegram.
+{
+  const { page, ctx, log, url } = await open({ telegram: true, paidOnServer: true });
+  const user = JSON.stringify({ id: 42, first_name: 'Test', language_code: 'en' });
+  const data = new URLSearchParams({ user, auth_date: '1700000000', start_param: 'gale', hash: 'ab' }).toString();
+  const startUrl = `http://localhost:5173/moon-rover/?tgWebAppStartParam=gale#tgWebAppData=${encodeURIComponent(data)}&tgWebAppVersion=8.0&tgWebAppPlatform=android`;
+  await page.evaluate(() => sessionStorage.clear());
+  await page.goto(startUrl);
+  await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
+  check(await page.evaluate(() => document.body.classList.contains('world-mars') && !!document.querySelector('.site-btn.on[data-site="gale"]')), 'startapp=gale opens Mars at Gale');
+  await page.reload();
+  await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
+  await page.evaluate(() => document.querySelector('.world[data-world="moon"]').click());
+  const back = await page.waitForFunction(() => document.body.classList.contains('world-moon') && getComputedStyle(document.querySelector('#ready')).display !== 'none', null, { timeout: 120000 }).then(() => true, () => false);
+  check(back, 'after startapp a switch to the Moon is kept');
+  check(await page.evaluate(() => document.querySelector('#sky-promo').textContent.includes('AstroPoint')), 'AstroPoint line under the menu');
+  await page.evaluate(() => document.querySelector('#sky-promo').click());
+  check(await page.evaluate(() => window.__tg.some((c) => c[0] === 'openTelegramLink' && c[1] === 'https://t.me/AstroPointSkyBot')), 'AstroPoint line opens its bot in Telegram');
+  check(log.errors.length === 0, `startapp: no errors ${log.errors.join(' | ')}`);
+  void url;
   await ctx.close();
 }
 

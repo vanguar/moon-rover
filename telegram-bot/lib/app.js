@@ -70,7 +70,7 @@ function welcome(lang) {
   const t = T[lang];
   const markup = playButton(lang);
   markup.inline_keyboard.push([{ text: t.language, callback_data: 'langs' }]);
-  return { text: `${DESCRIPTION[lang]}\n\n${LOADING[lang]}\n\n${t.tip}`, reply_markup: markup };
+  return { text: `${DESCRIPTION[lang]}\n\n${LOADING[lang]}\n\n${t.tip}\n\n${t.sky}`, reply_markup: markup };
 }
 
 async function webhook(request, u) {
@@ -97,7 +97,7 @@ async function webhook(request, u) {
       const t = T[lang];
       const send = (msg) => api('sendMessage', { chat_id: m.chat.id, ...msg });
       const cmd = (m.text ?? '').split(/[\s@]/)[0];
-      if (m.successful_payment) await send({ text: t.thanks, reply_markup: playButton(lang) });
+      if (m.successful_payment) await send({ text: `${t.thanks}\n\n${t.sky}`, reply_markup: playButton(lang) });
       else if (cmd === '/paysupport') await send({ text: t.support });
       else if (cmd === '/terms') await send({ text: t.terms });
       // /start, /language and anything else in a private chat: choose the language first.

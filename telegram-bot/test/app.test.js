@@ -133,6 +133,7 @@ test('webhook: payment thanks, /paysupport, /terms, groups ignored', async () =>
   const msg = (extra) => ({ message: { chat: { id: 9, type: 'private' }, from: { id: 9, language_code: 'en' }, ...extra } });
   await post('webhook', msg({ successful_payment: { currency: 'XTR', total_amount: 150 } }), h);
   assert.match(calls.at(-1).params.text, /Thank you/);
+  assert.match(calls.at(-1).params.text, /@AstroPointSkyBot/);
   assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[0][0].web_app.url, `${ENV.WEBAPP_URL}?lang=en`);
   await post('webhook', msg({ text: '/paysupport' }), h);
   assert.match(calls.at(-1).params.text, /Payment support/);

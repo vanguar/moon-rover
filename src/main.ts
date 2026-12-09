@@ -14,7 +14,7 @@ import { loadTerrainData } from './terrain/TerrainData';
 import { Garage } from './ui/Garage';
 import { prefetchInBackground, prefetchSite } from './ui/prefetch';
 import { dataUrl } from './version';
-import { enterDrive, homeScreen, inTelegram, leaveDrive, loadTelegram, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
+import { enterDrive, homeScreen, inTelegram, launchSite, leaveDrive, SKY_TG, loadTelegram, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
 import { setSite, setWorld, WORLDS, type WorldId } from './world';
 
 const BASE = import.meta.env.BASE_URL;
@@ -119,6 +119,12 @@ if (isMobile) document.body.classList.add('mobile');
 if (inTelegram) document.body.classList.add('tg');
 const telegram = loadTelegram().then((wa) => {
   if (wa) setupWebApp(wa);
+  // Our planetarium AstroPoint (a line under the menu): in Telegram its bot, else its website.
+  if (wa)
+    $<HTMLAnchorElement>('#sky-promo').addEventListener('click', (e) => {
+      e.preventDefault();
+      wa.openTelegramLink(SKY_TG);
+    });
   return wa;
 });
 
@@ -126,9 +132,13 @@ const settings = loadSettings() as ReturnType<typeof loadSettings> & { lang?: La
 // ?world=mars in the URL overrides the saved choice (shareable links).
 const urlWorld = new URLSearchParams(location.search).get('world');
 if (urlWorld === 'moon' || urlWorld === 'mars') settings.world = urlWorld;
+// In Telegram, the Mini App link's ?startapp=<site> picks the world and site (once per launch).
+const startSite = launchSite();
+const startWorld = (Object.keys(WORLDS) as WorldId[]).find((w) => WORLDS[w].sites.some((s) => s.id === startSite));
+if (startWorld) settings.world = startWorld;
 const W = setWorld(settings.world);
 // ?site=apollo17 likewise picks the landing site.
-const SITE = setSite(new URLSearchParams(location.search).get('site') ?? settings.site[W.id]);
+const SITE = setSite(new URLSearchParams(location.search).get('site') ?? (startWorld ? startSite : settings.site[W.id]));
 document.body.classList.add(`world-${W.id}`);
 setVariant(W.id, SITE.id);
 setTouch(isMobile);

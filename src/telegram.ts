@@ -39,6 +39,7 @@ export interface TgWebApp {
   setBottomBarColor(c: string): void;
   openInvoice(url: string, cb: (status: InvoiceStatus) => void): void;
   addToHomeScreen(): void;
+  openTelegramLink(url: string): void;
   checkHomeScreenStatus(cb: (status: HomeStatus) => void): void;
   onEvent(event: string, cb: (arg?: { status?: string }) => void): void;
   CloudStorage: {
@@ -71,6 +72,29 @@ export function telegramLang(): string | undefined {
     return undefined;
   }
 }
+
+/**
+ * Landing site asked for by the Mini App link (t.me/RegolithRoverBot/play?startapp=gale, e.g. from
+ * AstroPoint's globes). Given once per launch: a world or site switch reloads the page with the
+ * same launch data, and the player's new choice must win then.
+ */
+export function launchSite(): string | undefined {
+  try {
+    // start_param of the launch data; Telegram also passes it as the GET parameter tgWebAppStartParam.
+    const p =
+      new URLSearchParams(RAW).get('start_param') ??
+      new URLSearchParams(location.search).get('tgWebAppStartParam') ??
+      undefined;
+    if (!p || !/^[a-z0-9]{1,32}$/.test(p) || sessionStorage.getItem('start-site') === p) return undefined;
+    sessionStorage.setItem('start-site', p);
+    return p;
+  } catch {
+    return undefined;
+  }
+}
+
+/** AstroPoint, our planetarium (cross-promotion in the menu): its bot inside Telegram. */
+export const SKY_TG = 'https://t.me/AstroPointSkyBot';
 
 let loading: Promise<TgWebApp | null> | null = null;
 
