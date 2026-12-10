@@ -73,8 +73,9 @@ function welcome(lang, paid) {
   const t = T[lang];
   const markup = playButton(lang);
   markup.inline_keyboard.push([{ text: t.language, callback_data: 'langs' }]);
-  const owned = paid ? `\n\n${t.owned}` : '';
-  return { text: `${DESCRIPTION[lang]}${owned}\n\n${LOADING[lang]}\n\n${t.tip}\n\n${t.sky}`, reply_markup: markup };
+  // A buyer gets "the game is yours" in place of the offer (2 minutes free, then Stars).
+  const about = paid ? DESCRIPTION[lang].replace(/\n\n⭐[^\n]*$/, `\n\n${t.owned}`) : DESCRIPTION[lang];
+  return { text: `${about}\n\n${LOADING[lang]}\n\n${t.tip}\n\n${t.sky}`, reply_markup: markup };
 }
 
 async function webhook(request, u) {

@@ -112,13 +112,21 @@ test('store: the webhook records the payment before the thanks, and removes it o
   // After choosing a language a buyer is told the game is theirs (the thanks may have been cleared).
   globalThis.fetch = async (url, init) => (calls.push({ method: String(url).split('/').pop(), params: JSON.parse(init.body) }), new Response(JSON.stringify({ ok: true, result: true })));
   kv.data.set('u:9', '1');
-  const choose = async (id) => {
-    await handle(new Request(`${BASE}/webhook`, { method: 'POST', headers: h, body: JSON.stringify({ callback_query: { id: 'c', data: 'lang:ru', from: { id }, message: { message_id: 1, chat: { id } } } }) }), env);
+  const choose = async (id, lang = 'ru') => {
+    await handle(new Request(`${BASE}/webhook`, { method: 'POST', headers: h, body: JSON.stringify({ callback_query: { id: 'c', data: `lang:${lang}`, from: { id }, message: { message_id: 1, chat: { id } } } }) }), env);
     return calls.at(-1).params.text;
   };
-  assert.ok((await choose(9)).includes(T.ru.owned));
-  assert.ok(!(await choose(10)).includes(T.ru.owned));
-  assert.ok((await choose(9)).length <= 4096);
+  // In its place, not next to it: the offer of the trial would contradict it.
+  for (const l of LANGS) {
+    const offer = DESCRIPTION[l].split('\n\n').at(-1);
+    assert.ok(offer.startsWith('⭐'), `offer last in the ${l} description`);
+    const buyer = await choose(9, l);
+    assert.ok(buyer.includes(T[l].owned) && !buyer.includes(offer), `buyer ${l}`);
+    assert.equal(buyer.match(/⭐/g).length, 1);
+    const other = await choose(10, l);
+    assert.ok(other.includes(offer) && !other.includes(T[l].owned), `not a buyer ${l}`);
+    assert.ok(buyer.length <= 4096);
+  }
   // The store unavailable: 500, so Telegram sends the payment again.
   kv.put = async () => {
     throw new Error('KV down');
