@@ -109,6 +109,16 @@ test('store: the webhook records the payment before the thanks, and removes it o
   await hook({ refunded_payment: { currency: 'XTR', total_amount: 150, invoice_payload: 'unlock-v1' } });
   assert.equal(kv.data.has('u:9'), false);
   assert.equal(calls.length, n, 'refund notice not answered');
+  // After choosing a language a buyer is told the game is theirs (the thanks may have been cleared).
+  globalThis.fetch = async (url, init) => (calls.push({ method: String(url).split('/').pop(), params: JSON.parse(init.body) }), new Response(JSON.stringify({ ok: true, result: true })));
+  kv.data.set('u:9', '1');
+  const choose = async (id) => {
+    await handle(new Request(`${BASE}/webhook`, { method: 'POST', headers: h, body: JSON.stringify({ callback_query: { id: 'c', data: 'lang:ru', from: { id }, message: { message_id: 1, chat: { id } } } }) }), env);
+    return calls.at(-1).params.text;
+  };
+  assert.ok((await choose(9)).includes(T.ru.owned));
+  assert.ok(!(await choose(10)).includes(T.ru.owned));
+  assert.ok((await choose(9)).length <= 4096);
   // The store unavailable: 500, so Telegram sends the payment again.
   kv.put = async () => {
     throw new Error('KV down');
@@ -163,7 +173,7 @@ test('webhook: /start asks the language, then the description and Play in it', a
   // Choosing Deutsch: the prompt becomes the German description, Play opens the game in German.
   const cb = (data) => ({ callback_query: { id: 'c1', data, from: { id: 9 }, message: { message_id: 77, chat: { id: 9 } } } });
   await post('webhook', cb('lang:de'), h);
-  assert.deepEqual(calls.at(-2), { method: 'answerCallbackQuery', params: { callback_query_id: 'c1' } });
+  assert.deepEqual(calls.findLast((c) => c.method === 'answerCallbackQuery'), { method: 'answerCallbackQuery', params: { callback_query_id: 'c1' } });
   const edit = calls.at(-1);
   assert.equal(edit.method, 'editMessageText');
   assert.equal(edit.params.message_id, 77);

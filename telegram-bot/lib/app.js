@@ -65,12 +65,16 @@ function chooser() {
   return { text: CHOOSE, reply_markup: { inline_keyboard: rows } };
 }
 
-/** The full description in the chosen language, the first-load note, Play and a way back to the languages. */
-function welcome(lang) {
+/**
+ * The full description in the chosen language, the first-load note, Play and a way back to the
+ * languages; a buyer is reminded the game is theirs (the thanks may be gone with a cleared chat).
+ */
+function welcome(lang, paid) {
   const t = T[lang];
   const markup = playButton(lang);
   markup.inline_keyboard.push([{ text: t.language, callback_data: 'langs' }]);
-  return { text: `${DESCRIPTION[lang]}\n\n${LOADING[lang]}\n\n${t.tip}\n\n${t.sky}`, reply_markup: markup };
+  const owned = paid ? `\n\n${t.owned}` : '';
+  return { text: `${DESCRIPTION[lang]}${owned}\n\n${LOADING[lang]}\n\n${t.tip}\n\n${t.sky}`, reply_markup: markup };
 }
 
 async function webhook(request, u) {
@@ -88,7 +92,10 @@ async function webhook(request, u) {
       await api('answerCallbackQuery', { callback_query_id: cb.id });
       const lang = /^lang:(\w+)$/.exec(cb.data ?? '')?.[1];
       const target = cb.message && { chat_id: cb.message.chat.id, message_id: cb.message.message_id };
-      if (target && T[lang]) await api('editMessageText', { ...target, ...welcome(lang) });
+      if (target && T[lang]) {
+        const paid = await hasPaid(cb.from?.id).catch(() => false);
+        await api('editMessageText', { ...target, ...welcome(lang, paid) });
+      }
       else if (target && cb.data === 'langs') await api('editMessageText', { ...target, ...chooser() });
     }
     const m = u.message;

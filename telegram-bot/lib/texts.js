@@ -95,6 +95,7 @@ export const T = {
     language: '🌐 Language',
     tip: 'Tip: in the game menu (Settings) you can add the game to your phone home screen and switch the language.',
     thanks: '⭐ Thank you! The full game is unlocked for your Telegram account on all devices. Have a good drive!',
+    owned: '⭐ The full game is yours: unlocked for your Telegram account on all devices.',
     sky: '🔭 Also by us: AstroPoint, a free planetarium. Point your phone at the sky and find the Moon, Mars and the stars: @AstroPointSkyBot',
     support:
       'Payment support: describe the problem in a reply to this message and give the date of the payment. ' +
@@ -112,6 +113,7 @@ export const T = {
     language: '🌐 Язык',
     tip: 'Совет: в меню игры (Настройки) можно добавить игру на главный экран телефона и сменить язык.',
     thanks: '⭐ Спасибо! Полная игра открыта для вашего аккаунта Telegram на всех устройствах. Хорошей поездки!',
+    owned: '⭐ Полная игра у вас открыта: для вашего аккаунта Telegram на всех устройствах.',
     sky: '🔭 Ещё наш проект: AstroPoint — бесплатный планетарий. Наведите телефон на небо и найдите Луну, Марс и звёзды: @AstroPointSkyBot',
     support:
       'Поддержка по оплате: опишите проблему ответом на это сообщение и укажите дату платежа. ' +
@@ -129,6 +131,7 @@ export const T = {
     language: '🌐 Мова',
     tip: 'Порада: у меню гри (Налаштування) можна додати гру на головний екран телефона і змінити мову.',
     thanks: '⭐ Дякуємо! Повну гру відкрито для вашого акаунта Telegram на всіх пристроях. Гарної поїздки!',
+    owned: '⭐ Повна гра у вас відкрита: для вашого акаунта Telegram на всіх пристроях.',
     sky: '🔭 Ще наш проєкт: AstroPoint — безкоштовний планетарій. Наведіть телефон на небо й знайдіть Місяць, Марс і зорі: @AstroPointSkyBot',
     support:
       'Підтримка з оплати: опишіть проблему у відповідь на це повідомлення і вкажіть дату платежу. ' +
@@ -146,6 +149,7 @@ export const T = {
     language: '🌐 Sprache',
     tip: 'Tipp: Im Spielmenü (Einstellungen) kannst du das Spiel zum Startbildschirm hinzufügen und die Sprache wechseln.',
     thanks: '⭐ Danke! Das volle Spiel ist für dein Telegram-Konto auf allen Geräten freigeschaltet. Gute Fahrt!',
+    owned: '⭐ Das volle Spiel gehört dir: freigeschaltet für dein Telegram-Konto auf allen Geräten.',
     sky: '🔭 Auch von uns: AstroPoint, ein kostenloses Planetarium. Richte dein Handy auf den Himmel und finde Mond, Mars und Sterne: @AstroPointSkyBot',
     support:
       'Zahlungssupport: Beschreibe das Problem als Antwort auf diese Nachricht und nenne das Datum der Zahlung. ' +
@@ -163,6 +167,7 @@ export const T = {
     language: '🌐 اللغة',
     tip: 'نصيحة: من قائمة اللعبة (الإعدادات) يمكنك إضافة اللعبة إلى الشاشة الرئيسية وتغيير اللغة.',
     thanks: '⭐ شكرًا! تم فتح اللعبة الكاملة لحسابك في تيليجرام على جميع الأجهزة. رحلة موفقة!',
+    owned: '⭐ اللعبة الكاملة لك: مفتوحة لحسابك في تيليجرام على جميع الأجهزة.',
     sky: '🔭 من مشاريعنا أيضًا: AstroPoint، قبة سماوية مجانية. وجّه هاتفك نحو السماء وجد القمر والمريخ والنجوم: @AstroPointSkyBot',
     support:
       'دعم الدفع: صف المشكلة في رد على هذه الرسالة واذكر تاريخ الدفع. ' + 'تُسترد نجوم اللعبة الكاملة عند الطلب خلال 14 يومًا من الشراء.',
@@ -179,6 +184,7 @@ export const T = {
     language: '🌐 语言',
     tip: '提示：在游戏菜单（设置）中可以把游戏添加到手机主屏幕并切换语言。',
     thanks: '⭐ 谢谢！完整游戏已为你的 Telegram 账号在所有设备上解锁。祝你一路顺风！',
+    owned: '⭐ 完整游戏已归你所有：已为你的 Telegram 账号在所有设备上解锁。',
     sky: '🔭 我们的另一个项目：免费天文馆 AstroPoint。把手机对准天空，找到月球、火星和星星：@AstroPointSkyBot',
     support: '支付支持：请回复此消息描述问题并注明付款日期。完整游戏的星星可在购买后 14 天内申请退款。',
     terms: '条款：前 2 分钟免费。使用 Telegram 星星一次性付款即可为你的 Telegram 账号解锁完整游戏。购买为数字商品；可通过 /paysupport 申请退款。',
