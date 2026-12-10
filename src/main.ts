@@ -14,7 +14,7 @@ import { loadTerrainData } from './terrain/TerrainData';
 import { Garage } from './ui/Garage';
 import { prefetchInBackground, prefetchSite } from './ui/prefetch';
 import { dataUrl } from './version';
-import { enterDrive, homeScreen, inTelegram, launchSite, leaveDrive, SKY_TG, loadTelegram, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
+import { enterDrive, GAME_TG, homeScreen, inTelegram, launchSite, leaveDrive, SKY_TG, loadTelegram, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
 import { setSite, setWorld, WORLDS, type WorldId } from './world';
 
 const BASE = import.meta.env.BASE_URL;
@@ -127,6 +127,39 @@ const telegram = loadTelegram().then((wa) => {
     });
   return wa;
 });
+
+/**
+ * "Share" (menu): a friend opens this landing site. In Telegram: the Mini App link through
+ * Telegram's share sheet; elsewhere the website link through the system sheet, or copied.
+ */
+async function share(btn: HTMLButtonElement): Promise<void> {
+  const text = t('shareText');
+  const wa = await telegram;
+  if (wa) {
+    const url = `${GAME_TG}?startapp=${SITE.id}`;
+    wa.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
+    return;
+  }
+  const url = new URL(`${BASE}?world=${W.id}&site=${SITE.id}`, location.origin).href;
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: document.title, text, url });
+    } catch {
+      /* closed by the player */
+    }
+    return;
+  }
+  const label = btn.querySelector('span')!;
+  try {
+    await navigator.clipboard.writeText(`${text}
+${url}`);
+    label.textContent = t('shareCopied');
+  } catch {
+    prompt(t('share'), url);
+    return;
+  }
+  setTimeout(() => (label.textContent = t('share')), 2500);
+}
 
 const settings = loadSettings() as ReturnType<typeof loadSettings> & { lang?: Lang };
 // ?world=mars in the URL overrides the saved choice (shareable links).
@@ -407,6 +440,8 @@ function setupMenu(game: Game): void {
   $('#hard-reset').addEventListener('click', () => {
     if (confirm(t('resetConfirm'))) void hardReset();
   });
+  const shareBtn = $<HTMLButtonElement>('#share');
+  shareBtn.addEventListener('click', () => void share(shareBtn));
   const weatherSel = $<HTMLSelectElement>('#weather');
   weatherSel.value = settings.weather;
 

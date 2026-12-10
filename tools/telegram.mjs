@@ -1,10 +1,11 @@
 // End-to-end check of the Telegram Mini App (src/telegram.ts) in a real browser, with
 // Telegram's script and the bot backend mocked. Needs the dev server started with the
 // test backend address:  VITE_TG_API=https://tgapi.test npx vite --port 5173 --strictPort
-//   node tools/telegram.mjs
+//   node tools/telegram.mjs        (another port: PORT=5180 node tools/telegram.mjs)
 import { chromium } from 'playwright';
 
-const URL = 'http://localhost:5173/moon-rover/?world=moon&site=apollo15';
+const ORIGIN = `http://localhost:${process.env.PORT ?? 5173}`;
+const URL = `${ORIGIN}/moon-rover/?world=moon&site=apollo15`;
 const API = 'https://tgapi.test';
 let failed = 0;
 const check = (ok, what) => {
@@ -230,7 +231,7 @@ const start = async (page) => {
 // 7. Switching the world from a Telegram address without ?world= (only #tgWebAppData): must reload.
 {
   const { page, ctx, log, url } = await open({ telegram: true, paidOnServer: true });
-  const tgUrl = 'http://localhost:5173/moon-rover/?lang=en' + url.slice(url.indexOf('#'));
+  const tgUrl = `${ORIGIN}/moon-rover/?lang=en` + url.slice(url.indexOf('#'));
   await page.goto(tgUrl);
   await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
   await page.evaluate(() => document.querySelector('.world[data-world="mars"]').click());
@@ -246,7 +247,7 @@ const start = async (page) => {
   const { page, ctx, log, url } = await open({ telegram: true, paidOnServer: true });
   const user = JSON.stringify({ id: 42, first_name: 'Test', language_code: 'en' });
   const data = new URLSearchParams({ user, auth_date: '1700000000', start_param: 'gale', hash: 'ab' }).toString();
-  const startUrl = `http://localhost:5173/moon-rover/?tgWebAppStartParam=gale#tgWebAppData=${encodeURIComponent(data)}&tgWebAppVersion=8.0&tgWebAppPlatform=android`;
+  const startUrl = `${ORIGIN}/moon-rover/?tgWebAppStartParam=gale#tgWebAppData=${encodeURIComponent(data)}&tgWebAppVersion=8.0&tgWebAppPlatform=android`;
   await page.evaluate(() => sessionStorage.clear());
   await page.goto(startUrl);
   await page.waitForSelector('#start', { state: 'visible', timeout: 200000 });
@@ -261,6 +262,33 @@ const start = async (page) => {
   check(await page.evaluate(() => window.__tg.some((c) => c[0] === 'openTelegramLink' && c[1] === 'https://t.me/AstroPointSkyBot')), 'AstroPoint line opens its bot in Telegram');
   check(log.errors.length === 0, `startapp: no errors ${log.errors.join(' | ')}`);
   void url;
+  await ctx.close();
+}
+
+// 9. "Share": in Telegram the share sheet with the Mini App link to this site; on the website
+// (no system sheet in desktop Chrome) the website link is copied.
+{
+  const { page, ctx, log } = await open({ telegram: true, lang: 'ru', query: '' });
+  await page.click('#share');
+  await page.waitForTimeout(300);
+  const link = await page.evaluate(() => window.__tg.find((c) => c[0] === 'openTelegramLink')?.[1] ?? '');
+  const u = new globalThis.URL(link || 'https://x/');
+  check(u.href.startsWith('https://t.me/share/url?'), `share/tg: Telegram share sheet (${link.slice(0, 40)})`);
+  check(u.searchParams.get('url') === 'https://t.me/RegolithRoverBot/play?startapp=apollo15', 'share/tg: Mini App link with this site');
+  check((u.searchParams.get('text') ?? '').includes('Луны'), 'share/tg: text in the player language');
+  check(log.errors.length === 0, `share/tg: no errors ${log.errors.join(' | ')}`);
+  await ctx.close();
+}
+{
+  const { page, ctx, log } = await open({ telegram: false, query: '' });
+  await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.evaluate(() => delete Navigator.prototype.share);
+  await page.click('#share');
+  await page.waitForTimeout(300);
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  check(clip.includes(`${ORIGIN}/moon-rover/?world=moon&site=apollo15`), 'share/web: website link copied');
+  check(/✓/.test(await page.textContent('#share')), 'share/web: "copied" shown on the button');
+  check(log.errors.length === 0, `share/web: no errors ${log.errors.join(' | ')}`);
   await ctx.close();
 }
 

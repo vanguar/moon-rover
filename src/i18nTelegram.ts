@@ -1,7 +1,7 @@
 import type { Lang } from './i18n';
 
 /**
- * Texts of the Telegram Mini App: the trial paywall and "add to home screen" (src/telegram.ts),
+ * Texts of the Telegram Mini App: the trial paywall "add to home screen" (src/telegram.ts), "Share" (the menu),
  * and the loading notes (first visit, keep waiting; the bot warns about the same wait).
  */
 export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
@@ -19,6 +19,9 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgPayMenu: 'В меню',
     tgPaid: 'Спасибо! Полная игра открыта ⭐',
     tgHome: 'На главный экран',
+    share: 'Поделиться',
+    shareText: 'Попробуй: ведёшь планетоход по настоящему рельефу Луны и Марса, снятому NASA с орбиты 🚀',
+    shareCopied: 'Ссылка скопирована ✓',
   },
   uk: {
     loadWait: 'Зачекайте й не вимикайте екран',
@@ -34,6 +37,9 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgPayMenu: 'У меню',
     tgPaid: 'Дякуємо! Повну гру відкрито ⭐',
     tgHome: 'На головний екран',
+    share: 'Поділитися',
+    shareText: 'Спробуй: ведеш планетохід справжнім рельєфом Місяця й Марса, знятим NASA з орбіти 🚀',
+    shareCopied: 'Посилання скопійовано ✓',
   },
   en: {
     loadWait: 'Please wait and keep the screen on',
@@ -49,6 +55,9 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgPayMenu: 'Menu',
     tgPaid: 'Thank you! The full game is unlocked ⭐',
     tgHome: 'Add to home screen',
+    share: 'Share',
+    shareText: 'Try it: drive a rover across the real terrain of the Moon and Mars, mapped by NASA from orbit 🚀',
+    shareCopied: 'Link copied ✓',
   },
   de: {
     loadWait: 'Bitte warten und den Bildschirm nicht ausschalten',
@@ -64,6 +73,9 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgPayMenu: 'Menü',
     tgPaid: 'Danke! Das volle Spiel ist freigeschaltet ⭐',
     tgHome: 'Zum Startbildschirm',
+    share: 'Teilen',
+    shareText: 'Probier’s aus: Fahr einen Rover über das echte Gelände von Mond und Mars, von der NASA aus dem Orbit vermessen 🚀',
+    shareCopied: 'Link kopiert ✓',
   },
   ar: {
     loadWait: 'يرجى الانتظار وعدم إطفاء الشاشة',
@@ -79,6 +91,9 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgPayMenu: 'القائمة',
     tgPaid: 'شكرًا! تم فتح اللعبة الكاملة ⭐',
     tgHome: 'إلى الشاشة الرئيسية',
+    share: 'مشاركة',
+    shareText: 'جرّبها: قُد مركبة جوّالة على التضاريس الحقيقية للقمر والمريخ كما صوّرتها ناسا من المدار 🚀',
+    shareCopied: 'تم نسخ الرابط ✓',
   },
   zh: {
     loadWait: '请稍候，不要关闭屏幕',
@@ -94,5 +109,8 @@ export const TELEGRAM_STRINGS: Record<Lang, Record<string, string>> = {
     tgPayMenu: '菜单',
     tgPaid: '谢谢！完整游戏已解锁 ⭐',
     tgHome: '添加到主屏幕',
+    share: '分享',
+    shareText: '来试试：驾驶月球车和火星车，行驶在 NASA 从轨道测绘的真实月面和火星地形上 🚀',
+    shareCopied: '链接已复制 ✓',
   },
 };

@@ -93,6 +93,9 @@ export function launchSite(): string | undefined {
   }
 }
 
+/** The Mini App link ("Share" sends it with ?startapp=<site>). */
+export const GAME_TG = 'https://t.me/RegolithRoverBot/play';
+
 /** AstroPoint, our planetarium (cross-promotion in the menu): its bot inside Telegram. */
 export const SKY_TG = 'https://t.me/AstroPointSkyBot';
 

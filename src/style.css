@@ -190,6 +190,8 @@ body.switching #switching {
 @keyframes spin { to { transform: rotate(360deg); } }
 #load-note { font-size: 14px; line-height: 1.45; color: var(--dim); margin-top: 8px; max-width: 560px; }
 .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 22px; }
+button.share { display: inline-flex; align-items: center; gap: 8px; }
+button.share svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 button.primary {
   display: inline-flex; align-items: center; gap: 14px; cursor: pointer;
   font: 900 22px system-ui; letter-spacing: 0.18em; padding: 17px 34px; border-radius: 14px; border: none;
