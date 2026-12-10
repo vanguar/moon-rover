@@ -4,7 +4,7 @@
 //   POST /api/webhook  Telegram updates: checkout confirmation, language choice, chat commands
 //   GET  /api/setup?key=<BOT_TOKEN>     one-time bot setup (webhook, commands, menu button, texts)
 import { CHOOSE, DESCRIPTION, INVOICE, LANG_NAMES, LANGS, langOf, LOADING, NAME, PROFILE, SHORT, T } from './texts.js';
-import { api, hasPaid, PAYLOAD, price, token, useEnv, verifyInitData, webAppUrl, webhookSecret } from './tg.js';
+import { api, hasPaid, PAYLOAD, price, setPaid, token, useEnv, verifyInitData, webAppUrl, webhookSecret } from './tg.js';
 
 // CORS: the game's page (GitHub Pages) calls status and invoice; it posts text/plain (no preflight).
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'content-type' };
@@ -97,6 +97,16 @@ async function webhook(request, u) {
       const t = T[lang];
       const send = (msg) => api('sendMessage', { chat_id: m.chat.id, ...msg });
       const cmd = (m.text ?? '').split(/[\s@]/)[0];
+      // Stored before the thanks, so a failed message cannot lose the purchase; a failed
+      // write answers 500 and Telegram delivers the update again.
+      try {
+        if (m.successful_payment?.invoice_payload === PAYLOAD) await setPaid(m.from?.id, true);
+        if (m.refunded_payment?.invoice_payload === PAYLOAD) await setPaid(m.from?.id, false);
+      } catch (e) {
+        console.error(e);
+        return new Response(null, { status: 500 });
+      }
+      if (m.refunded_payment) return new Response(null, { status: 200 });
       if (m.successful_payment) await send({ text: `${t.thanks}\n\n${t.sky}`, reply_markup: playButton(lang) });
       else if (cmd === '/paysupport') await send({ text: t.support });
       else if (cmd === '/terms') await send({ text: t.terms });

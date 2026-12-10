@@ -59,18 +59,54 @@ export function verifyInitData(raw, maxAge = 7 * 86400) {
 }
 
 /**
- * Has this user bought the game? Read from the bot's own Stars transactions (no database):
- * unlock payments from the user minus refunds to them.
+ * Buyers, from the bot's own Stars transactions: unlock payments minus refunds, by user id.
+ * Pages of 100 (one Bot API call each), so this grows with sales: used only to fill the
+ * store once, or when there is no store (Vercel).
  */
-export async function hasPaid(userId) {
-  let balance = 0;
+async function buyersFromTransactions() {
+  const balance = new Map();
+  const add = (id, d) => balance.set(id, (balance.get(id) ?? 0) + d);
   for (let offset = 0; offset < 20000; offset += 100) {
     const { transactions } = await api('getStarTransactions', { offset, limit: 100 });
     for (const tx of transactions) {
-      if (tx.source?.type === 'user' && tx.source.user?.id === userId && tx.source.invoice_payload === PAYLOAD) balance++;
-      else if (tx.receiver?.type === 'user' && tx.receiver.user?.id === userId) balance--;
+      if (tx.source?.type === 'user' && tx.source.invoice_payload === PAYLOAD && tx.source.user?.id) add(tx.source.user.id, 1);
+      else if (tx.receiver?.type === 'user' && tx.receiver.user?.id) add(tx.receiver.user.id, -1);
     }
     if (transactions.length < 100) break;
   }
-  return balance > 0;
+  return [...balance].filter(([, n]) => n > 0).map(([id]) => id);
+}
+
+/**
+ * Purchases kept per user in Workers KV (binding PAID): "u:<id>" = "1", written by the
+ * webhook on payment and removed on refund, so a status check is one read whatever the sales.
+ * "synced" marks that the buyers from before the store were copied into it.
+ */
+const store = () => ENV.PAID ?? null;
+/** Stores known to be filled (per worker instance: saves a read on every check). */
+const synced = new WeakSet();
+
+async function syncStore(kv) {
+  if (synced.has(kv)) return;
+  if ((await kv.get('synced')) !== '1') {
+    for (const id of await buyersFromTransactions()) await kv.put(`u:${id}`, '1');
+    await kv.put('synced', '1');
+  }
+  synced.add(kv);
+}
+
+/** A payment or refund of the unlock, from the webhook. */
+export async function setPaid(userId, paid) {
+  const kv = store();
+  if (!kv || !userId) return;
+  if (paid) await kv.put(`u:${userId}`, '1');
+  else await kv.delete(`u:${userId}`);
+}
+
+/** Has this user bought the game? */
+export async function hasPaid(userId) {
+  const kv = store();
+  if (!kv) return (await buyersFromTransactions()).includes(userId);
+  await syncStore(kv);
+  return (await kv.get(`u:${userId}`)) === '1';
 }

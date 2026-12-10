@@ -8,3 +8,9 @@ compatibility_flags = ["nodejs_compat"]
 WEBAPP_URL = "https://vanguar.github.io/moon-rover/"
 PRICE_STARS = "150"
 # BOT_TOKEN is a secret: npx wrangler secret put BOT_TOKEN
+
+# Purchases per user (lib/tg.js hasPaid/setPaid): one read per check instead of scanning
+# every Stars transaction. Created with: npx wrangler@3 kv namespace create PAID
+[[kv_namespaces]]
+binding = "PAID"
+id = "f9f4b0e2a3954f55a6a4546e58df3f0e"

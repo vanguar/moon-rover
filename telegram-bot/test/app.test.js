@@ -62,6 +62,60 @@ test('status: not paid, paid, refunded, other payloads and pages of 100', async 
   assert.equal((await (await post('status', { initData: initData() })).json()).paid, false);
 });
 
+/** Workers KV stand-in (get/put/delete), counting its calls. */
+function fakeKv() {
+  const data = new Map();
+  const kv = { data, ops: [], get: async (k) => (kv.ops.push(['get', k]), data.get(k) ?? null), put: async (k, v) => (kv.ops.push(['put', k]), void data.set(k, v)), delete: async (k) => (kv.ops.push(['delete', k]), void data.delete(k)) };
+  return kv;
+}
+
+test('store: earlier buyers copied once, then one read per check and no Telegram calls', async () => {
+  const kv = fakeKv();
+  const env = { ...ENV, PAID: kv };
+  const status = async (id) => (await (await handle(new Request(`${BASE}/status`, { method: 'POST', body: JSON.stringify({ initData: initData({ id }) }) }), env)).json()).paid;
+  transactions = [...Array.from({ length: 100 }, (_, i) => payment(1000 + i)), payment(42), payment(7), refund(7), payment(8, 'other')];
+  assert.equal(await status(42), true);
+  assert.equal(kv.data.get('synced'), '1');
+  assert.equal(kv.data.get('u:1050'), '1');
+  for (const id of [7, 8]) assert.equal(kv.data.has(`u:${id}`), false);
+  const scans = calls.filter((c) => c.method === 'getStarTransactions').length;
+  kv.ops.length = 0;
+  assert.equal(await status(7), false);
+  assert.equal(await status(1099), true);
+  assert.equal(calls.filter((c) => c.method === 'getStarTransactions').length, scans, 'no more scans');
+  assert.deepEqual(kv.ops, [['get', 'u:7'], ['get', 'u:1099']]);
+  // A fresh worker instance on a filled store: no scan either.
+  calls.length = 0;
+  const kv2 = fakeKv();
+  kv2.data.set('synced', '1');
+  kv2.data.set('u:5', '1');
+  assert.equal(await (await (await handle(new Request(`${BASE}/status`, { method: 'POST', body: JSON.stringify({ initData: initData({ id: 5 }) }) }), { ...ENV, PAID: kv2 })).json()).paid, true);
+  assert.equal(calls.length, 0);
+});
+
+test('store: the webhook records the payment before the thanks, and removes it on refund', async () => {
+  const kv = fakeKv();
+  kv.data.set('synced', '1');
+  const env = { ...ENV, PAID: kv };
+  useEnv(env);
+  const h = { 'x-telegram-bot-api-secret-token': webhookSecret() };
+  const hook = (extra) => handle(new Request(`${BASE}/webhook`, { method: 'POST', headers: h, body: JSON.stringify({ message: { chat: { id: 9, type: 'private' }, from: { id: 9, language_code: 'en' }, ...extra } }) }), env);
+  globalThis.fetch = async () => new Response(JSON.stringify({ ok: false, description: 'Forbidden' }));
+  assert.equal((await hook({ successful_payment: { currency: 'XTR', total_amount: 150, invoice_payload: 'unlock-v1' } })).status, 200);
+  assert.equal(kv.data.get('u:9'), '1', 'kept although the thanks failed');
+  await hook({ successful_payment: { currency: 'XTR', total_amount: 150, invoice_payload: 'other' } });
+  assert.equal(kv.data.size, 2);
+  const n = calls.length;
+  await hook({ refunded_payment: { currency: 'XTR', total_amount: 150, invoice_payload: 'unlock-v1' } });
+  assert.equal(kv.data.has('u:9'), false);
+  assert.equal(calls.length, n, 'refund notice not answered');
+  // The store unavailable: 500, so Telegram sends the payment again.
+  kv.put = async () => {
+    throw new Error('KV down');
+  };
+  assert.equal((await hook({ successful_payment: { currency: 'XTR', total_amount: 150, invoice_payload: 'unlock-v1' } })).status, 500);
+});
+
 test('invoice: Stars, the configured price, localized', async () => {
   const r = await post('invoice', { initData: initData(), lang: 'en' });
   assert.deepEqual(await r.json(), { url: 'https://t.me/$invoice', price: 150 });
