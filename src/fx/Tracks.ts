@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HASH2I_GLSL } from '../render/hash';
+import { markRange } from '../render/upload';
 import type { Rover } from '../rover/Rover';
 import type { RoverSpec } from '../rover/specs';
 import { hash2, type TerrainData } from '../terrain/TerrainData';
@@ -258,7 +259,6 @@ export class Tracks {
   }
 
   update(rover: Rover, dt = 1 / 60): void {
-    let dirty = false;
     const fwd = rover.forwardVector(new THREE.Vector3());
     for (let t = 0; t < this.wheels.length; t++) {
       const w = this.wheels[t];
@@ -312,11 +312,12 @@ export class Tracks {
       this.lastD[t] = d;
       this.lastV[t] = v1;
       this.last[t] = p;
-      dirty = true;
-    }
-    if (dirty) {
+      // Only this quad goes to the GPU (the whole set is 1.7 MB).
       const g = this.mesh.geometry;
-      for (const n of ['position', 'uv', 'aSide', 'aDepth']) g.getAttribute(n).needsUpdate = true;
+      for (const n of ['position', 'uv', 'aSide', 'aDepth']) {
+        const a = g.getAttribute(n) as THREE.BufferAttribute;
+        markRange(a, q * 4 * a.itemSize, 4 * a.itemSize);
+      }
     }
   }
 

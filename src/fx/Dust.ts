@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markRange } from '../render/upload';
 import type { Rover } from '../rover/Rover';
 import type { TerrainData } from '../terrain/TerrainData';
 import { world } from '../world';
@@ -219,6 +220,7 @@ void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometr
       n++;
     }
     this.mesh.count = n;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    // Only the live grains (packed at the front) go to the GPU.
+    markRange(this.mesh.instanceMatrix, 0, n * 16);
   }
 }

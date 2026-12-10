@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markRange } from '../render/upload';
 import type { TerrainData } from '../terrain/TerrainData';
 
 /**
@@ -211,8 +212,9 @@ export class SandSpray {
     }
     const g = this.geo;
     g.instanceCount = n;
-    (g.getAttribute('aHead') as THREE.BufferAttribute).needsUpdate = true;
-    (g.getAttribute('aTail') as THREE.BufferAttribute).needsUpdate = true;
-    (g.getAttribute('aA') as THREE.BufferAttribute).needsUpdate = true;
+    // Only the live grains (packed at the front) go to the GPU.
+    markRange(g.getAttribute('aHead') as THREE.BufferAttribute, 0, n * 3);
+    markRange(g.getAttribute('aTail') as THREE.BufferAttribute, 0, n * 3);
+    markRange(g.getAttribute('aA') as THREE.BufferAttribute, 0, n);
   }
 }

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markRange } from '../render/upload';
 import type { TerrainData } from '../terrain/TerrainData';
 import { buildIngenuity } from '../rover/models/nasa';
 import { world } from '../world';
@@ -443,9 +444,10 @@ export class Helicopter {
       al.setX(k, 0.22 * Math.min(1, d.age * 4) * (1 - t));
       k++;
     }
-    pos.needsUpdate = true;
-    sz.needsUpdate = true;
-    al.needsUpdate = true;
+    // Only the live puffs (packed at the front) go to the GPU.
+    markRange(pos, 0, k * 3);
+    markRange(sz, 0, k);
+    markRange(al, 0, k);
     this.dustGeo.setDrawRange(0, k);
   }
 }

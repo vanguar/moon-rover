@@ -49,22 +49,38 @@ export const isMobile: boolean = (() => {
 
 const LEVEL_ORDER: QualityLevel[] = ['low', 'medium', 'high', 'ultra'];
 const AUTO_KEY = 'moon-rover-autoq';
+/**
+ * Version of what the memory measured. Raised when the renderer's cost changes a lot,
+ * so devices re-learn their level: v2 - buffers and the LRV console no longer re-sent
+ * whole every frame (the stalls made many phones look a level slower than they are).
+ */
+const AUTO_VERSION = 2;
+/** A level found too slow is retried after this long (a hot phone, a storm, an update). */
+const CEILING_DAYS = 14;
 
 /**
  * What automatic quality settled on for this device in earlier sessions: the level it
  * ran at, whether it had headroom left (then the next session tries one level up),
- * and the lowest level found too slow (never probed again).
+ * and the lowest level found too slow (not probed again for CEILING_DAYS).
  */
 interface AutoMemory {
+  v: number;
   level: QualityLevel;
   headroom?: boolean;
   ceiling?: QualityLevel;
+  /** When the ceiling was found, ms since 1970. */
+  ceilingAt?: number;
 }
 
 function loadAutoMemory(): AutoMemory | null {
   try {
     const m = JSON.parse(localStorage.getItem(AUTO_KEY) ?? 'null') as AutoMemory | null;
-    return m && LEVEL_ORDER.includes(m.level) ? m : null;
+    if (!m || m.v !== AUTO_VERSION || !LEVEL_ORDER.includes(m.level)) return null;
+    if (m.ceiling && !(Date.now() - (m.ceilingAt ?? 0) < CEILING_DAYS * 864e5)) {
+      m.ceiling = undefined;
+      m.ceilingAt = undefined;
+    }
+    return m;
   } catch {
     return null;
   }
@@ -74,9 +90,12 @@ function loadAutoMemory(): AutoMemory | null {
 export function saveAutoQuality(level: QualityLevel, headroom: boolean, tooSlow?: QualityLevel): void {
   try {
     const prev = loadAutoMemory();
-    let ceiling = prev?.ceiling;
-    if (tooSlow && (!ceiling || LEVEL_ORDER.indexOf(tooSlow) < LEVEL_ORDER.indexOf(ceiling))) ceiling = tooSlow;
-    localStorage.setItem(AUTO_KEY, JSON.stringify({ level, headroom, ceiling } satisfies AutoMemory));
+    let ceiling = prev?.ceiling, ceilingAt = prev?.ceilingAt;
+    if (tooSlow && (!ceiling || LEVEL_ORDER.indexOf(tooSlow) <= LEVEL_ORDER.indexOf(ceiling))) {
+      ceiling = tooSlow;
+      ceilingAt = Date.now();
+    }
+    localStorage.setItem(AUTO_KEY, JSON.stringify({ v: AUTO_VERSION, level, headroom, ceiling, ceilingAt } satisfies AutoMemory));
   } catch {
     /* storage unavailable */
   }

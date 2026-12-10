@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markRange } from '../render/upload';
 import { HASH2I_GLSL } from '../render/hash';
 import type { TerrainData } from '../terrain/TerrainData';
 
@@ -276,9 +277,10 @@ export class DevilDust {
     }
     this.cursor = n % N;
     this.geo.setDrawRange(0, n);
-    (this.geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (this.geo.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
-    (this.geo.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
+    // Only the live particles (packed at the front) go to the GPU.
+    markRange(this.geo.getAttribute('position') as THREE.BufferAttribute, 0, n * 3);
+    markRange(this.geo.getAttribute('aSize') as THREE.BufferAttribute, 0, n);
+    markRange(this.geo.getAttribute('aAlpha') as THREE.BufferAttribute, 0, n);
   }
 
   /** Lay a track segment every ~1.5 m of the devil's path. */

@@ -22,6 +22,8 @@ export interface PanelData {
 }
 
 const W = 1024, H = 640;
+/** Canvas scales: 768 × 480 (1.4 MB per upload), 512 × 320, 384 × 240 (0.35 MB). */
+const SCALES = [0.75, 0.5, 0.375];
 const AMP_HR = 121; // each LRV silver-zinc battery
 
 /**
@@ -37,13 +39,19 @@ export class InstrumentPanel {
   private timer = 0;
   private blink = 0;
 
+  /** Canvas scale over the 1024 × 640 drawing units (one of SCALES). */
+  private scale = SCALES[0];
+  /** Seconds a smaller canvas would have done (stepping down waits, see fitScale). */
+  private smaller = 0;
+
   constructor() {
     this.canvas = document.createElement('canvas');
-    // Drawn in 1024 × 640 units, stored at 0.75 scale (the face is < 500 px on screen).
-    this.canvas.width = W * 0.75;
-    this.canvas.height = H * 0.75;
+    // Drawn in 1024 × 640 units, stored at a scale that fits the face's size on screen
+    // (at most 0.75: the face is < 500 px on screen).
+    this.canvas.width = W * this.scale;
+    this.canvas.height = H * this.scale;
     this.g = this.canvas.getContext('2d')!;
-    this.g.setTransform(0.75, 0, 0, 0.75, 0, 0);
+    this.g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
     this.tex = new THREE.CanvasTexture(this.canvas);
     this.tex.colorSpace = THREE.SRGBColorSpace;
     this.tex.anisotropy = 8;
@@ -94,19 +102,84 @@ export class InstrumentPanel {
     this.group.add(housing, face, glass, lip, fin, scale);
   }
 
-  update(dt: number, d: PanelData): void {
+  private face = new THREE.Vector3();
+  private normal = new THREE.Vector3();
+  private toCam = new THREE.Vector3();
+
+  /**
+   * Height of the panel's face on screen, px (0 = off screen or seen from behind).
+   * Each redraw re-sends the 768 × 480 canvas (1.4 MB) to the GPU - a 30-50 ms stall
+   * on integrated and phone GPUs - so the update rate follows what can be read.
+   */
+  screenSize(camera: THREE.PerspectiveCamera, viewportH: number): number {
+    const g = this.group, m = g.matrixWorld;
+    g.getWorldPosition(this.face);
+    this.normal.set(0, 0, 1).transformDirection(m);
+    if (this.toCam.subVectors(camera.position, this.face).dot(this.normal) <= 0) return 0;
+    // The face's corners on screen: its extent, the larger of height and width × 5/8
+    // (the face's aspect), in px.
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let k = 0; k < 4; k++) {
+      const q = this.toCam.set(k & 1 ? 0.25 : -0.25, k & 2 ? 0.15625 : -0.15625, 0).applyMatrix4(m).project(camera);
+      if (q.z > 1) return 0;
+      x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x);
+      y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y);
+    }
+    if (x1 < -1 || x0 > 1 || y1 < -1 || y0 > 1) return 0;
+    const aspect = camera.aspect;
+    return (Math.max(y1 - y0, (x1 - x0) * aspect * 0.625) * viewportH) / 2;
+  }
+
+  /**
+   * @param px  the face's height on screen in CSS px (see screenSize): readable
+   *            (≥ 50 px, e.g. the cabin view) → 5 redraws/s; small → once a second;
+   *            tiny or hidden → none (it catches up the moment it comes into view).
+   * @param dpr device pixels per CSS px of the render
+   */
+  update(dt: number, d: PanelData, px = Infinity, dpr = 1): void {
     this.timer -= dt;
     this.blink += dt;
-    if (this.timer > 0) return;
-    this.timer = 1 / 5;
+    if (px < 24) {
+      this.timer = 0;
+      return;
+    }
+    const resized = this.fitScale(px * dpr, dt);
+    if (this.timer > 0 && !resized) return;
+    this.timer = px >= 50 ? 1 / 5 : 1;
     const blinkOn = Math.floor(this.blink * 2) % 2;
     const key = [d.speedKmh.toFixed(1), d.pitch.toFixed(0), d.roll.toFixed(0), d.heading.toFixed(0), d.bearing.toFixed(0), d.range.toFixed(1),
       d.distance.toFixed(1), (d.battery * 100).toFixed(0), d.volts.toFixed(1), d.battTempC.toFixed(0), d.motorTempC.map((v) => v.toFixed(0)).join(),
       d.slope.toFixed(0), d.elevation.toFixed(0), d.parkBrake, d.headlights, d.warnRoll, d.warnBatt, d.warnTemp, blinkOn].join('|');
-    if (key === this.lastKey) return;
+    if (key === this.lastKey && !resized) return;
     this.lastKey = key;
     this.draw(d);
     this.tex.needsUpdate = true;
+  }
+
+  /**
+   * Canvas resolution for a face `devPx` device pixels tall: the smallest scale with at
+   * least 1.25 texels per pixel. A canvas much larger than its image is no sharper -
+   * without mipmaps the GPU skips texels and the small print shimmers - and every
+   * redraw re-sends it whole. Grows at once, shrinks after 2 s (no flapping).
+   * @returns true when the canvas was resized (it must be redrawn now)
+   */
+  private fitScale(devPx: number, dt: number): boolean {
+    let want = 0;
+    while (want < SCALES.length - 1 && H * SCALES[want + 1] >= devPx * 1.25) want++;
+    const cur = SCALES.indexOf(this.scale);
+    if (want > cur) {
+      this.smaller += dt;
+      if (this.smaller < 2) return false;
+    }
+    this.smaller = 0;
+    if (want === cur) return false;
+    this.scale = SCALES[want];
+    this.canvas.width = W * this.scale;
+    this.canvas.height = H * this.scale;
+    this.g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    // The GPU copy has immutable storage: drop it, it is re-created at the new size.
+    this.tex.dispose();
+    return true;
   }
 
   private lastKey = '';

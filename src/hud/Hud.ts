@@ -147,11 +147,18 @@ export class Hud {
     if (e.warn.className !== cls) e.warn.className = cls;
 
     // The instrument canvases only when their reading has moved (a redraw each frame cost
-    // milliseconds of 2D drawing).
-    if (Math.abs(roll - this.drawn.roll) > 0.15 || Math.abs(pitch - this.drawn.pitch) > 0.15 || this.resized) {
+    // milliseconds of 2D drawing): the attitude ball by half a pixel at its rim or along
+    // the pitch ladder (r / 35 px per degree), at most 30 times a second. Smaller steps
+    // are invisible, and on rough ground they used to redraw it every frame (3.5 ms on
+    // a phone's CPU).
+    this.attWait -= dt;
+    const ar = Math.max(8, Math.min(...this.cssSize(this.att)) / 2 - 2);
+    const dRoll = (0.5 / ar) * (180 / Math.PI), dPitch = (0.5 * 35) / ar;
+    if (this.resized || (this.attWait <= 0 && (Math.abs(roll - this.drawn.roll) > dRoll || Math.abs(pitch - this.drawn.pitch) > dPitch))) {
       this.drawAttitude(roll, pitch);
       this.drawn.roll = roll;
       this.drawn.pitch = pitch;
+      this.attWait = 1 / 30;
     }
     if (Math.abs(heading - this.drawn.hdg) > 0.2 || this.resized) {
       this.drawHeading(heading);
@@ -172,6 +179,7 @@ export class Hud {
   }
 
   private drawn = { roll: 1e9, pitch: 1e9, hdg: 1e9 };
+  private attWait = 0;
   private resized = true;
   private shown = new Map<HTMLElement, string>();
   private sizes = new Map<HTMLCanvasElement, [number, number]>();
@@ -190,14 +198,23 @@ export class Hud {
     el.style[k] = v;
   }
 
-  /** A canvas' CSS size, measured once and on resizes (reading it forced a layout each frame). */
+  /**
+   * A canvas' CSS size, measured once and then kept by one ResizeObserver per canvas
+   * (reading it forced a layout each frame), which measures it again on a change: a
+   * fresh observer each time the size was dropped (its first report always comes)
+   * used to re-measure, redraw both instruments and add yet another observer every frame.
+   */
   private cssSize(c: HTMLCanvasElement): [number, number] {
     let sz = this.sizes.get(c);
     if (!sz) {
       sz = [c.clientWidth, c.clientHeight];
       this.sizes.set(c, sz);
       new ResizeObserver(() => {
-        this.sizes.delete(c);
+        // Layout is fresh in the callback: reading the size here forces nothing.
+        const now: [number, number] = [c.clientWidth, c.clientHeight];
+        const was = this.sizes.get(c);
+        if (was && was[0] === now[0] && was[1] === now[1]) return;
+        this.sizes.set(c, now);
         this.resized = true;
       }).observe(c);
     }

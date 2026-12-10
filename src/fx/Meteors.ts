@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markRange } from '../render/upload';
 import type { TerrainData } from '../terrain/TerrainData';
 
 /**
@@ -350,9 +351,11 @@ export class Meteors {
     }
     this.cursor = n % N;
     this.geo.setDrawRange(0, n);
-    (this.geo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (this.geo.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
-    (this.geo.getAttribute('aHeat') as THREE.BufferAttribute).needsUpdate = true;
+    // Only the live droplets (packed at the front) go to the GPU, nothing between
+    // impacts (the whole set is 270 KB).
+    markRange(this.geo.getAttribute('position') as THREE.BufferAttribute, 0, n * 3);
+    markRange(this.geo.getAttribute('aSize') as THREE.BufferAttribute, 0, n);
+    markRange(this.geo.getAttribute('aHeat') as THREE.BufferAttribute, 0, n);
   }
 
   private updateFalling(dt: number, around: THREE.Vector3): void {
@@ -384,10 +387,10 @@ export class Meteors {
     k = 0;
     const g = this.streaks.geometry;
     g.setDrawRange(0, k * 2);
-    (g.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-    (g.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+    markRange(g.getAttribute('position') as THREE.BufferAttribute, 0, k * 6);
+    markRange(g.getAttribute('color') as THREE.BufferAttribute, 0, k * 6);
     const hg = this.heads.geometry;
     hg.setDrawRange(0, k);
-    (hg.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    markRange(hg.getAttribute('position') as THREE.BufferAttribute, 0, k * 3);
   }
 }

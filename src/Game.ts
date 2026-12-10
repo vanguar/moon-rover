@@ -2001,7 +2001,9 @@ export class Game {
     if (bearing < 0) bearing += 360;
     const n = [0, 1, 0];
     t.normal(p.x, p.z, n, 1.5);
-    r.model.panel?.update(dt, {
+    const panel = r.model.panel;
+    const px = panel.screenSize(this.camera, this.renderer.domElement.clientHeight);
+    panel.update(dt, {
       speedKmh: Math.abs(r.speed) * 3.6, pitch, roll, heading, bearing,
       range: Math.hypot(dx, dz) / 1000, distance: r.odometer / 1000, battery: r.battery,
       volts: r.volts, battTempC: r.battTemp, motorTempC: r.motorTemp,
@@ -2009,7 +2011,7 @@ export class Game {
       parkBrake: r.parkBrake || this.input.drive.handbrake, headlights: r.headlights,
       warnRoll: Math.abs(roll) > 30 || Math.abs(pitch) > 30, warnBatt: r.battery < 0.15,
       warnTemp: Math.max(...r.motorTemp) > 110,
-    });
+    }, px, this.renderer.getPixelRatio());
   }
 
   private updateSun(p: THREE.Vector3): void {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { markRange } from '../render/upload';
 
 /**
  * The leading edge of a regional dust storm, seen from the ground as it comes in.
@@ -380,6 +381,10 @@ export class StormFront {
     }
     const g = this.bolt.geometry;
     g.setDrawRange(0, n * 6);
-    for (const a of ['position', 'aOther', 'aB']) (g.getAttribute(a) as THREE.BufferAttribute).needsUpdate = true;
+    // Only the lit segments (packed at the front) go to the GPU (the whole set is 3.8 MB).
+    for (const a of ['position', 'aOther', 'aB']) {
+      const at = g.getAttribute(a) as THREE.BufferAttribute;
+      markRange(at, 0, n * 4 * at.itemSize);
+    }
   }
 }
