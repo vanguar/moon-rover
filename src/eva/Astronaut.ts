@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { MarchingCubes } from 'three/addons/objects/MarchingCubes.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { disposeGeometry } from '../render/modelDetail';
 import type { TerrainData } from '../terrain/TerrainData';
 
 /**
@@ -393,15 +395,19 @@ export class Astronaut {
       sh.uniforms.uDustK = { value: dustK };
       sh.uniforms.uBend = this.bend;
       sh.uniforms.uBend2 = this.bend2;
-      sh.uniforms.uFolds = { value: folds ? 1 : 0 };
+      sh.uniforms.uFoldCount = { value: 9 };
       sh.uniforms.uFlag = { value: (this.flagTex ??= flagTexture()) };
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vSuitW;\nvarying vec3 vSuitO;\nvarying vec3 vSuitON;\nvarying mat3 vRestToView;')
+        .replace('#include <common>', '#include <common>\n#ifndef USE_SKINNING\nattribute vec3 aPart;\n#endif\nvarying vec3 vSuitW;\nvarying vec3 vSuitO;\nvarying vec3 vSuitON;\nvarying mat3 vRestToView;')
         .replace(
           '#include <worldpos_vertex>',
           `#include <worldpos_vertex>
 vSuitW = (modelMatrix * vec4(transformed, 1.0)).xyz;
+#ifdef USE_SKINNING
 vSuitO = position;
+#else
+vSuitO = aPart; // hard parts: their own frame, kept when they are merged (mergeParts)
+#endif
 vSuitON = normal;
 #ifdef USE_SKINNING
 vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);
@@ -417,7 +423,8 @@ varying vec3 vSuitW;
 varying vec3 vSuitO;
 varying vec3 vSuitON;
 varying mat3 vRestToView;
-uniform float uFootY, uDustK, uFolds;
+uniform float uFootY, uDustK;
+uniform int uFoldCount;
 uniform sampler2D uFlag;
 uniform vec4 uBend, uBend2;
 float sh3(vec3 p) { uvec3 v = uvec3(ivec3(floor(p)) + 1048576); v = v * 1664525u + 1013904223u;
@@ -431,11 +438,13 @@ float sn3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f)
 // more the joint is bent. Spacing and course wander with noise - cloth never folds in
 // ruled lines - and folds finer than ~3 px fade out (no moire at a distance).
 // Returns the slope of the fold relief (rest-pose space), analytic: smooth per pixel.
+#if SUIT_FOLDS
 vec3 fold(vec3 p, vec3 j, vec3 ax, vec3 crook, float bend, float width, float rmax, float per0, float seed, float px) {
   vec3 d = p - j; float s = dot(d, ax);
   vec3 rr = d - ax * s; float rl = length(rr);
-  float side = 0.25 + 0.75 * smoothstep(-0.5, 0.8, dot(rr / max(rl, 1e-4), crook));
   float w = exp(-s * s / (width * width)) * smoothstep(rmax, rmax * 0.55, rl);
+  if (w < 1e-3) return vec3(0.0); // most of the cloth is far from any one joint
+  float side = 0.25 + 0.75 * smoothstep(-0.5, 0.8, dot(rr / max(rl, 1e-4), crook));
   float warp = (sn3(p * 17.0 + seed) - 0.5) * 3.4 + (sn3(p * 43.0 + seed * 1.7) - 0.5) * 1.3;
   float per = per0 * (0.75 + 0.6 * sn3(p * 7.0 + seed * 2.3));
   float aa = 1.0 - smoothstep(0.18, 0.4, px / per);
@@ -451,7 +460,29 @@ vec4 crease(vec3 q) {
   float sx = sn3(q + vec3(e, 0.0, 0.0)) * 2.0 - 1.0, sy = sn3(q + vec3(0.0, e, 0.0)) * 2.0 - 1.0, sz = sn3(q + vec3(0.0, 0.0, e)) * 2.0 - 1.0;
   float h0 = sqrt(s0 * s0 + 0.006);
   return vec4(h0, vec3(sqrt(sx * sx + 0.006), sqrt(sy * sy + 0.006), sqrt(sz * sz + 0.006)) - h0) / vec4(1.0, e, e, e);
-}`,
+}
+// The joints: elbows, knees, groin, waist, ankles over the overshoes. (A table and a loop
+// with its length in a uniform, so the compiler cannot unroll it: nine inlined copies of
+// fold() took Direct3D over half a minute to compile, slowing the whole game meanwhile.)
+const vec3 FJ[9] = vec3[9](vec3(0.42, 1.27, 0.01), vec3(-0.42, 1.27, 0.01), vec3(0.14, 0.5, 0.01), vec3(-0.14, 0.5, 0.01),
+  vec3(0.13, 0.86, 0.05), vec3(-0.13, 0.86, 0.05), vec3(0.0, 1.1, 0.02), vec3(0.14, 0.24, 0.0), vec3(-0.14, 0.24, 0.0));
+// (Limb axes; the last four as they are, not unit length.)
+const vec3 FA[9] = vec3[9](vec3(0.204985, -0.977621, 0.047304), vec3(-0.204985, -0.977621, 0.047304), vec3(0.0, -1.0, 0.0), vec3(0.0, -1.0, 0.0),
+  vec3(0.15, -1.0, 0.0), vec3(-0.15, -1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0));
+// Side of the crook (z), width, reach, spacing.
+const vec4 FW[9] = vec4[9](vec4(1.0, 0.075, 0.15, 0.034), vec4(1.0, 0.075, 0.15, 0.031), vec4(-1.0, 0.085, 0.17, 0.038), vec4(-1.0, 0.085, 0.17, 0.035),
+  vec4(1.0, 0.07, 0.2, 0.04), vec4(1.0, 0.07, 0.2, 0.043), vec4(1.0, 0.07, 0.34, 0.045), vec4(1.0, 0.05, 0.14, 0.026), vec4(1.0, 0.05, 0.14, 0.028));
+const float FS[9] = float[9](1.3, 5.9, 9.4, 14.2, 21.7, 27.1, 33.5, 41.0, 47.3);
+vec3 folds(vec3 p, float px) {
+  vec3 g = vec3(0.0);
+  for (int i = 0; i < uFoldCount; i++) {
+    float bend = i < 4 ? uBend[i] : i < 7 ? uBend2[i - 4] : 0.35;
+    vec4 w = FW[i];
+    g += (i < 7 ? 1.0 : 0.7) * fold(p, FJ[i], FA[i], vec3(0.0, 0.0, w.x), bend, w.y, w.z, w.w, FS[i], px);
+  }
+  return g;
+}
+#endif`,
         )
         .replace(
           '#include <color_fragment>',
@@ -480,7 +511,8 @@ float dust = clamp(legs + knee * 0.55 + shin + 0.1 * smoothstep(0.4, 0.8, patche
 // on the moulded overshoes; each layer fades out before it is finer than ~2 px.
 vec3 suitG = vec3(0.0);
 float suitCav = 0.0;
-if (uFolds > 0.5) {
+#if SUIT_FOLDS
+{
   vec3 p = vSuitO;
   float px = length(fwidth(p));
   float region = (abs(p.x) > 0.2 || p.y < 0.9 ? 1.0 : 0.55) * smoothstep(0.1, 0.2, p.y);
@@ -501,11 +533,13 @@ if (uFolds > 0.5) {
   suitCav = clamp((1.0 - smoothstep(0.12, 0.45, cA.x)) * aA + 0.7 * (1.0 - smoothstep(0.12, 0.4, cB.x)) * aB + 0.35 * (1.0 - smoothstep(0.12, 0.35, cC.x)) * aC, 0.0, 1.0);
   dust = clamp(dust + suitCav * (0.15 + 0.5 * smoothstep(1.3, 0.3, hFeet)) * uDustK, 0.0, 1.0);
 }
+#endif
 // The flag patch on the left upper arm, printed on the cloth itself: it follows the
 // sleeve's curve and folds (a flat plate there sank into the bulge and showed in two
 // pieces). Canton toward the front, stripes across the arm; projected along the sleeve's
 // outward normal, only on the outer face.
-if (uFolds > 0.5) {
+#if SUIT_FOLDS
+{
   vec3 fc = vec3(0.45, 1.535, 0.0);
   vec3 fup = normalize(vec3(-0.236, 0.97, -0.03)), fu = vec3(0.0, 0.0, -1.0);
   vec3 fd = vSuitO - fc;
@@ -513,6 +547,7 @@ if (uFolds > 0.5) {
   float fin = step(0.0, fuv.x) * step(fuv.x, 1.0) * step(0.0, fuv.y) * step(fuv.y, 1.0) * smoothstep(0.3, 0.5, normalize(vSuitON).x) * step(abs(dot(fd, cross(fu, fup))), 0.07);
   if (fin > 0.0) diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(uFlag, fuv).rgb, fin);
 }
+#endif
 // Lunar soil itself: albedo ~0.1 (the cloth ~0.75) - a dusty shin is nearly as dark as the ground.
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.095, 0.092, 0.088), dust * dust * 0.95);
 diffuseColor.rgb *= 1.0 - 0.5 * suitCav;`,
@@ -522,19 +557,12 @@ diffuseColor.rgb *= 1.0 - 0.5 * suitCav;`,
           `#include <normal_fragment_maps>
 // Folds of the Beta cloth, fixed on the garment (rest-pose coordinates), deepening as
 // the joints bend: elbows, knees, the groin, the waist, the ankles over the overshoes.
-if (uFolds > 0.5) {
+#if SUIT_FOLDS
+{
   vec3 p = vSuitO;
   float px = length(fwidth(p));
   vec3 g = vec3(0.0);
-  g += fold(p, vec3(0.42, 1.27, 0.01), normalize(vec3(0.13, -0.62, 0.03)), vec3(0.0, 0.0, 1.0), uBend.x, 0.075, 0.15, 0.034, 1.3, px);
-  g += fold(p, vec3(-0.42, 1.27, 0.01), normalize(vec3(-0.13, -0.62, 0.03)), vec3(0.0, 0.0, 1.0), uBend.y, 0.075, 0.15, 0.031, 5.9, px);
-  g += fold(p, vec3(0.14, 0.5, 0.01), vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, -1.0), uBend.z, 0.085, 0.17, 0.038, 9.4, px);
-  g += fold(p, vec3(-0.14, 0.5, 0.01), vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, -1.0), uBend.w, 0.085, 0.17, 0.035, 14.2, px);
-  g += fold(p, vec3(0.13, 0.86, 0.05), vec3(0.15, -1.0, 0.0), vec3(0.0, 0.0, 1.0), uBend2.x, 0.07, 0.2, 0.04, 21.7, px);
-  g += fold(p, vec3(-0.13, 0.86, 0.05), vec3(-0.15, -1.0, 0.0), vec3(0.0, 0.0, 1.0), uBend2.y, 0.07, 0.2, 0.043, 27.1, px);
-  g += fold(p, vec3(0.0, 1.1, 0.02), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), uBend2.z, 0.07, 0.34, 0.045, 33.5, px);
-  g += 0.7 * fold(p, vec3(0.14, 0.24, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), 0.35, 0.05, 0.14, 0.026, 41.0, px);
-  g += 0.7 * fold(p, vec3(-0.14, 0.24, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 0.0, 1.0), 0.35, 0.05, 0.14, 0.028, 47.3, px);
+  g += folds(p, px);
   // Fine creases all over (rotated lattice: no grid-aligned marks), finite differences.
   mat3 Rc = mat3(0.80, 0.36, -0.48, -0.60, 0.48, -0.64, 0.0, 0.80, 0.60);
   vec3 q = Rc * p * 26.0;
@@ -547,10 +575,12 @@ if (uFolds > 0.5) {
   // through the skin: follows the posed limb, no screen-space steps.
   vec3 gv = vRestToView * (g * 0.007);
   normal = normalize(normal - (gv - dot(gv, normal) * normal));
-}`,
+}
+#endif`,
         );
     };
-    m.customProgramCacheKey = () => `suit-fabric-${dustK}-${folds}`;
+    m.defines = { ...m.defines, SUIT_FOLDS: folds ? 1 : 0 };
+    m.customProgramCacheKey = () => 'suit-fabric';
     this.materials.push(m);
     return m;
   }
@@ -685,7 +715,8 @@ if (uFolds > 0.5) {
         const p2 = new THREE.Mesh(seg(0.0108, len * 0.7), tips);
         base.add(p1, mid);
         mid.add(p2);
-        for (const m of [p1, p2]) m.castShadow = m.receiveShadow = true;
+        // (No cast shadows: a finger is thinner than a shadow-map texel.)
+        for (const m of [p1, p2]) m.receiveShadow = true;
         hand.push(base, mid);
       }
       // Thumb: from the heel of the palm, forward and towards the palm side.
@@ -697,7 +728,7 @@ if (uFolds > 0.5) {
       tm.position.y = -0.042;
       tb.add(t1, tm);
       tm.add(t2);
-      for (const m of [t1, t2]) m.castShadow = m.receiveShadow = true;
+      for (const m of [t1, t2]) m.receiveShadow = true;
       hand.push(tb, tm);
       this.hands.push({ s, j: hand });
     }
@@ -733,7 +764,48 @@ if (uFolds > 0.5) {
     this.camAnchor.position.set(0, 1.83 - J.spine[1], 0.1);
     spine.add(this.camAnchor);
     void [elL, elR, knL, knR];
+    this.mergeParts();
     return mesh;
+  }
+
+  /**
+   * One mesh per bone and material instead of ~75 separate hard parts (each was a draw
+   * call, and another in the shadow pass - for two men on the rover more than the rest of
+   * the scene). The visor stays apart: its reflections are updated through it.
+   */
+  private mergeParts(): void {
+    this.object.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh && m !== this.mesh && !(m as THREE.SkinnedMesh).isSkinnedMesh) {
+        const g = m.geometry.index ? m.geometry : mergeVertices(m.geometry);
+        g.setAttribute('aPart', g.getAttribute('position').clone());
+        m.geometry = g;
+      }
+    });
+    for (const bone of this.bones) {
+      const byMat = new Map<THREE.Material, THREE.Mesh[]>();
+      for (const c of bone.children) {
+        const m = c as THREE.Mesh;
+        if (!m.isMesh || m === this.visor || !m.castShadow) continue;
+        const list = byMat.get(m.material as THREE.Material) ?? [];
+        byMat.set(m.material as THREE.Material, [...list, m]);
+      }
+      for (const [mat, parts] of byMat) {
+        if (parts.length < 2) continue;
+        const merged = mergeGeometries(parts.map((p) => {
+          p.updateMatrix();
+          return p.geometry.clone().applyMatrix4(p.matrix);
+        }));
+        if (!merged) continue;
+        for (const p of parts) {
+          p.removeFromParent();
+          p.geometry.dispose();
+        }
+        const one = new THREE.Mesh(merged, mat);
+        one.castShadow = one.receiveShadow = true;
+        bone.add(one);
+      }
+    }
   }
 
   // ---------------------------------------------------------------- motion
@@ -1407,7 +1479,7 @@ if (uFolds > 0.5) {
     this.visorRT.dispose();
     this.object.traverse((o) => {
       const m = o as THREE.Mesh;
-      if (m.isMesh && m !== this.mesh) m.geometry.dispose();
+      if (m.isMesh && m !== this.mesh) disposeGeometry(m);
     });
     for (const m of this.materials) m.dispose();
   }

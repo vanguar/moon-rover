@@ -315,20 +315,28 @@ async function boot(): Promise<void> {
   mark('game');
 
   loadStage('loadBuild', 0.9);
-  await new Promise<void>((resolve) => {
-    const t0 = performance.now();
-    const tick = () => {
-      if (game.isReady() || performance.now() - t0 > 15000) resolve();
-      else requestAnimationFrame(tick);
-    };
-    tick();
-  });
+  const terrainBuilt = () =>
+    new Promise<void>((resolve) => {
+      const t0 = performance.now();
+      const tick = () => {
+        if (game.isReady() || performance.now() - t0 > 15000) resolve();
+        else requestAnimationFrame(tick);
+      };
+      tick();
+    });
+  await terrainBuilt();
   mark('terrain built');
   stageFloor = 0.95;
   setBar(0);
   // Compile all shaders in parallel (KHR_parallel_shader_compile) without freezing the page.
-  await game.renderer.compileAsync(game.scene, game.camera).catch(() => undefined);
+  const compiled = () => game.renderer.compileAsync(game.scene, game.camera).catch(() => undefined);
+  await compiled();
   mark('shaders');
+  // First run on this device: measure real frames and start at a level it can hold.
+  await game.calibrate(async () => {
+    await terrainBuilt();
+    await compiled();
+  });
   // Live scene behind the title screen (sky, weather and the rover's moving parts keep going).
   game.render();
   mark('first frame');
@@ -499,6 +507,13 @@ function setupMenu(game: Game): void {
   for (const l of LANGS) langSel.add(new Option(l.name, l.id));
   langSel.value = document.documentElement.lang;
   quality.value = settings.quality;
+  // "Auto" also says which level it is running at now.
+  const autoLabel = () => {
+    const name = { min: 'qMin', low: 'qLow', medium: 'qMedium', high: 'qHigh', ultra: 'qUltra' }[game.quality.level];
+    quality.options[0].textContent = game.autoQuality ? `${t('qAuto')} (${t(name)})` : t('qAuto');
+  };
+  autoLabel();
+  game.onQualityChange = autoLabel;
   volume.value = String(settings.volume);
   tilt.checked = settings.tiltSteering;
 
@@ -520,6 +535,7 @@ function setupMenu(game: Game): void {
     setLang(settings.lang);
     garage.updateTexts();
     game.mission.render();
+    autoLabel();
     startLabel.textContent = t(started ? 'continue' : 'start');
     payLabel();
   });

@@ -25,7 +25,7 @@ export class TerrainRenderer {
   readonly group = new THREE.Group();
   /** The ground material in use (one per quality variant, see setQuality). */
   material: THREE.MeshLambertMaterial;
-  /** Shader variants by key (craterlet level, crater shadows). */
+  /** Shader variants by key (ground level, crater shadows). */
   private variants = new Map<string, THREE.MeshLambertMaterial>();
   readonly uniforms: {
     uRover: { value: THREE.Vector2 };
@@ -72,6 +72,8 @@ export class TerrainRenderer {
     quality: QualitySettings,
     farShadow?: THREE.Texture,
     farAlbedo?: THREE.Texture,
+    /** Compiles a material for the game's scene; resolves when its program is ready. */
+    private compile: (m: THREE.Material) => Promise<void> = () => Promise.resolve(),
   ) {
     this.q = quality;
     const meta = terrain.meta;
@@ -130,7 +132,7 @@ export class TerrainRenderer {
       paveTex.needsUpdate = true;
     }
     this.material = makeLunar(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'terrain', (shader) => {
-      // (CRATERLETS and CRATER_SHADOWS come from the variant's material.defines.)
+      // (GROUND and CRATER_SHADOWS come from the variant's material.defines.)
       shader.defines = { ...(shader.defines ?? {}), MARS: this.mars ? 1 : 0, PAVE: paveTex ? 1 : 0 };
       Object.assign(shader.uniforms, {
         uOrtho: { value: ortho },
@@ -468,6 +470,32 @@ vec3 craterField(vec2 p, float cell, float seed, inout float ejecta) {
   }
   return acc;
 }
+#if GROUND == 0
+// The plain ground: one hardware-filtered tap instead of the 4 of the cubic filter.
+#define texBicubic(t, uv) texture2D(t, uv)
+#elif GROUND == 1
+// The cubic filter below costs 4 anisotropic taps, most of the ground's price on a phone.
+// Here it is used only where the texture is magnified (no anisotropy or mips to filter:
+// plain bilinear taps give the same result), one ordinary tap farther out.
+vec4 texBicubic(sampler2D t, vec2 uv) {
+  vec2 sz = vec2(textureSize(t, 0));
+  vec2 gx = dFdx(uv), gy = dFdy(uv);
+  vec4 plain = textureGrad(t, uv, gx, gy);
+  float tpp = max(length(gx * sz), length(gy * sz)); // texels per pixel
+  if (tpp >= 1.0) return plain;
+  vec2 st = uv * sz - 0.5;
+  vec2 i = floor(st), f = st - i;
+  vec2 f2 = f * f, f3 = f2 * f;
+  vec2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+  vec2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  vec2 w3 = f3 / 6.0;
+  vec2 g0 = w0 + w1, g1 = 1.0 - g0;
+  vec2 h0 = (w1 / g0 - 0.5 + i) / sz, h1 = (w3 / g1 + 1.5 + i) / sz;
+  vec4 cubic = g0.y * (g0.x * textureLod(t, h0, 0.0) + g1.x * textureLod(t, vec2(h1.x, h0.y), 0.0))
+             + g1.y * (g0.x * textureLod(t, vec2(h0.x, h1.y), 0.0) + g1.x * textureLod(t, h1, 0.0));
+  return mix(cubic, plain, smoothstep(0.6, 1.0, tpp));
+}
+#else
 // Cubic B-spline texture filtering from 4 bilinear taps (Sigg & Hadwiger): smooth
 // magnification without the diamond/stair pattern of plain bilinear filtering.
 vec4 texBicubic(sampler2D t, vec2 uv) {
@@ -487,6 +515,7 @@ vec4 texBicubic(sampler2D t, vec2 uv) {
   return g0.y * (g0.x * textureGrad(t, vec2(h0.x, h0.y), gx, gy) + g1.x * textureGrad(t, vec2(h1.x, h0.y), gx, gy))
        + g1.y * (g0.x * textureGrad(t, vec2(h0.x, h1.y), gx, gy) + g1.x * textureGrad(t, vec2(h1.x, h1.y), gx, gy));
 }
+#endif
 // Pebbles and gravel (Mars): one rounded clast per cell with a random size,
 // elongation and orientation; returns (height, d/dx, d/dz, coverage).
 vec4 pebbleField(vec2 p, float cell, float seed, float density, out float ph) {
@@ -552,6 +581,7 @@ if (uHi.w > 0.5) {
   float wHi = e.x * e.y;
   if (wHi > 0.0) ortho = mix(ortho, texBicubic(uOrthoHi, clamp(hu, 0.0, 1.0)).r, wHi);
 }
+#if GROUND > 0
 // Full-resolution photo tiles around the rover (HiRISE 25 cm / NAC 50 cm), where a
 // screen pixel is small enough to show them. Brightness matched to the base photo
 // by their local means (the base map has frame seams removed).
@@ -605,13 +635,22 @@ if (uDetRect.w > 0.5) {
     ortho = mix(ortho, det, wD);
   }
 }
+#endif
 // Regolith micro-relief: 5 octaves from 4 m down to ~5 cm, faded below pixel size.
 float fp = max(length(fwidth(vWorldP.xz)), 1e-4);
 vec2 grad = vec2(0.0);
 float albedoVar = 0.0;
 float freq = 0.3, amp = 0.16;
-for (int o = 0; o < 6; o++) {
+#if GROUND == 0
+#define OCTAVES 4
+#else
+#define OCTAVES 6
+#endif
+for (int o = 0; o < OCTAVES; o++) {
   float w = clamp(1.6 - fp * freq * 2.5, 0.0, 1.0);
+#if GROUND == 0
+  if (w <= 0.0) break; // finer octaves are below a pixel too
+#endif
   // Each octave in its own rotated frame: value noise on an axis-aligned lattice
   // otherwise shows up as squares.
   float ra = float(o) * 1.13 + 0.4;
@@ -630,7 +669,7 @@ for (int o = 0; o < 6; o++) {
 }
 // Craterlets: 0.6 m and 2 m cells, faded when smaller than a pixel.
 float ejecta = 0.0, ejDummy = 0.0;
-#if CRATERLETS > 0
+#if MARS == 0
 // Fade by screen footprint, gently, so craterlets do not vanish a few metres away.
 float wc1 = clamp(1.6 - fp * 0.9, 0.0, 1.0);
 // 2-6 m craters: below what the 2 m DTM resolves, above the 2.2 m field.
@@ -640,7 +679,7 @@ ejecta *= wc0;
 if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0, ejecta).yz * wc1;
 #endif
 float slopeAlb = 1.0;
-#if MARS == 0
+#if MARS == 0 && GROUND > 0
 {
   // Massif slopes (Hadley Delta, Mons Hadley, the North and South Massifs): the 1-2 m
   // DTM there is smoothed by its stereo matching, while the Hasselblad frames show
@@ -694,7 +733,7 @@ float slopeAlb = 1.0;
   }
 }
 #endif
-#if CRATERLETS > 1
+#if GROUND > 1 && MARS == 0
 float wc2 = clamp(1.6 - fp * 3.0, 0.0, 1.0);
 if (wc2 > 0.0) grad += craterField(vWorldP.xz, 0.7, 29.0, ejecta).yz * wc2;
 #endif
@@ -798,7 +837,7 @@ float sandy = 1.0 - dustF;
 // into broad, regular moire bands running to the horizon.
 float wr = (1.0 - smoothstep(0.025, 0.06, fp)) * sandy;
 float crestW = 0.0;
-if (wr > 0.0) {
+if (wr > 0.0 && GROUND > 0) {
   // Asymmetric wind ripples (gentle stoss, steep lee), wavelength ~12 cm, crests wander.
   // Not one ruled pattern: the trend turns from place to place (local winds, the lee of
   // rocks), two trains cross and merge where it turns, crests bend and break, and over
@@ -854,10 +893,12 @@ if (wp1 > 0.0) {
   vec4 pb = pebbleField(vWorldP.xz, 0.3, 61.0, d1, pebH);
   grad += pb.yz * wp1 * 0.8;
   pebbleMask = max(pebbleMask, pb.w * wp1);
+#if GROUND > 0
   vec4 ps = pebbleField(vWorldP.xz + s2p * 0.03 * cotP, 0.3, 61.0, d1, phS);
   microLit = min(microLit, 1.0 - 0.6 * ps.w * (1.0 - pb.w) * wp1);
+#endif
 }
-if (wp2 > 0.0) {
+if (wp2 > 0.0 && GROUND > 0) {
   float d2 = mix(0.4, 0.18, sandy), ph2;
   vec4 pg = pebbleField(vWorldP.xz, 0.09, 83.0, d2, ph2);
   grad += pg.yz * wp2 * 0.6;
@@ -931,13 +972,13 @@ float cotEl = uSunShadow.z;
 microLit = 1.0;
 // Cast shadows inside craterlets (9 cells × 5 march steps): 2 m field from Medium up,
 // the 0.7 m field on Ultra.
-#if CRATERLETS > 0 && CRATER_SHADOWS > 0
+#if GROUND > 0 && CRATER_SHADOWS > 0
 // Shadows only near: farther the relief shading alone reads.
 float wc0s = wc0 * (1.0 - smoothstep(0.12, 0.3, fp));
 if (wc0s > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz + 31.0, 7.0, 53.0, s2, 1.0 / cotEl), wc0s));
 if (wc1 > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz, 2.2, 11.0, s2, 1.0 / cotEl), wc1));
 #endif
-#if CRATERLETS > 2
+#if GROUND > 2
 if (wc2 > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz, 0.7, 29.0, s2, 1.0 / cotEl), wc2));
 #endif
 // Rock fragments and clods: more on bright (fresh, blocky) ejecta, as on every Apollo
@@ -956,7 +997,7 @@ if (wl1 > 0.0) {
   clastTone = tn;
   microLit = min(microLit, mix(1.0, cl.w, wl1));
 }
-#if CRATERLETS < 2
+#if GROUND < 2
 wl2 = 0.0; // fine gravel only on High and Ultra
 #endif
 if (wl2 > 0.0) {
@@ -965,13 +1006,13 @@ if (wl2 > 0.0) {
   if (cg.z * wl2 > clastMask) { clastMask = cg.z * wl2 * 0.9; clastTone = tn; }
   microLit = min(microLit, mix(1.0, cg.w, wl2 * 0.9));
 }
-#if CRATERLETS > 1
+#if GROUND > 1
 // Close up (a pixel under ~5 mm) the soil is no smooth powder: a crumbly mat of
 // centimetre clods (agglutinates, soil aggregates), granules and chips, each with a
 // tiny shadow in the low Sun - as in the Apollo close-up stereo frames (AS11-45-6699,
 // AS12-57-8448) and around every bootprint.
 // (Ultra out to ~15 m; High only to ~8 m - the decimetre clods cost a few ms a frame.)
-#if CRATERLETS > 2
+#if GROUND > 2
 float wl3 = 1.0 - smoothstep(0.03, 0.06, fp);
 #else
 float wl3 = 1.0 - smoothstep(0.016, 0.032, fp);
@@ -1051,7 +1092,9 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
     });
 
     this.setupVariant(this.material, this.q);
-    this.variants.set(this.variantKey(this.q), this.material);
+    this.wantVariant = this.variantKey(this.q);
+    this.variants.set(this.wantVariant, this.material);
+    this.compiled.add(this.wantVariant);
     const nWorkers = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1));
     for (let i = 0; i < nWorkers; i++) {
       const w = new Worker(new URL('./terrainWorker.ts', import.meta.url), { type: 'module' });
@@ -1150,37 +1193,56 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
     this.uniforms.uSunShadow.value.set(dir.x / h, dir.z / h, Math.min(30, h / Math.max(dir.y, 0.02)));
   }
 
+  /** keepShader: change the ground shader later, at the next updateShader(). */
   setQuality(q: QualitySettings, keepShader = false): void {
     this.q = q;
     this.uniforms.uRtRange.value = q.shadowRange;
     this.uniforms.uLodD.value.set(...(q.lodDistances as [number, number, number, number]));
     for (const c of this.chunks.values()) c.level = -1; // force rebuild at new LOD
-    // The ground shader is large: on Direct3D (ANGLE on Windows) a variant is compiled
-    // only when first drawn, seconds on integrated graphics - and no background compile
-    // can do it ahead. So the automatic quality, which acts in the middle of play
-    // (keepShader), leaves the shader as it is; it changes only when the player picks a
-    // level in the menu. Variants already built are kept and reused.
-    if (keepShader) return;
-    const key = this.variantKey(q);
-    if (!this.variants.has(key)) {
-      const m = this.material.clone();
-      m.onBeforeCompile = this.material.onBeforeCompile;
-      this.setupVariant(m, q);
-      this.variants.set(key, m);
-    }
-    this.useVariant(key);
+    if (!keepShader) this.updateShader();
   }
 
+  /**
+   * Switch to the ground shader of the current quality. It is large: a new variant compiles
+   * in the background (no freeze where the driver can) while the ground is still drawn with
+   * the old one. Variants already built are kept and reused.
+   */
+  updateShader(): void {
+    const q = this.q;
+    const key = this.variantKey(q);
+    if (key === this.wantVariant) return;
+    this.wantVariant = key;
+    const old = this.variants.get(key);
+    if (old) {
+      if (this.compiled.has(key)) this.useVariant(key);
+      return;
+    }
+    const m = this.material.clone();
+    m.onBeforeCompile = this.material.onBeforeCompile;
+    this.setupVariant(m, q);
+    this.variants.set(key, m);
+    this.variantReady = this.compile(m).then(() => {
+      this.compiled.add(key);
+      if (this.wantVariant === key) this.useVariant(key);
+    });
+  }
+
+  /** Variants whose program is ready, and the one the current quality asks for. */
+  private compiled = new Set<string>();
+  private wantVariant = '';
+  /** Resolves when the ground shader of the last chosen quality is in use. */
+  variantReady: Promise<void> = Promise.resolve();
+
+  /** (Mars has no craterlet fields: levels 1-3 are the same shader there.) */
   private variantKey(q: QualitySettings): string {
-    const cl = this.mars ? 0 : q.level === 'low' || q.level === 'medium' ? 1 : q.level === 'high' ? 2 : 3;
-    return `${cl}-${q.level === 'low' ? 0 : 1}`;
+    return this.mars ? `${Math.min(q.ground, 1)}-0` : `${q.ground}-${q.craterShadows ? 1 : 0}`;
   }
 
   private setupVariant(m: THREE.MeshLambertMaterial, q: QualitySettings): void {
-    const [cl, cs] = this.variantKey(q).split('-').map(Number);
-    m.defines = { ...(m.defines ?? {}), CRATERLETS: cl, CRATER_SHADOWS: cs };
-    const key = `lunar-terrain-${cl}-${cs}`;
-    m.customProgramCacheKey = () => key;
+    const key = this.variantKey(q);
+    const [ground, cs] = key.split('-').map(Number);
+    m.defines = { ...(m.defines ?? {}), GROUND: ground, CRATER_SHADOWS: cs };
+    m.customProgramCacheKey = () => `lunar-terrain-${key}`;
     m.needsUpdate = true;
   }
 

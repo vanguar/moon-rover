@@ -10,10 +10,12 @@
     "data": "python tools/prepare_terrain.py",
     "shots": "node tools/shots.mjs",
     "probe": "node tools/probe.mjs",
+    "test:quality": "node tools/quality.mjs",
     "test:tg": "node tools/telegram.mjs && npm --prefix telegram-bot test"
   },
   "dependencies": {
     "@dimforge/rapier3d": "^0.21.0",
+    "meshoptimizer": "^1.1.1",
     "three": "^0.187.0"
   },
   "devDependencies": {

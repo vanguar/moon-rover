@@ -66,6 +66,16 @@ function prepare(o: THREE.Object3D): void {
       const s = mat as THREE.MeshStandardMaterial;
       // Vacuum / thin air: reflections come from the environment map (sunlit ground, black sky).
       if (s.isMeshStandardMaterial) s.envMapIntensity = 1;
+      // Lens glass: one transmissive material in view makes three.js draw the whole opaque
+      // scene a second time into a multisampled buffer. The panes are a few cm wide: plain
+      // alpha-blended glass with the same reflections looks the same.
+      const glass = mat as THREE.MeshPhysicalMaterial;
+      if (glass.isMeshPhysicalMaterial && glass.transmission > 0) {
+        glass.transmission = 0;
+        glass.transparent = true;
+        glass.opacity = 0.35;
+        glass.depthWrite = false;
+      }
     }
   });
 }
@@ -226,6 +236,14 @@ export function buildPerseveranceGlb(): RoverModel | null {
     cockpitAnchor.position.set(0.05, PERSE_GLB_AXLE - PERSE_WHEEL_Y + 2.0, 0.45);
   }
   root.add(cockpitAnchor);
+  // ~250 separate parts → one mesh per material on the chassis and on each wheel (each part
+  // was a draw call, and another one in the shadow pass). The skinned one keeps its skeleton.
+  const skinned = new Set<THREE.Object3D>();
+  scene.traverse((o) => {
+    if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned.add(o);
+  });
+  bakeByMaterial(body, skinned);
+  for (const w of wheels) bakeByMaterial(w.spin, new Set());
   const work = workLights(root, cockpitAnchor.position);
   return {
     root,

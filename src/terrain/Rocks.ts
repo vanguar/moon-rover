@@ -269,7 +269,7 @@ function angularGeometry(seed: number, tint: RockTint, tabular = false, detail =
  * some stand out, some are eaten back by the wind - so the edges are stepped and flaky,
  * thin dark partings between them, the whole stack dipping a little.
  */
-function layeredGeometry(seed: number, tint: RockTint): THREE.BufferGeometry {
+function layeredGeometry(seed: number, tint: RockTint, coarse = false): THREE.BufferGeometry {
   const rnd = mulberry32(seed);
   const n = noise3(seed);
   const parts: THREE.BufferGeometry[] = [];
@@ -302,8 +302,11 @@ function layeredGeometry(seed: number, tint: RockTint): THREE.BufferGeometry {
       }
       r *= 0.88 + 0.2 * rnd() - (rnd() < 0.15 ? 0.2 * rnd() : 0);
       const x = Math.cos(a) * r + lean * t, z = Math.sin(a) * r * elong;
+      const j0 = rnd(), j1 = rnd();
+      // Coarse: the same outline from every third point.
+      if (coarse && k % 3) continue;
       // Top and bottom of a bed not quite flat.
-      pts.push(new THREE.Vector3(x, y0 + dipX * x + dipZ * z + th * 0.12 * rnd(), z), new THREE.Vector3(x * 0.96, y1 + dipX * x + dipZ * z - th * 0.12 * rnd(), z * 0.96));
+      pts.push(new THREE.Vector3(x, y0 + dipX * x + dipZ * z + th * 0.12 * j0, z), new THREE.Vector3(x * 0.96, y1 + dipX * x + dipZ * z - th * 0.12 * j1, z * 0.96));
     }
     let g: THREE.BufferGeometry = new ConvexGeometry(pts);
     g = g.index ? g.toNonIndexed() : g;
@@ -372,8 +375,8 @@ function slabGeometry(seed: number, tint: RockTint): THREE.BufferGeometry {
  * shape (superellipsoid-like: flat faces, rounded edges) with smooth normals - no boxes.
  * Unit size: x, z within about ±1, y within ±0.5.
  */
-function plateGeometry(seed: number, tint: RockTint): THREE.BufferGeometry {
-  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 4);
+function plateGeometry(seed: number, tint: RockTint, detail = 4): THREE.BufferGeometry {
+  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, detail);
   g.deleteAttribute('uv');
   g.deleteAttribute('normal');
   g = mergeVertices(g);
@@ -440,6 +443,7 @@ export class Rocks {
   private meshes: THREE.InstancedMesh[] = [];
   private boulderNear: THREE.InstancedMesh[] = [];
   private boulderFar: THREE.InstancedMesh[] = [];
+  private outcropFar: THREE.InstancedMesh[] = [];
   /** Outcrop shapes: the Moon's bedded slab; on Mars several bedrock plates. */
   private outcropMeshes: THREE.InstancedMesh[] = [];
   private boulders: Rock[] = [];
@@ -714,15 +718,17 @@ float rockH(vec3 p, vec3 w) {
       // Moon: impact fragments - all blocky, with edges rounded by micrometeorites.
       // Mars (Navcam frames of the Jezero floor and Gale): angular fragments, tabular
       // slabs and small layered pieces - few rounded ones.
-      const angular = true;
-      const geo = this.mars
-        ? v === VARIANTS - 1 ? layeredGeometry(100 + v * 7, tint) : angularGeometry(100 + v * 7, tint, v % 2 === 0)
-        : lunarBlockGeometry(100 + v * 7, tint, 3);
-      const m = new THREE.InstancedMesh(geo, mat, this.capacity());
+      const shape = (detail: number) =>
+        this.mars
+          ? v === VARIANTS - 1 ? layeredGeometry(100 + v * 7, tint, detail < 3) : angularGeometry(100 + v * 7, tint, v % 2 === 0, detail)
+          : lunarBlockGeometry(100 + v * 7, tint, detail);
+      this.cobbleShapes.push([shape(1), shape(2), shape(3)]);
+      const m = new THREE.InstancedMesh(this.cobbleShapes[v][quality.rockDetail - 1], mat, this.capacity());
       this.prep(m);
+      this.limitShadow(m, v);
       this.meshes.push(m);
-      // Gravel: the same shapes at a quarter of the triangles (they are a few cm on screen).
-      const gm = new THREE.InstancedMesh(angular ? geo : rockGeometry(100 + v * 7, 1, tint), mat, Math.ceil((9 * CELL * CELL * GRAVEL.mars * 1.2) / VARIANTS) + 32);
+      // Gravel: the same shapes (a few cm on screen), coarser on the lower levels.
+      const gm = new THREE.InstancedMesh(this.cobbleShapes[v][quality.gravelDetail - 1], mat, Math.ceil((9 * CELL * CELL * GRAVEL.mars * 1.2) / VARIANTS) + 32);
       this.prep(gm);
       gm.castShadow = false;
       this.gravelMeshes.push(gm);
@@ -730,19 +736,24 @@ float rockH(vec3 p, vec3 w) {
     for (let v = 0; v < BOULDER_VARIANTS; v++) {
       // Two rounded and two angular boulder shapes.
       // Mars boulders: an angular block, a tabular slab, two layered blocks.
-      const marsGeo = () => (v >= 2 ? layeredGeometry(311 + v * 13, tint) : angularGeometry(311 + v * 13, tint, v === 1, 4));
-      const near = this.mars ? marsGeo() : lunarBlockGeometry(311 + v * 13, tint, 5);
+      const marsGeo = (coarse: boolean) => (v >= 2 ? layeredGeometry(311 + v * 13, tint, coarse) : angularGeometry(311 + v * 13, tint, v === 1, coarse ? 2 : 4));
+      const near = this.mars ? marsGeo(false) : lunarBlockGeometry(311 + v * 13, tint, 5);
       this.boulderNear.push(new THREE.InstancedMesh(near, mat, 600));
-      const far = new THREE.InstancedMesh(this.mars ? near : lunarBlockGeometry(311 + v * 13, tint, 2), mat, 3000);
+      const far = new THREE.InstancedMesh(this.mars ? marsGeo(true) : lunarBlockGeometry(311 + v * 13, tint, 2), mat, 3000);
       // Far boulders are not drawn into the real-time shadow map (instanced meshes are not culled).
       this.boulderFar.push(far);
     }
     // Outcrops: bedded slabs (stacked plates breaking along bedding planes).
-    if (mars) for (let v = 0; v < OUTCROP_VARIANTS_MARS; v++) this.outcropMeshes.push(new THREE.InstancedMesh(plateGeometry(41 + v * 17, tint), mat, 500));
+    // Far plates: a third of the triangles, no real-time shadow (like the far boulders).
+    if (mars)
+      for (let v = 0; v < OUTCROP_VARIANTS_MARS; v++) {
+        this.outcropMeshes.push(new THREE.InstancedMesh(plateGeometry(41 + v * 17, tint), mat, 500));
+        this.outcropFar.push(new THREE.InstancedMesh(plateGeometry(41 + v * 17, tint, 2), mat, 500));
+      }
     // Four lunar slab shapes (one shape everywhere was a visible repeat).
     else for (let v = 0; v < 4; v++) this.outcropMeshes.push(new THREE.InstancedMesh(slabGeometry(5 + v * 29, tint), mat, 400));
-    for (const m of [...this.boulderNear, ...this.boulderFar, ...this.outcropMeshes]) this.prep(m);
-    for (const m of this.boulderFar) m.castShadow = false;
+    for (const m of [...this.boulderNear, ...this.boulderFar, ...this.outcropMeshes, ...this.outcropFar]) this.prep(m);
+    for (const m of [...this.boulderFar, ...this.outcropFar]) m.castShadow = false;
     this.placeBoulders();
     if (!mars) this.placeEjectaBlocks();
     if (this.mars && terrain.meta.sites?.rochette) this.placeArtuby(terrain.meta.sites.rochette.x, terrain.meta.sites.rochette.z);
@@ -818,6 +829,23 @@ float rockH(vec3 p, vec3 w) {
     }
   }
 
+  /** Cobble shapes per variant: coarse, medium, full (QualitySettings.rockDetail). */
+  private cobbleShapes: THREE.BufferGeometry[][] = [];
+  /** How many of each cobble mesh's instances (nearest first) cast real-time shadows. */
+  private casters = new Array<number>(VARIANTS).fill(0);
+
+  /** Draw only the near instances into the shadow map (instanced meshes are not culled). */
+  private limitShadow(m: THREE.InstancedMesh, v: number): void {
+    let all = 0;
+    m.onBeforeShadow = () => {
+      all = m.count;
+      m.count = Math.min(all, this.casters[v]);
+    };
+    m.onAfterShadow = () => {
+      m.count = all;
+    };
+  }
+
   private capacity(): number {
     // + the gravel layer of the 3 × 3 cells around the rover.
     return Math.ceil(this.q.maxRocks / VARIANTS) + 64;
@@ -837,11 +865,13 @@ float rockH(vec3 p, vec3 w) {
     this.surfCells.clear(); // cobble density depends on the quality
     for (let v = 0; v < VARIANTS; v++) {
       const old = this.meshes[v];
-      const m = new THREE.InstancedMesh(old.geometry, old.material, this.capacity());
+      const m = new THREE.InstancedMesh(this.cobbleShapes[v][q.rockDetail - 1], old.material, this.capacity());
       this.group.remove(old);
       old.dispose();
       this.prep(m);
+      this.limitShadow(m, v);
       this.meshes[v] = m;
+      this.gravelMeshes[v].geometry = this.cobbleShapes[v][q.gravelDetail - 1];
     }
     this.cellKey = '';
     this.boulderKey = '';
@@ -1141,6 +1171,7 @@ float rockH(vec3 p, vec3 w) {
 
     const rad = Math.ceil(this.q.rockRadius / CELL);
     const counts = new Array(VARIANTS).fill(0);
+    this.casters.fill(0);
     const gCounts = new Array(VARIANTS).fill(0);
     const cap = this.meshes[0].instanceMatrix.count;
     const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
@@ -1168,14 +1199,16 @@ float rockH(vec3 p, vec3 w) {
         }
       }
       const far = Math.sqrt(d2) * CELL;
+      const casts = far <= this.q.rockShadowRange;
       for (const r of rocks) {
-        if (r.r < far * 0.0012) continue;
+        if (r.r < far * this.q.rockMinAngle) continue;
         const c = counts[r.v];
         if (c >= cap) continue;
         m4.compose(p.set(r.x, r.y, r.z), r.q, s.set(r.sx, r.sy, r.sz));
         this.meshes[r.v].setMatrixAt(c, m4);
         this.meshes[r.v].setColorAt(c, col.setScalar(r.albedo));
         counts[r.v] = c + 1;
+        if (casts) this.casters[r.v] = c + 1;
       }
       const adj = Math.abs(ix - cx) <= 1 && Math.abs(iz - cz) <= 1;
       if (Math.abs(ix - cx) <= cRad && Math.abs(iz - cz) <= cRad) {
@@ -1214,7 +1247,8 @@ float rockH(vec3 p, vec3 w) {
     const rad = Math.ceil(range / BOULDER_CELL);
     const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
     const nNear = new Array(BOULDER_VARIANTS).fill(0), nFar = new Array(BOULDER_VARIANTS).fill(0);
-    const nOut = new Array(this.outcropMeshes.length).fill(0);
+    const nOut = new Array(this.outcropMeshes.length).fill(0), nOutFar = new Array(this.outcropFar.length).fill(0);
+    const lod = this.q.rockLod;
     const keepCol = new Set<number>();
     for (let dz = -rad; dz <= rad; dz++)
       for (let dx = -rad; dx <= rad; dx++) {
@@ -1223,16 +1257,18 @@ float rockH(vec3 p, vec3 w) {
         for (const idx of list) {
           const b = this.boulders[idx];
           const d = Math.hypot(b.x - pos.x, b.z - pos.z);
-          if (d > range || b.r < d * 0.0012) continue;
+          if (d > range || b.r < d * this.q.rockMinAngle) continue;
           m4.compose(p.set(b.x, b.y, b.z), b.q, s.set(b.sx, b.sy, b.sz));
           col.setScalar(b.albedo);
           if (b.outcrop) {
-            const o = b.v % this.outcropMeshes.length, om = this.outcropMeshes[o];
-            if (nOut[o] < om.instanceMatrix.count) {
-              om.setMatrixAt(nOut[o], m4);
-              om.setColorAt(nOut[o]++, col);
+            const o = b.v % this.outcropMeshes.length;
+            const far = this.outcropFar.length > 0 && d >= lod;
+            const om = (far ? this.outcropFar : this.outcropMeshes)[o], n = far ? nOutFar : nOut;
+            if (n[o] < om.instanceMatrix.count) {
+              om.setMatrixAt(n[o], m4);
+              om.setColorAt(n[o]++, col);
             }
-          } else if (d < 160 && nNear[b.v] < this.boulderNear[b.v].instanceMatrix.count) {
+          } else if (d < lod && nNear[b.v] < this.boulderNear[b.v].instanceMatrix.count) {
             this.boulderNear[b.v].setMatrixAt(nNear[b.v], m4);
             this.boulderNear[b.v].setColorAt(nNear[b.v]++, col);
           } else if (nFar[b.v] < this.boulderFar[b.v].instanceMatrix.count) {
@@ -1246,6 +1282,7 @@ float rockH(vec3 p, vec3 w) {
         }
       }
     const all: [THREE.InstancedMesh, number][] = this.outcropMeshes.map((m, o) => [m, nOut[o]]);
+    this.outcropFar.forEach((m, o) => all.push([m, nOutFar[o]]));
     for (let v = 0; v < BOULDER_VARIANTS; v++) all.push([this.boulderNear[v], nNear[v]], [this.boulderFar[v], nFar[v]]);
     for (const [m, n] of all) {
       m.count = n;

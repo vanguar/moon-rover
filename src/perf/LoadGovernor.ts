@@ -1,7 +1,7 @@
 /**
  * Load watchdog: reacts within a few frames when the game starts to stutter.
  *
- * The slow controller (Game.adaptQuality) judges half-second windows and finds the
+ * The slow controller (FrameController) judges half-second windows and finds the
  * level a device can hold. This one catches sudden slowdowns (a dust devil fills the
  * screen, a storm front, many particles) by looking at every frame:
  *  - the device's own usual frame time is tracked (a slow average that ignores the

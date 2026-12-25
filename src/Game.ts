@@ -5,7 +5,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { CabinAudio } from './audio/CabinAudio';
-import { isMobile, makeQuality, saveAutoQuality, type QualityLevel, type QualitySettings } from './config';
+import { autoQualityKnown, gpuName, isMobile, LEVEL_ORDER, makeQuality, saveAutoQuality, type QualityLevel, type QualitySettings } from './config';
 import { Dust } from './fx/Dust';
 import { MarsSky } from './fx/MarsSky';
 import { MarsWeather, type WeatherMode } from './fx/MarsWeather';
@@ -28,7 +28,9 @@ import { azElDir, marsSun } from './astro/marsSun';
 import { marsSkyState } from './astro/marsSky';
 import { MarsNight } from './fx/MarsNight';
 
+import { FrameController } from './perf/FrameController';
 import { LoadGovernor } from './perf/LoadGovernor';
+import { setModelDetail } from './render/modelDetail';
 import { Footprints } from './eva/Footprints';
 import { fmtHM } from './format';
 import { Helicopter } from './heli/Helicopter';
@@ -83,7 +85,6 @@ const O2_OPS = 1800;
 
 /** Sun irradiance in scene units; everything else is relative to it. */
 const SUN_INTENSITY = 9;
-const LEVELS: QualityLevel[] = ['low', 'medium', 'high', 'ultra'];
 /** Initial heading: west (toward Hadley Rille / the Jezero delta). */
 const START_YAW = Math.PI - THREE.MathUtils.degToRad(270);
 export type CameraMode = 'cabin' | 'chase' | 'top' | 'partner' | 'tv';
@@ -238,7 +239,7 @@ export class Game {
     setSurfacePhotometry(W.id, W.radius);
     this.q = quality;
     this.autoQuality = auto;
-    this.renderer = new THREE.WebGLRenderer({ antialias: !isMobile || window.devicePixelRatio < 2, powerPreference: 'high-performance', stencil: false });
+    this.renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'min' && (!isMobile || window.devicePixelRatio < 2), powerPreference: 'high-performance', stencil: false });
     this.renderer.setPixelRatio(quality.pixelRatio);
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -296,9 +297,9 @@ export class Game {
     }
 
     this.shadowMask = this.readMask(baked);
-    this.terrainR = new TerrainRenderer(terrain, ortho, baked, quality, extras.farShadow, extras.farAlbedo);
+    this.terrainR = new TerrainRenderer(terrain, ortho, baked, quality, extras.farShadow, extras.farAlbedo, (m) => this.compileFor(m));
     this.scene.add(this.terrainR.group);
-    if (terrain.meta.detail && quality.level !== 'low') {
+    if (terrain.meta.detail && quality.level !== 'low' && quality.level !== 'min') {
       this.detail = new DetailTiles(this.renderer, terrain, `${import.meta.env.BASE_URL}${site().dataDir}`);
       this.terrainR.setDetail(this.detail.texture, this.detail.rect, this.detail.slots, terrain.meta.detail.res, !!terrain.meta.detail.slopes, this.detail.fade);
     }
@@ -357,7 +358,7 @@ export class Game {
       this.terrainR.uniforms.uHole.value.set(caveMeta.x, caveMeta.z, caveMeta.rimY, Math.max(...caveMeta.holeR) + 1);
     }
     if (mars) {
-      const lvl = quality.level === 'low' ? 0.35 : quality.level === 'medium' ? 0.6 : 1;
+      const lvl = quality.level === 'min' ? 0.2 : quality.level === 'low' ? 0.35 : quality.level === 'medium' ? 0.6 : 1;
       this.weather = new MarsWeather(terrain, this.sunDir, lvl);
       this.weather.setMode(weatherMode);
       // Lightning in a storm front: a direct hit damages the electronics (a reason to
@@ -450,6 +451,7 @@ export class Game {
     this.physics.updatePatch(x, z, true);
     const r = new Rover(this.physics, this.terrain, this.sunDir, x, z, yaw, spec);
     this.scene.add(r.object);
+    void setModelDetail(r.model.root, this.q.roverDetail);
     r.isRock = (c) => this.rocks.sizeOf(c);
     r.setHeadlights(false);
     // The LRV's crew on their seats (commander left, LMP right): seated once the suit
@@ -469,10 +471,7 @@ export class Game {
           const holder = new THREE.Group();
           holder.position.set(sx, 0.2 + 0.13 - 0.94, -0.36);
           holder.add(a.object);
-          a.object.traverse((o) => {
-            o.castShadow = true;
-            o.receiveShadow = true;
-          });
+          void setModelDetail(a.object, this.q.roverDetail);
           this.crew.push({ a, holder, cdr });
         }
         // Their shaders (suit cloth, the gold visor) compiled in the background first: a
@@ -651,6 +650,7 @@ export class Game {
     const x = r.x + f.z * 1.6, z = r.z - f.x * 1.6;
     const ground = (gx: number, gz: number) => Math.max(this.terrain.height(gx, gz), this.rocks.surfaceAt(gx, gz));
     this.eva = new Astronaut(this.terrain, ground, x, z, Math.atan2(f.x, f.z), (px, pz, br) => this.hardwareAt(px, pz, br));
+    void setModelDetail(this.eva.object, this.q.roverDetail);
     if (!this.footprints) {
       this.footprints = new Footprints(this.terrain, this.sunDir, 0.5 / world().radius);
       this.scene.add(this.footprints.mesh);
@@ -1141,20 +1141,75 @@ export class Game {
     }
   }
 
-  /** live: the automatic quality acting during play (no shader recompiles then). */
+  /** live: changed by the automatic quality in the middle of play. */
   setQuality(level: QualityLevel, auto: boolean, live = false): void {
     this.autoQuality = auto;
     this.q = makeQuality(level);
-    if (!auto) this.drs.scale = 1;
-    this.renderer.setPixelRatio(this.q.pixelRatio * this.drs.scale);
+    this.pace.levelChanged();
+    this.applyPixelRatio();
     this.configureShadow();
     this.setupComposer();
-    this.terrainR.setQuality(this.q, live);
+    // Direct3D (browsers on Windows) really compiles a program at its first draw, which can
+    // freeze integrated graphics for seconds: in play the ground keeps its shader until the
+    // next pause - except for the plain one, small and worth it on such a slow device.
+    this.terrainR.setQuality(this.q, live && this.compilesOnDraw && this.q.ground > 0);
     this.far?.setNearRadius(this.q.drawDistance - 250);
     this.rocks.setQuality(this.q);
     this.rocks.update(this.rover.object.position);
+    for (const o of [this.rover.model.root, this.eva?.object, ...this.crew.map((c) => c.a.object)]) {
+      if (o) void setModelDetail(o, this.q.roverDetail);
+    }
     this.resize();
     this.onQualityChange?.(this.q);
+  }
+
+  private readonly compilesOnDraw = /Direct3D|D3D11/i.test(gpuName());
+
+  private applyPixelRatio(): void {
+    this.renderer.setPixelRatio(this.q.pixelRatio * this.pace.scale * (this.menuOpen ? 0.6 : 1));
+  }
+
+  /** Compile a ground material's program in the background, lit like the scene's own. */
+  private async compileFor(m: THREE.Material): Promise<void> {
+    const probe = new THREE.Mesh(new THREE.PlaneGeometry(0.01, 0.01), m);
+    probe.receiveShadow = true;
+    await this.renderer.compileAsync(probe, this.camera, this.scene).catch(() => undefined);
+    probe.geometry.dispose();
+  }
+
+  /**
+   * First run on a device, under the loading screen: time real frames and start at a level
+   * it can hold, instead of stuttering through the first drive. (Reading a pixel back waits
+   * for the GPU, so a frame here costs more than in play: hence the margin.)
+   * @param settle waits until the changed level is built and compiled
+   */
+  async calibrate(settle: () => Promise<void>): Promise<void> {
+    if (!this.autoQuality || autoQualityKnown()) return;
+    const budget = this.pace.limit * 1000 * 1.5;
+    for (let k = 0; k < 2; k++) {
+      const ms = this.frameCost();
+      const i = LEVEL_ORDER.indexOf(this.q.level);
+      console.info(`[quality] ${this.q.level}: ${ms.toFixed(0)} ms a frame`);
+      if (ms <= budget || i === 0) return;
+      this.setQuality(LEVEL_ORDER[Math.max(0, i - (ms > budget * 2.5 ? 2 : 1))], true);
+      await this.terrainR.variantReady;
+      await settle();
+    }
+  }
+
+  /** Median time of a rendered frame including the GPU's work, ms. */
+  private frameCost(): number {
+    const gl = this.renderer.getContext();
+    const px = new Uint8Array(4);
+    const ms: number[] = [];
+    // The first frames upload buffers and compile what is left: not counted.
+    for (let i = 0; i < 6; i++) {
+      const t0 = performance.now();
+      this.render();
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      if (i >= 2) ms.push(performance.now() - t0);
+    }
+    return ms.sort((a, b) => a - b)[Math.floor(ms.length / 2)];
   }
 
   resize(): void {
@@ -1194,7 +1249,7 @@ export class Game {
   setMenuOpen(open: boolean): void {
     if (open === this.menuOpen) return;
     this.menuOpen = open;
-    this.renderer.setPixelRatio(this.q.pixelRatio * this.drs.scale * (open ? 0.6 : 1));
+    this.applyPixelRatio();
     this.resize();
   }
 
@@ -1214,8 +1269,10 @@ export class Game {
 
   setPaused(p: boolean): void {
     this.paused = p;
-    if (p) this.audio.suspend();
-    else {
+    if (p) {
+      this.audio.suspend();
+      this.terrainR.updateShader();
+    } else {
       this.audio.resume();
       this.clock.update();
     }
@@ -1224,7 +1281,8 @@ export class Game {
   private frame(): void {
     const cpu0 = performance.now();
     this.clock.update();
-    const dt = Math.min(this.clock.getDelta(), 0.1);
+    const frameTime = this.clock.getDelta();
+    const dt = Math.min(frameTime, 0.1);
     if (this.paused) {
       if (this.menuOpen && (this.idleTick++ & 1)) return;
       this.time += dt;
@@ -1288,8 +1346,11 @@ export class Game {
     this.updateCamera(dt);
     this.updateFeatures(dt);
     this.terrainR.update(this.camera.position, fp);
-    this.detail?.update(fp.x, fp.z);
-    this.detail?.tick(dt);
+    // (The plain ground shader does not show the photo tiles.)
+    if (this.q.ground > 0) {
+      this.detail?.update(fp.x, fp.z);
+      this.detail?.tick(dt);
+    }
     this.dust.update(dt, rover, this.camera);
     this.tracks.update(rover, dt);
     this.updateEnvironment(dt);
@@ -1319,7 +1380,7 @@ export class Game {
     this.hud.update(dt, rover, this.fpsAcc.fps);
     this.audio.update(dt, rover, this.input.drive.steer, this.hud.warningLevel);
     rover.knocks.length = 0;
-    this.adaptQuality(dt);
+    this.adaptQuality(frameTime);
     this.render();
     this.cpuLast = (performance.now() - cpu0) / 1000;
   }
@@ -1337,7 +1398,7 @@ export class Game {
     this.sky?.setAdaptation((1 - 0.85 * THREE.MathUtils.smoothstep(groundFrac, 0.1, 0.65)) * (1 - 0.95 * sunGlare));
     // The visor mirrors the scene when the astronaut is seen up close (not from inside the helmet).
     const e = this.eva;
-    if (e && this.cameraMode !== 'cabin' && this.q.level !== 'low' && this.governor.relief === 0 && this.camera.position.distanceTo(e.pos) < 25) {
+    if (e && this.cameraMode !== 'cabin' && this.q.ground > 0 && this.q.level !== 'low' && this.governor.relief === 0 && this.camera.position.distanceTo(e.pos) < 25) {
       e.updateVisor(this.renderer, this.scene, (on) => this.sky?.hideFlare(on));
     }
     if (this.composer) this.composer.render();
@@ -2321,97 +2382,38 @@ export class Game {
   }
 
   /**
-   * Dynamic resolution: keeps the frame rate steady instead of the image sharpness.
-   * Every 0.5 s the share of late frames (longer than 1.25 × the target period) is
-   * measured; the internal render resolution drops by 10 % at once when frames are
-   * late and creeps back up by 5 % after a few calm seconds. Only if the resolution
-   * is already at its floor does Auto quality step down a level (shadows, draw
-   * distance, rocks), and it steps back up after a long calm spell.
+   * Keeps the game smooth on whatever it runs on. The watchdog (LoadGovernor) sheds load
+   * within a few frames of a sudden slowdown; the frame controller finds the resolution and,
+   * with Auto quality, the level this device holds.
    */
   private adaptQuality(dt: number): void {
-    const d = this.drs;
-    d.warm -= dt;
-    if (dt > 0.25 || d.warm > 0) return; // tab switch, loading
-    // Display refresh: the shortest frame intervals seen recently (60, 90, 120, 144 Hz).
-    d.minDt = Math.min(d.minDt * 1.0005 + 1e-6, dt);
-    const period = Math.max(d.minDt, isMobile ? 1 / 30 : 1 / 58);
-    const minScale0 = Math.min(1, Math.max(isMobile ? 0.5 : 0.6, 0.75 / this.q.pixelRatio));
-    // Fast path: the watchdog sheds load within a few frames of a slowdown.
-    const step = this.governor.update(dt, this.cpuLast, period);
-    const g = this.governor;
+    const p = this.pace, g = this.governor;
+    const minScale = Math.min(1, this.q.minPixelRatio / this.q.pixelRatio);
+    const step = g.update(dt, this.cpuLast, p.period);
     this.dust.budget = g.particleBudget;
     this.weather?.setRelief(g.relief, g.particleBudget);
     // Under load the cave sheds its pebbles first (thousands of small instances).
     this.cave?.setRelief(g.relief);
-    if (step < 0 && d.scale > minScale0 + 1e-3) {
-      d.scale = Math.max(minScale0, d.scale + step);
-      d.calm = 0;
-      this.renderer.setPixelRatio(this.q.pixelRatio * d.scale);
-      this.resize();
+    let scale = p.scale;
+    if (step < 0) scale = Math.max(minScale, scale + step);
+    const i = LEVEL_ORDER.indexOf(this.q.level);
+    const d = p.update(dt, this.cpuLast, { minScale, canStepDown: this.autoQuality && i > 0 });
+    if (d?.levelsDown) {
+      const slow = this.q.level;
+      this.setQuality(LEVEL_ORDER[Math.max(0, i - d.levelsDown)], true, true);
+      saveAutoQuality(this.q.level, false, slow);
+      return;
     }
-    d.t += dt;
-    d.n++;
-    if (dt > period * 1.25) d.late++;
-    if (d.t < 0.5) return;
-    const lateFrac = d.late / d.n;
-    d.t = 0;
-    d.n = 0;
-    d.late = 0;
-    // Resolution never drops below 0.75 device pixels per CSS pixel: under that the
-    // image turns to mush (it used to reach 0.5 on phones) - a lower level is better.
-    const maxScale = 1, minScale = Math.min(1, Math.max(isMobile ? 0.5 : 0.6, 0.75 / this.q.pixelRatio));
-    let scale = d.scale;
-    // Calibration: the first ~25 s of play find the level this device can hold
-    // (level changes recompile shaders - a short freeze - so they happen early).
-    d.played += 0.5;
-    const settling = d.played < 25;
-    if (lateFrac > 0.12) {
-      d.calm = 0;
-      d.easy = 0;
-      // Badly late (most frames missed, e.g. inside a dust devil): step down faster.
-      if (scale > minScale + 1e-3) scale = Math.max(minScale, scale - (lateFrac > 0.5 ? 0.2 : 0.1));
-      // A level change recompiles the big terrain shader (a 1–3 s freeze on an iGPU):
-      // only downward; while calibrating after 2 slow checks (4 s apart), later after
-      // 4 and at most once per 90 s.
-      else if (this.autoQuality && ++d.floorHits >= (settling ? 2 : 4) && this.time - d.downAt > (settling ? 4 : 90)) {
-        d.floorHits = 0;
-        const i = LEVELS.indexOf(this.q.level);
-        if (i > 0) {
-          const slow = this.q.level;
-          this.setQuality(LEVELS[i - 1], true, true);
-          scale = 0.85;
-          d.downAt = this.time;
-          saveAutoQuality(this.q.level, false, slow);
-        }
-      }
-    } else if (lateFrac < 0.02) {
-      d.floorHits = 0;
-      d.calm += 0.5;
-      if (d.calm >= 3 && scale < maxScale) {
-        scale = Math.min(maxScale, scale + 0.05);
-        d.calm = 0;
-      }
-      // A minute at full resolution with time to spare: next session tries a level up.
-      if (scale >= maxScale - 1e-3) d.easy += 0.5;
-      if (this.autoQuality && d.easy >= 60 && !d.savedEasy) {
-        d.savedEasy = true;
-        saveAutoQuality(this.q.level, true);
-      }
-    }
-    else d.easy = 0; // a few late frames: no headroom to speak of
-    if (this.autoQuality && !settling && !d.savedLevel) {
-      d.savedLevel = true;
-      saveAutoQuality(this.q.level, false);
-    }
-    if (Math.abs(scale - d.scale) > 1e-3) {
-      d.scale = scale;
-      this.renderer.setPixelRatio(this.q.pixelRatio * scale);
+    if (this.autoQuality && (d?.headroom || d?.settled)) saveAutoQuality(this.q.level, !!d.headroom);
+    if (d?.scale !== undefined) scale = d.scale;
+    if (Math.abs(scale * this.q.pixelRatio - this.renderer.getPixelRatio()) > 1e-3) {
+      p.scale = scale;
+      this.applyPixelRatio();
       this.resize();
     }
   }
 
-  /** Dynamic-resolution state (see adaptQuality). */
-  private drs = { t: 0, n: 0, late: 0, scale: 1, calm: 0, floorHits: 0, warm: 4, minDt: 1 / 60, downAt: -1e9, played: 0, easy: 0, savedEasy: false, savedLevel: false };
+  private readonly pace = new FrameController(isMobile);
 
   private readMask(baked: THREE.Texture): Uint8Array | null {
     try {

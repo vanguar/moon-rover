@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { disposeGeometry } from './modelDetail';
 
 /**
  * Free the GPU resources of an object tree (geometries, materials, their textures).
@@ -8,7 +9,7 @@ export function disposeTree(root: THREE.Object3D): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.geometry && !m.material) return;
-    m.geometry?.dispose();
+    disposeGeometry(m);
     const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
     for (const mat of mats) {
       for (const v of Object.values(mat)) if (v instanceof THREE.Texture) v.dispose();
