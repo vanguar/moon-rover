@@ -93,7 +93,7 @@ Regolith Rover — реалістичний 3D-симулятор плането
 |---|---|
 | [botCat](https://botcat.online) | «Thanks — your bot has been submitted for review», категория Games |
 | [BestTelegramBot](https://besttelegrambot.com) | Принято, ответ в течение 48 часов на obivan.ua@gmail.com, категория Gaming |
-| [BotsPulse](https://botspulse.com) | Добавлен и отправлен на модерацию (категории «Игры», «Наука и образование»); подтверждение отправлено 26.12, ответа нет |
+| [BotsPulse](https://botspulse.com) | Добавлен и отправлен на модерацию (категории «Игры», «Наука и образование»); Start нажат 26.12, подтверждения нет |
 | [awesome-telegram-mini-apps](https://github.com/telegram-mini-apps-dev/awesome-telegram-mini-apps) | PR [#143](https://github.com/telegram-mini-apps-dev/awesome-telegram-mini-apps/pull/143) в раздел Products |
 
 Не подошли: TopTelegramBots (подтверждение через их Telegram-бота), besttelegram.com (форма ничего
@@ -104,11 +104,11 @@ tgram.me, tghot.ru, bothost.ru, allbots.store (не открылись из эт
 
 | Каталог | @RegolithRoverBot | @AstroPointSkyBot |
 |---|---|---|
-| BotsPulse | подтверждение отправлено 26.12, ответа нет | подтверждён 26.12, на модерации |
-| FindMini.app | отправлено и подтверждено в Telegram 26.12, на модерации (до 14 дней) | отправлено и подтверждено в Telegram 26.12, на модерации (до 14 дней) |
-| Telegram Apps Center | — | — |
-| TG.app | — | — |
-| TelegramHub | — | — |
+| BotsPulse | Start нажат 26.12, подтверждения нет | Start нажат 26.12, подтверждения нет |
+| FindMini.app | подано 26.12, на модерации (до 14 дней) | подано 26.12, на модерации (до 14 дней) |
+| TG.app | подано 26.12, бесплатная очередь, Pending (до 7 дней) | подано 26.12, бесплатная очередь, Pending (до 7 дней) |
+| TelegramHub | **[опубликовано 26.12](https://www.telegramhub.app/listing/c1eace32-bbf8-4a2b-9e13-8890d927abb2)** | **[опубликовано 26.12](https://www.telegramhub.app/listing/2030241d-9a73-4a6e-adcb-eaed63b3781d)** |
+| Telegram Apps Center | не подаём: каталог для приложений на TON | не подаём: каталог для приложений на TON |
 
 ## Каталоги со входом через Telegram
 
@@ -118,6 +118,6 @@ tgram.me, tghot.ru, bothost.ru, allbots.store (не открылись из эт
 | [TG.app](https://tg.app/) | Sign in with Telegram → `/become-creator` или Creator Studio | Ссылка, описание, скриншоты, категория, тип «Mini App». Платные продвижения — не нужны |
 | [TelegramHub](https://www.telegramhub.app/) | Подписаться на их канал, подтвердить подписку, затем форма | Канал / группа / бот / Mini App |
 | [DoShard](https://doshard.xyz/telegram) | Форма на сайте, ручная модерация | На момент проверки сайт не отвечал (HTTP 522) — попробовать позже |
-| tApps Center (каталог Mini Apps) | Заявка через их сайт/бот с входом через Telegram | Ориентирован на Mini Apps, игры принимает |
+| tApps Center (Telegram Apps Center) | Не подаём (решение 26.12.2026) | Каталог для приложений на TON, у нас TON нет |
 
 Скриншоты: игровые кадры 9:16 (телефон вертикально) или 16:9 — один формат для всех, PNG/JPG < 1 МБ.
