@@ -15,14 +15,24 @@
   явно отмечать в `docs/REALISM.md`.
 - Без регрессий и техдолга: проверять обе планеты (`?world=moon`, `?world=mars`), `npx tsc --noEmit`, `npm run build`.
 
-## itch.io и каталоги (26.12.2026) — в работе
+## itch.io и каталоги (26.12.2026) — опубликовано
+
+**Игра опубликована на itch.io 26.12.2026:** https://vanguar.itch.io/regolith-rover
+
+Задачи на потом (автор просил пока не делать):
+- [ ] Одно название в игре и на страницах: сейчас Planet Rover и Regolith Rover.
+- [ ] Кнопка брифинга должна быть видна без прокрутки в окне высотой 600.
+- [ ] Скриншоты без счётчика fps (`docs/itch/`, страница itch).
+
+Обновить игру на itch: GitHub → Actions → Publish to itch.io → Run workflow (или `gh workflow run itch.yml`).
+
 
 - Сборка для itch: `npm run build:itch` → `dist-itch/` (`--mode itch`, `src/platform.ts`): относительные адреса, без
   service worker, PWA, Telegram и оплаты, без фоновой закачки других мест; лимиты — `tools/check-itch.mjs`.
 - Вручную в iframe на чужом домене: `node tools/itch-serve.mjs` → http://localhost:5190/. Автор проверил 26.12: Луна и
   Марс запускаются, W, клик и Esc работают. (`tools/dev/itch.mjs` — автотест, давал ложный отказ с фокусом.)
-- Загрузка: `.github/workflows/itch.yml`, только вручную; нужны секрет `BUTLER_API_KEY` и переменная `ITCH_TARGET`
-  (`имя/проект`). Картинки страницы — `docs/itch/`; скриншоты с низким fps переснять перед публикацией.
+- Загрузка: `.github/workflows/itch.yml`, только вручную; секрет `BUTLER_API_KEY` и переменная
+  `ITCH_TARGET` = `vanguar/regolith-rover` заданы. Картинки страницы — `docs/itch/`.
 - Каталоги Telegram: этап закончен 26.12. TelegramHub опубликовал обоих ботов; ждём FindMini (до 09.01.2027), TG.app
   (до 02.01.2027) и BotsPulse. Статусы — `docs/telegram/CATALOGS.md`, раздел «Заявки владельца».
 - AstroPoint больше нигде не назван бесплатным; чтобы тексты бота обновились, нужен `wrangler deploy` из `telegram-bot/`.

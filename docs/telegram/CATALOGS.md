@@ -110,6 +110,10 @@ tgram.me, tghot.ru, bothost.ru, allbots.store (не открылись из эт
 | TelegramHub | **[опубликовано 26.12](https://www.telegramhub.app/listing/c1eace32-bbf8-4a2b-9e13-8890d927abb2)** | **[опубликовано 26.12](https://www.telegramhub.app/listing/2030241d-9a73-4a6e-adcb-eaed63b3781d)** |
 | Telegram Apps Center | не подаём: каталог для приложений на TON | не подаём: каталог для приложений на TON |
 
+## itch.io
+
+**Опубликовано 26.12.2026** (только игра, HTML5, бесплатно): https://vanguar.itch.io/regolith-rover
+
 ## Каталоги со входом через Telegram
 
 | Каталог | Как подать | Особенности формы |
