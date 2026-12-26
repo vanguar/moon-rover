@@ -8,6 +8,8 @@
  *   a one-time purchase with Telegram Stars (backend: telegram-bot/).
  */
 
+import { ITCH } from './platform';
+
 /**
  * Backend of the bot (telegram-bot/, a Cloudflare Worker), set at build time: VITE_TG_API
  * from the repository variable TG_API (.github/workflows/deploy.yml). Without it there is
@@ -60,7 +62,7 @@ function launchData(): string {
   }
 }
 
-const RAW = launchData();
+const RAW = ITCH ? '' : launchData();
 export const inTelegram = RAW !== '';
 
 /** Language of the Telegram user (from the launch data, before Telegram's script has loaded). */
@@ -103,7 +105,7 @@ let loading: Promise<TgWebApp | null> | null = null;
 
 /** Telegram's script (once). null outside Telegram or when it fails to load. */
 export function loadTelegram(): Promise<TgWebApp | null> {
-  if (!inTelegram) return Promise.resolve(null);
+  if (ITCH || !inTelegram) return Promise.resolve(null);
   loading ??= new Promise((resolve) => {
     const s = document.createElement('script');
     s.src = 'https://telegram.org/js/telegram-web-app.js';

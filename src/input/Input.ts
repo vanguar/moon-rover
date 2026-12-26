@@ -2,6 +2,15 @@ import type { DriveInput } from '../rover/Rover';
 
 export type Action = 'camera' | 'top' | 'reset' | 'lights' | 'pause' | 'park' | 'hud' | 'zoomin' | 'zoomout' | 'const' | 'weather' | 'auto' | 'brush' | 'photo' | 'mission' | 'drive' | 'eva' | 'daytime' | 'labels';
 
+/** Connected gamepads; none where the page's frame may not read them (it throws there). */
+function gamepads(): (Gamepad | null)[] {
+  try {
+    return navigator.getGamepads?.() ?? [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Merges keyboard, gamepad, touch (joystick + pedals) and device-tilt steering
  * into one DriveInput.
@@ -160,7 +169,7 @@ export class Input {
     let lift = (k.has('Space') ? 1 : 0) - (k.has('ShiftLeft') || k.has('ShiftRight') || k.has('ControlLeft') ? 1 : 0);
 
     // Gamepad (standard mapping).
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pads = gamepads();
     for (const p of pads) {
       if (!p || p.mapping !== 'standard') continue;
       const ax = p.axes[0] ?? 0;

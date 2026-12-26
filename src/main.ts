@@ -8,6 +8,7 @@ import type { WeatherMode } from './fx/MarsWeather';
 import { detectLang, lang, LANGS, setLang, setTouch, setVariant, t, type Lang } from './i18n';
 import type { Action } from './input/Input';
 import { fetchBlob } from './net';
+import { ITCH, ITCH_URL, siteUrl } from './platform';
 import { loadNasaModel } from './rover/models/nasa';
 import { ROVERS, roversFor } from './rover/specs';
 import { loadTerrainData } from './terrain/TerrainData';
@@ -89,7 +90,7 @@ function registerServiceWorker(): void {
     .catch((e) => console.warn('[SW] registration failed', e));
 }
 
-const useServiceWorker = 'serviceWorker' in navigator && import.meta.env.PROD;
+const useServiceWorker = !ITCH && 'serviceWorker' in navigator && import.meta.env.PROD;
 if (useServiceWorker && navigator.serviceWorker.controller) registerServiceWorker();
 
 /** Emergency reset: drop the worker and the caches, then load from the network. */
@@ -98,7 +99,7 @@ async function hardReset(): Promise<void> {
   try {
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.filter((r) => r.scope === new URL(BASE, location.origin).href).map((r) => r.unregister()));
+      await Promise.all(regs.filter((r) => r.scope === siteUrl()).map((r) => r.unregister()));
     }
     if (window.caches) {
       const keys = await caches.keys();
@@ -131,6 +132,7 @@ const telegram = loadTelegram().then((wa) => {
 /**
  * "Share" (menu): a friend opens this landing site. In Telegram: the Mini App link through
  * Telegram's share sheet; elsewhere the website link through the system sheet, or copied.
+ * On itch.io: the game's page there.
  */
 async function share(btn: HTMLButtonElement): Promise<void> {
   const text = t('shareText');
@@ -140,14 +142,15 @@ async function share(btn: HTMLButtonElement): Promise<void> {
     wa.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
     return;
   }
-  const url = new URL(`${BASE}?world=${W.id}&site=${SITE.id}`, location.origin).href;
+  const url = ITCH ? ITCH_URL : siteUrl(`?world=${W.id}&site=${SITE.id}`);
   if (navigator.share) {
     try {
       await navigator.share({ title: document.title, text, url });
-    } catch {
-      /* closed by the player */
+      return;
+    } catch (e) {
+      // Closed by the player - or not allowed (a frame on another site): copy the link instead.
+      if (!(e instanceof DOMException && e.name === 'NotAllowedError')) return;
     }
-    return;
   }
   const label = btn.querySelector('span')!;
   try {
@@ -155,8 +158,22 @@ async function share(btn: HTMLButtonElement): Promise<void> {
 ${url}`);
     label.textContent = t('shareCopied');
   } catch {
-    prompt(t('share'), url);
-    return;
+    if (!ITCH) {
+      prompt(t('share'), url);
+      return;
+    }
+    // No clipboard access and no prompt() in a frame: the old copy command.
+    const area = document.createElement('textarea');
+    area.value = `${text}\n${url}`;
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    if (!ok) {
+      window.open(url, '_blank', 'noopener');
+      return;
+    }
+    label.textContent = t('shareCopied');
   }
   setTimeout(() => (label.textContent = t('share')), 2500);
 }
@@ -203,8 +220,16 @@ if (LANGS.some((l) => l.id === urlLang)) {
   }
 }
 setLang(settings.lang ?? detectLang(telegramLang()));
+/** itch.io (no service worker to tell): has the game already loaded once in this browser? */
+function loadedBefore(): boolean {
+  try {
+    return localStorage.getItem('moon-rover-loaded') === '1';
+  } catch {
+    return false;
+  }
+}
 // First visit (no service worker yet): the terrain data has to be downloaded once.
-if (!navigator.serviceWorker?.controller) $('#load-note').classList.remove('hidden');
+if (ITCH ? !loadedBefore() : !navigator.serviceWorker?.controller) $('#load-note').classList.remove('hidden');
 
 const loadBar = $<HTMLDivElement>('#load-bar');
 const loadText = $<HTMLDivElement>('#load-text');
@@ -343,7 +368,15 @@ async function boot(): Promise<void> {
   game.setMenuOpen(true);
   game.renderer.setAnimationLoop(() => game.idleFrame());
   setupMenu(game);
-  loadOtherSites();
+  if (!ITCH) loadOtherSites();
+  else {
+    // Without a service worker nothing keeps the other sites' ~60 MB for good: they load when chosen.
+    try {
+      localStorage.setItem('moon-rover-loaded', '1');
+    } catch {
+      /* storage unavailable */
+    }
+  }
 }
 
 /** Background downloads of the other sites; stopped when a switch starts its own. */
@@ -450,6 +483,11 @@ function setupMenu(game: Game): void {
   });
   const shareBtn = $<HTMLButtonElement>('#share');
   shareBtn.addEventListener('click', () => void share(shareBtn));
+  if (ITCH) {
+    // No worker or caches of ours to reset (and the origin is shared with other games).
+    $('#hard-reset').classList.add('hidden');
+    shareBtn.classList.toggle('hidden', !ITCH_URL);
+  }
   const weatherSel = $<HTMLSelectElement>('#weather');
   weatherSel.value = settings.weather;
 
@@ -559,7 +597,8 @@ function setupMenu(game: Game): void {
       if (!ok) {
         tilt.checked = false;
         settings.tiltSteering = false;
-        alert(t('tiltError'));
+        if (ITCH) game.toast(t('tiltError'));
+        else alert(t('tiltError'));
       }
     } else game.input.disableTilt();
   });

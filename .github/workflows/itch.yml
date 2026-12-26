@@ -1,0 +1,45 @@
+name: Publish to itch.io
+
+# By hand only: Actions > Publish to itch.io > Run workflow.
+# Needs the secret BUTLER_API_KEY and the variable ITCH_TARGET (user/project, e.g. vanguar/regolith-rover)
+# in Settings > Secrets and variables > Actions.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: itch
+
+jobs:
+  itch:
+    runs-on: ubuntu-latest
+    env:
+      ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+    steps:
+      - name: Check the settings
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: |
+          [[ "$ITCH_TARGET" =~ ^[a-z0-9_-]+/[a-z0-9_-]+$ ]] || { echo "::error::Set the variable ITCH_TARGET to user/project"; exit 1; }
+          [ -n "$BUTLER_API_KEY" ] || { echo "::error::Set the secret BUTLER_API_KEY"; exit 1; }
+          echo "VITE_ITCH_URL=https://${ITCH_TARGET%%/*}.itch.io/${ITCH_TARGET##*/}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # Types, the itch build and the check of itch.io's limits (tools/check-itch.mjs).
+      - run: npm run build:itch
+      - name: Install butler
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/butler.zip" https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip -q "$RUNNER_TEMP/butler.zip" -d "$RUNNER_TEMP/butler"
+          chmod +x "$RUNNER_TEMP/butler/butler"
+          "$RUNNER_TEMP/butler/butler" -V
+      - name: Upload
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+        run: '"$RUNNER_TEMP/butler/butler" push dist-itch "$ITCH_TARGET:html5" --userversion "${GITHUB_SHA::7}"'

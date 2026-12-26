@@ -38,8 +38,8 @@
 
 ### EN
 
-Regolith Rover is a realistic 3D rover simulator that runs right inside Telegram. Every hill, crater
-and rille comes from real orbital elevation models and photos.
+Regolith Rover is a realistic 3D rover simulator that runs right inside Telegram. The landscape is built
+from real orbital elevation data and images; small craters and rocks are generated.
 
 🌕 Moon: the Apollo 15 site at Hadley Rille and the Apollo 17 site at Taurus-Littrow, rebuilt from
 LRO data, with the Sun, Earth and stars where they stood during the real missions.
@@ -57,8 +57,8 @@ or two); after that it starts fast.
 
 ### RU
 
-Regolith Rover — реалистичный 3D-симулятор планетохода прямо в Telegram. Каждый холм, кратер
-и борозда — из настоящих орбитальных моделей рельефа и снимков.
+Regolith Rover — реалистичный 3D-симулятор планетохода прямо в Telegram. Ландшафт построен
+по реальным орбитальным данным о рельефе и снимкам; мелкие кратеры и камни сгенерированы.
 
 🌕 Луна: место посадки «Аполлона-15» у борозды Хэдли и «Аполлона-17» в долине Тавр-Литтров по данным
 LRO; Солнце, Земля и звёзды стоят так, как во время настоящих экспедиций.
@@ -76,8 +76,8 @@ LRO; Солнце, Земля и звёзды стоят так, как во в�
 
 ### UK
 
-Regolith Rover — реалістичний 3D-симулятор планетохода просто в Telegram. Кожен пагорб, кратер
-і борозна — зі справжніх орбітальних моделей рельєфу та знімків.
+Regolith Rover — реалістичний 3D-симулятор планетохода просто в Telegram. Ландшафт побудовано
+за реальними орбітальними даними про рельєф і знімками; дрібні кратери й камені згенеровано.
 
 🌕 Місяць: місця посадки «Аполлона-15» (борозна Хедлі) та «Аполлона-17» (Тавр-Літтров) за даними LRO.
 🔴 Марс: кратер Єзеро, кратер Гейл і гора Павича за даними HiRISE — пилові вихори, бурі, затемнення Фобосом.
@@ -93,18 +93,28 @@ Regolith Rover — реалістичний 3D-симулятор плането
 |---|---|
 | [botCat](https://botcat.online) | «Thanks — your bot has been submitted for review», категория Games |
 | [BestTelegramBot](https://besttelegrambot.com) | Принято, ответ в течение 48 часов на obivan.ua@gmail.com, категория Gaming |
-| [BotsPulse](https://botspulse.com) | Добавлен и отправлен на модерацию (категории «Игры», «Наука и образование»); владельцу нужно один раз нажать Start: https://t.me/botspulsebot?start=d53a1b057fcbea2584e933bf9f32414aecbe87fe_confirm |
+| [BotsPulse](https://botspulse.com) | Добавлен и отправлен на модерацию (категории «Игры», «Наука и образование»); подтверждение отправлено 26.12, ответа нет |
 | [awesome-telegram-mini-apps](https://github.com/telegram-mini-apps-dev/awesome-telegram-mini-apps) | PR [#143](https://github.com/telegram-mini-apps-dev/awesome-telegram-mini-apps/pull/143) в раздел Products |
 
 Не подошли: TopTelegramBots (подтверждение через их Telegram-бота), besttelegram.com (форма ничего
 не отправляет), tdirectory.me (reCAPTCHA), telegramic.org, tgdr.io, telegram-store.com (вход через Telegram),
 tgram.me, tghot.ru, bothost.ru, allbots.store (не открылись из этой сети), telehunt.org, DoShard (HTTP 522).
 
+## Заявки владельца (с 26.12.2026, оба бота)
+
+| Каталог | @RegolithRoverBot | @AstroPointSkyBot |
+|---|---|---|
+| BotsPulse | подтверждение отправлено 26.12, ответа нет | подтверждён 26.12, на модерации |
+| FindMini.app | отправлено и подтверждено в Telegram 26.12, на модерации (до 14 дней) | отправлено и подтверждено в Telegram 26.12, на модерации (до 14 дней) |
+| Telegram Apps Center | — | — |
+| TG.app | — | — |
+| TelegramHub | — | — |
+
 ## Каталоги со входом через Telegram
 
 | Каталог | Как подать | Особенности формы |
 |---|---|---|
-| [FindMini.app](https://findmini.app/submit/) | Форма на сайте → нажать Start в @findminiappbot | Start link, до 10 скриншотов **одинакового размера, < 1 МБ каждый**, языки (EN, RU, Others), короткое описание EN ≤ 10 слов (+ RU), полное EN (+ RU). Галочку TON не ставить. Модерация до 7 дней |
+| [FindMini.app](https://findmini.app/submit/) | Форма на сайте → нажать Start в @findminiappbot | Start link, до 10 скриншотов **одинакового размера, < 1 МБ каждый**, языки (EN, RU, Others), короткое описание EN ≤ 10 слов (+ RU), полное EN (+ RU). Галочку TON не ставить. Без скриншотов не одобряют. Модерация до 14 дней |
 | [TG.app](https://tg.app/) | Sign in with Telegram → `/become-creator` или Creator Studio | Ссылка, описание, скриншоты, категория, тип «Mini App». Платные продвижения — не нужны |
 | [TelegramHub](https://www.telegramhub.app/) | Подписаться на их канал, подтвердить подписку, затем форма | Канал / группа / бот / Mini App |
 | [DoShard](https://doshard.xyz/telegram) | Форма на сайте, ручная модерация | На момент проверки сайт не отвечал (HTTP 522) — попробовать позже |

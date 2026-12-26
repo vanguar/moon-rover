@@ -38,7 +38,8 @@ import { VitePWA } from 'vite-plugin-pwa';
 import wasm from 'vite-plugin-wasm';
 
 // GitHub Pages serves the site from /<repo>/; override with BASE_PATH for other hosts.
-const base = process.env.BASE_PATH ?? '/moon-rover/';
+// The itch.io build (--mode itch, src/platform.ts) uses relative addresses: its folder is not known in advance.
+const pagesBase = process.env.BASE_PATH ?? '/moon-rover/';
 
 const DATA_HASHES = dataHashes();
 /** Build-wide data stamp (shown on the title screen; fallback for unknown files). */
@@ -78,8 +79,8 @@ l('terrain.json',1);l('heightmap.bin',1);l('ortho.webp');l('shadow.png');
   };
 }
 
-export default defineConfig({
-  base,
+export default defineConfig(({ mode }) => ({
+  base: mode === 'itch' ? './' : pagesBase,
   define: {
     // Build stamp shown on the title screen (which version is really running).
     __DATA_VERSION__: JSON.stringify(DATA_VERSION),
@@ -89,6 +90,7 @@ export default defineConfig({
   },
   build: {
     target: 'es2022',
+    outDir: mode === 'itch' ? 'dist-itch' : 'dist',
     chunkSizeWarningLimit: 3000,
   },
   worker: { format: 'es' },
@@ -96,7 +98,7 @@ export default defineConfig({
     // Rapier's WebAssembly as an ES module import (top-level await; es2022 target).
     wasm(),
     preloadData(),
-    VitePWA({
+    mode !== 'itch' && VitePWA({
       // Own service worker (src/sw.ts): network-first page, see the comment there.
       // The output keeps the name sw.js so phones with the old worker pick it up as an update.
       strategies: 'injectManifest',
@@ -132,4 +134,4 @@ export default defineConfig({
       },
     }),
   ],
-});
+}));

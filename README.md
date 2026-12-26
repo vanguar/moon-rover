@@ -155,6 +155,7 @@ LOD, микрократеры, число камней и частиц, pixel ra
 ## Публикация
 
 `.github/workflows/deploy.yml` собирает проект и публикует его на GitHub Pages при каждом push в `main`.
+Для itch.io — отдельная сборка `npm run build:itch` и ручной запуск `.github/workflows/itch.yml`.
 PWA (vite-plugin-pwa): манифест, иконки, полноэкранный режим, альбомная ориентация, офлайн-кэш данных.
 
 ## Источники данных и авторство
