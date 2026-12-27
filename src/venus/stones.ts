@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import type { Ground } from './ground';
+import { TOUCH } from './device';
 import { hash2, noise2, rng, smooth } from './noise';
 import { stoneMaterial } from './shaders';
 
 type P2 = [number, number];
 const CHUNK = 12;
 /** Slabs are built out to here; beyond, the ground shader paints them. */
-const REACH = 125;
+const REACH = TOUCH ? 80 : 125;
 /** Nothing natural under the landing ring. */
 const CLEAR = 1.0;
 
@@ -293,8 +294,8 @@ export class Stones {
 
   constructor(private g: Ground) {
     this.scatters = [
-      new Scatter(g, (x, z) => this.slabTop(x, z), 501, 2, 9.5, 44, 0.008, 0.035, 3.2, 1, 2600),
-      new Scatter(g, (x, z) => this.slabTop(x, z), 502, 4, 44, 1.5, 0.03, 0.2, 9, 2, 2200),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 501, 2, TOUCH ? 6.5 : 9.5, TOUCH ? 32 : 44, 0.008, 0.035, 3.2, 1, 2600),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 502, 4, TOUCH ? 32 : 44, TOUCH ? 1.1 : 1.5, 0.03, 0.2, 9, 2, 2200),
     ];
     for (const s of this.scatters) this.group.add(s.group);
   }
@@ -340,8 +341,8 @@ export class Stones {
         const dx = Math.max(i * CHUNK - x, x - (i + 1) * CHUNK, 0), dz = Math.max(j * CHUNK - z, z - (j + 1) * CHUNK, 0), d = Math.hypot(dx, dz);
         if (d > REACH) continue;
         const k = `${i},${j}`, c = this.chunks.get(k);
-        let lod = d < 5 ? 0 : d < 26 ? 1 : 2;
-        if (c && c.lod < lod && d < [0, 9, 32][lod]) lod = c.lod; // no flicker at a border
+        let lod = d < (TOUCH ? 2.5 : 5) ? 0 : d < (TOUCH ? 16 : 26) ? 1 : 2;
+        if (c && c.lod < lod && d < [0, TOUCH ? 5 : 9, TOUCH ? 21 : 32][lod]) lod = c.lod; // no flicker at a border
         if (!c || c.lod !== lod) want.push({ k, i, j, d, lod });
       }
     want.sort((a, b) => a.d - b.d);

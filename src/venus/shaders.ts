@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FAR_CELL, FAR_N, NEAR_CELL, NEAR_N } from './ground';
+import { TOUCH } from './device';
 import { hash2 } from './noise';
 
 /**
@@ -326,7 +327,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         alb = mix(alb, mix(alb, SLAB * 0.62, 0.38) * g.z / max(cov, 0.05), cov);
         ao = mix(ao, 1.0, cov);
         // Bedrock too far away to be built of slabs: pale broken patches.
-        float slabFar = smoothstep(95.0, 125.0, dist);
+        float slabFar = smoothstep(${TOUCH ? '58.0, 80.0' : '95.0, 125.0'}, dist);
         if (slabFar > 0.0) {
           vec3 n1 = fbm(p * 0.7, fp * 0.35, 5, 0.85);
           float wd = 0.06 + 0.25 * smoothstep(0.3, 4.0, fp);

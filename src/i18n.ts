@@ -2,6 +2,7 @@ import { GAME_STRINGS } from './i18nGame';
 import { MISSION_STRINGS } from './i18nMission';
 import { SITE_STRINGS } from './i18nSites';
 import { TELEGRAM_STRINGS } from './i18nTelegram';
+import { VENUS_STRINGS } from './i18nVenus';
 import { WORLD_STRINGS } from './i18nWorlds';
 
 export type Lang = 'ru' | 'uk' | 'en' | 'de' | 'ar' | 'zh';
@@ -639,7 +640,7 @@ const zh: Dict = {
 };
 
 const DICTS: Record<Lang, Dict> = { ru, uk, en, de, ar, zh };
-for (const l of Object.keys(DICTS) as Lang[]) Object.assign(DICTS[l], WORLD_STRINGS[l], GAME_STRINGS[l] ?? {}, MISSION_STRINGS[l] ?? {}, SITE_STRINGS[l] ?? {}, TELEGRAM_STRINGS[l]);
+for (const l of Object.keys(DICTS) as Lang[]) Object.assign(DICTS[l], WORLD_STRINGS[l], GAME_STRINGS[l] ?? {}, MISSION_STRINGS[l] ?? {}, SITE_STRINGS[l] ?? {}, TELEGRAM_STRINGS[l], VENUS_STRINGS[l]);
 let current: Lang = 'ru';
 /**
  * Variants, most specific first: keys `<key>_<site>` override `<key>` at that landing

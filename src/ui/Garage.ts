@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { ITCH } from '../platform';
 import { roversFor, type RoverId, type RoverSpec } from '../rover/specs';
 import { site, WORLDS, type SiteId, type WorldId } from '../world';
 import { PhotoFx } from './PhotoFx';
@@ -60,6 +61,12 @@ export class Garage {
     if (!this.preview.available) document.querySelector<HTMLElement>('.vtab[data-v="3d"]')!.style.display = 'none';
     document.querySelectorAll<HTMLButtonElement>('.world').forEach((b) => {
       b.classList.toggle('on', b.dataset.world === world);
+      if (b.dataset.world === 'venus') {
+        // Venus has its own engine and page (venus.html, src/venus/); not in the itch.io build.
+        if (ITCH) b.remove();
+        else b.addEventListener('click', () => location.assign(`venus.html${location.hash}`));
+        return;
+      }
       b.addEventListener('click', () => {
         if (b.dataset.world !== this.world) this.onWorld(b.dataset.world as WorldId);
       });
