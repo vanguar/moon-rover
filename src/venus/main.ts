@@ -1,0 +1,276 @@
+import * as THREE from 'three';
+import { Ground } from './ground';
+import { buildLander } from './lander';
+import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyMaterial } from './shaders';
+import { Footprints } from './footprints';
+import { Stones } from './stones';
+import { Walker } from './walker';
+
+/**
+ * Trial patch of Venus (venus.html): soil, slabs, sky and light at the Venera 13 site,
+ * to be judged against its panorama before anything goes into the game.
+ */
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace; // the shaders write display values
+renderer.toneMapping = THREE.NoToneMapping;
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(62, 1, 0.03, 20000);
+camera.rotation.order = 'YXZ';
+
+const ground = new Ground();
+shared.uNear.value = ground.nearTex;
+shared.uFar.value = ground.farTex;
+bakeGrit(renderer);
+
+// Nested square grids around the camera, each twice as coarse as the one inside it.
+const HALF = 48, CELL0 = 0.1, LEVELS = 12;
+const grid = new THREE.BufferGeometry();
+{
+  const n = HALF * 2 + 1, pos = new Float32Array(n * n * 3), idx: number[] = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) pos.set([i - HALF, 0, j - HALF], (j * n + i) * 3);
+  for (let j = 0; j < n - 1; j++)
+    for (let i = 0; i < n - 1; i++) {
+      const a = j * n + i;
+      idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+    }
+  grid.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  grid.setIndex(idx);
+}
+const rings = Array.from({ length: LEVELS }, (_, l) => {
+  const m = new THREE.Mesh(grid, groundMaterial());
+  m.frustumCulled = false;
+  const u = (m.material as THREE.ShaderMaterial).uniforms;
+  u.uCell.value = CELL0 * 2 ** l;
+  u.uHalf.value = HALF * CELL0 * 2 ** l;
+  scene.add(m);
+  return u;
+});
+function placeRings(x: number, z: number): void {
+  let inner = new THREE.Vector4(0, 0, 0, 0);
+  for (const u of rings) {
+    const s = u.uCell.value * 2;
+    const cx = Math.round(x / s) * s, cz = Math.round(z / s) * s;
+    u.uCtr.value.set(cx, cz);
+    u.uInner.value.copy(inner);
+    inner = new THREE.Vector4(cx, cz, u.uHalf.value - u.uCell.value * 0.5, 0); // (a hair of overlap: no seam)
+  }
+}
+
+const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMaterial());
+skyMesh.frustumCulled = false;
+skyMesh.renderOrder = 10;
+scene.add(skyMesh);
+const stones = new Stones(ground);
+scene.add(stones.group, buildLander(ground));
+stones.group.traverse((o) => (o.renderOrder = -1)); // before the ground they hide
+camera.layers.enable(1);
+while (!stones.update(3, 4, 1000).done);
+const walker = new Walker(stones, 3.6, 5.2, 0.5);
+const prints = new Footprints(ground);
+walker.onStep = (x, _y, z, rock) => !rock && prints.add(x, z);
+scene.add(walker.group, prints.mesh);
+shared.uBlob.value[0].set(0, ground.height(0, 0) + 1.15, 0, 0.75);
+
+// Map of what stands on the soil around the camera, for the light (skyView).
+const OCC = 2048, OCC_HALF = 13;
+const occTarget = new THREE.WebGLRenderTarget(OCC, OCC, { type: THREE.HalfFloatType, format: THREE.RedFormat, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+const occCam = new THREE.OrthographicCamera(-OCC_HALF, OCC_HALF, OCC_HALF, -OCC_HALF, 1, 400);
+const occMat = occluderMaterial();
+shared.uOcc.value = occTarget.texture;
+const occAt = new THREE.Vector2(1e9, 0);
+function renderOcc(x: number, z: number): void {
+  const t = (2 * OCC_HALF) / OCC;
+  x = Math.round(x / t) * t;
+  z = Math.round(z / t) * t;
+  const y = ground.height(x, z);
+  occAt.set(x, z);
+  shared.uOccR.value.set(x, z, OCC_HALF, y);
+  occCam.position.set(x, y + 100, z);
+  occCam.up.set(0, 0, 1); // texture v grows with +z
+  occCam.lookAt(x, y, z);
+  // (Looking down with +z up mirrors x: undone in the projection.)
+  occCam.updateProjectionMatrix();
+  occCam.projectionMatrix.elements[0] *= -1;
+  occCam.projectionMatrixInverse.copy(occCam.projectionMatrix).invert();
+  const hidden = scene.children.filter((c) => c === skyMesh || (c as THREE.Mesh).geometry === grid);
+  for (const c of hidden) c.visible = false;
+  scene.overrideMaterial = occMat;
+  renderer.setRenderTarget(occTarget);
+  renderer.setClearColor(new THREE.Color(-50, 0, 0), 1);
+  renderer.clear();
+  renderer.render(scene, occCam);
+  renderer.setRenderTarget(null);
+  scene.overrideMaterial = null;
+  for (const c of hidden) c.visible = true;
+}
+
+// The view as Venera's scanner took it: a mirror turning through 180° about an axis
+// tilted 50° from the vertical, 37° across.
+const cubeTarget = new THREE.WebGLCubeRenderTarget(2048, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
+const cube = new THREE.CubeCamera(0.03, 20000, cubeTarget);
+cube.layers.enable(1);
+const panoScene = new THREE.Scene();
+const panoMat = new THREE.ShaderMaterial({
+  uniforms: { ...shared, uCube: { value: cubeTarget.texture }, uFwd: { value: new THREE.Vector2(0, 1) }, uAspect: { value: 1 } },
+  vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: `${COMMON}
+    uniform samplerCube uCube; uniform vec2 uFwd; uniform float uAspect; varying vec2 vU;
+    void main() {
+      float band = uAspect / (180.0 / 37.0);
+      float y = (vU.y - 0.5) / band;
+      if (abs(y) > 0.5) { gl_FragColor = vec4(0.03, 0.02, 0.015, 1.0); return; }
+      float ph = (vU.x - 0.5) * 3.14159265, th = y * 37.0 * 0.01745329;
+      const float T = 0.8726646;
+      vec3 f = vec3(uFwd.x, 0.0, uFwd.y), s = vec3(-uFwd.y, 0.0, uFwd.x);
+      vec3 A = vec3(0.0, cos(T), 0.0) + f * sin(T), C = f * cos(T) - vec3(0.0, sin(T), 0.0);
+      vec3 d = cos(th) * (cos(ph) * C + sin(ph) * s) + sin(th) * A;
+      gl_FragColor = vec4(textureCube(uCube, vec3(-d.x, d.yz)).rgb, 1.0);
+    }`,
+  depthTest: false,
+});
+const panoQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), panoMat);
+panoQuad.frustumCulled = false;
+panoScene.add(panoQuad);
+
+const view = { x: 2.6, z: 3.4, h: 1.5, yaw: 0.65, pitch: -0.22 };
+/** Chase view of the walker: angles around it and distance. */
+const orbit = { yaw: 0, pitch: 0.3, dist: 4.6 };
+let pano = false, white = false, free = false;
+const info = document.getElementById('info')!;
+function label(): void {
+  info.innerHTML = `<b>Венера, место посадки «Венеры-13»</b> · проба участка (реконструкция)<br>` +
+    `${pano ? 'Вид сканирующей камеры станции' : free ? `Свободная камера, высота ${view.h.toFixed(1)} м` : 'Шагоход (наша фантазия, таких машин не было)'} · свет: ${white ? 'как под белой лампой' : 'настоящий, оранжевый'}<br>` +
+    `${free ? 'WASD — лететь, Q/E — высота' : 'W/S — вперёд и назад, A/D — поворот, Q/E — боком'}, Shift — быстрее, мышь (зажать) — смотреть, колесо — ближе<br>` +
+    `F — свободная камера, C — цвет света, P — камера «Венеры-13» <span id="num"></span>`;
+}
+function setWhite(on: boolean): void {
+  white = on;
+  const g = LIGHT.x * 0.3 + LIGHT.y * 0.6 + LIGHT.z * 0.1;
+  shared.uWB.value.set(on ? g / LIGHT.x : 1, on ? g / LIGHT.y : 1, on ? g / LIGHT.z : 1);
+  label();
+}
+function setPano(on: boolean): void {
+  pano = on;
+  label();
+}
+const keys = new Set<string>();
+window.addEventListener('keydown', (e) => {
+  keys.add(e.code);
+  if (e.repeat) return;
+  if (e.code === 'KeyC') setWhite(!white);
+  if (e.code === 'KeyP') setPano(!pano);
+  if (e.code === 'KeyF') setFree(!free);
+});
+window.addEventListener('keyup', (e) => keys.delete(e.code));
+window.addEventListener('blur', () => keys.clear());
+window.addEventListener('pointermove', (e) => {
+  if (!e.buttons) return;
+  if (!free) {
+    orbit.yaw -= e.movementX * 0.005;
+    orbit.pitch = Math.max(-0.05, Math.min(1.4, orbit.pitch + e.movementY * 0.004));
+    return;
+  }
+  view.yaw -= e.movementX * 0.003;
+  view.pitch = Math.max(-1.5, Math.min(1.4, view.pitch - e.movementY * 0.003));
+});
+window.addEventListener('wheel', (e) => { orbit.dist = Math.max(1.6, Math.min(25, orbit.dist * (1 + e.deltaY * 0.001))); }, { passive: true });
+function setFree(on: boolean): void {
+  if (on && !free) Object.assign(view, { x: camera.position.x, z: camera.position.z, h: Math.max(0.3, camera.position.y - ground.height(camera.position.x, camera.position.z)), yaw: camera.rotation.y, pitch: camera.rotation.x });
+  free = on;
+  label();
+}
+let ratio = Math.min(devicePixelRatio, 1); // raised when there is room (keepPace)
+function resize(): void {
+  renderer.setPixelRatio(ratio);
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+shared.uExposure.value = 2.3;
+label();
+
+let last = performance.now(), ready = false;
+/** Keep the pace: fewer pixels when frames come late, more again when there is room. */
+const pace = { t: 0, n: 0, fps: 60, good: 0 };
+let lock = false;
+function keepPace(dt: number): void {
+  pace.t += dt;
+  pace.n++;
+  if (pace.t < 0.8) return;
+  pace.fps = pace.n / pace.t;
+  pace.t = pace.n = 0;
+  const max = Math.min(devicePixelRatio, 1.5);
+  let r = ratio;
+  if (lock) r = ratio;
+  else if (pace.fps < 50) { r = Math.max(0.6, ratio * Math.max(0.8, Math.sqrt(pace.fps / 58))); pace.good = 0; }
+  else if (pace.fps > 57 && ++pace.good > 6 && ratio < max) { r = Math.min(max, ratio * 1.08); pace.good = 0; }
+  if (Math.abs(r - ratio) > 0.01) { ratio = r; renderer.setPixelRatio(r); }
+  const el = document.getElementById('num');
+  if (el) el.textContent = `· ${walker.vel.length().toFixed(1)} м/с, на грунте ног: ${walker.legs.filter((l) => !l.swing).length} из 8 · ${pace.fps.toFixed(0)} кадр/с`;
+}
+const eye = new THREE.Vector3(), aimAt = new THREE.Vector3();
+let camYaw = walker.yaw;
+function chase(dt: number): void {
+  const k = 1 - Math.exp(-dt * 3);
+  camYaw += Math.atan2(Math.sin(walker.yaw - camYaw), Math.cos(walker.yaw - camYaw)) * k;
+  const a = camYaw + Math.PI + orbit.yaw, c = Math.cos(orbit.pitch) * orbit.dist;
+  aimAt.lerp(T.set(walker.pos.x, walker.pos.y + 0.1, walker.pos.z), aimAt.lengthSq() ? 1 - Math.exp(-dt * 10) : 1);
+  eye.set(aimAt.x + Math.sin(a) * c, aimAt.y + Math.sin(orbit.pitch) * orbit.dist, aimAt.z + Math.cos(a) * c);
+  eye.y = Math.max(eye.y, ground.height(eye.x, eye.z) + 0.25);
+  camera.position.copy(eye);
+  camera.lookAt(aimAt);
+}
+const T = new THREE.Vector3();
+const cpu = { ms: 0 };
+function frame(now: number): void {
+  const t0 = performance.now();
+  const dt = Math.min(0.1, (now - last) / 1000);
+  last = now;
+  if (ready) keepPace(dt);
+  const v = free ? (keys.has('ShiftLeft') ? 9 : 2) * dt : 0;
+  const f = Number(keys.has('KeyW')) - Number(keys.has('KeyS')), s = Number(keys.has('KeyD')) - Number(keys.has('KeyA'));
+  view.x += (-Math.sin(view.yaw) * f + Math.cos(view.yaw) * s) * v;
+  view.z += (-Math.cos(view.yaw) * f - Math.sin(view.yaw) * s) * v;
+  // (The detailed relief reaches 190 m from the centre.)
+  view.x = Math.max(-180, Math.min(180, view.x));
+  view.z = Math.max(-180, Math.min(180, view.z));
+  const dh = Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), pace1 = keys.has('ShiftLeft') ? 1.3 : 0.75;
+  // (Hull frame: +x is the walker's left.)
+  walker.cmd = free ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
+  if (Math.max(Math.abs(walker.pos.x), Math.abs(walker.pos.z)) > 180) walker.place(walker.pos.x * 0.97, walker.pos.z * 0.97, walker.yaw + Math.PI);
+  walker.update(dt);
+  const blob = shared.uBlob.value;
+  blob[1].set(walker.pos.x, walker.pos.y, walker.pos.z, 0.46);
+  walker.legs.forEach((l, i) => blob[2 + i].set(l.x, l.y + 0.05, l.z, 0.075));
+  if (dh && free) {
+    view.h = Math.max(0.15, Math.min(60, view.h * (1 + dh * dt)));
+    label();
+  }
+  if (pano) camera.position.set(0, ground.height(0, 0.6) + 0.9, 0.6);
+  else if (free) {
+    camera.position.set(view.x, ground.height(view.x, view.z) + view.h, view.z);
+    camera.rotation.set(view.pitch, view.yaw, 0);
+  } else chase(dt);
+  const px = camera.position.x, pz = camera.position.z;
+  placeRings(px, pz);
+  const st = stones.update(px, pz, ready ? 6 : 40);
+  ready = st.done;
+  if (st.changed || Math.hypot(px - occAt.x, pz - occAt.y) > 1.5) renderOcc(px, pz);
+  if (pano) {
+    cube.position.copy(camera.position);
+    cube.update(renderer, scene);
+    panoMat.uniforms.uAspect.value = camera.aspect;
+    renderer.render(panoScene, camera);
+  } else renderer.render(scene, camera);
+  cpu.ms += (performance.now() - t0 - cpu.ms) * 0.1;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// For tools/venus-shots.mjs.
+Object.assign(window, { venus: { scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

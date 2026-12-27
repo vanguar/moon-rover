@@ -11,6 +11,9 @@
     "data": "python tools/prepare_terrain.py",
     "shots": "node tools/shots.mjs",
     "probe": "node tools/probe.mjs",
+    "venus": "vite --config vite.venus.config.ts --open /venus.html",
+    "venus:shots": "node tools/venus-shots.mjs",
+    "venus:walk": "node tools/venus-walk.mjs",
     "test:quality": "node tools/quality.mjs",
     "test:tg": "node tools/telegram.mjs && npm --prefix telegram-bot test"
   },

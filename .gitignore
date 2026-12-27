@@ -6,3 +6,6 @@ raw_data/
 .DS_Store
 __pycache__/
 tools/dev/
+node_modules
+.vite-venus/
+dist-venus/
