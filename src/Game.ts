@@ -324,7 +324,7 @@ export class Game {
       this.envSun.copy(this.sunDir);
     }
     if (terrain.far) {
-      this.far = new FarTerrain(terrain, extras.farShadow, isMobile, extras.farAlbedo, ortho);
+      this.far = new FarTerrain(terrain, extras.farShadow, isMobile, extras.farAlbedo, ortho, site().panorama);
       if (this.baker?.far) this.far.setShadowMap(this.baker.far.texture);
       this.far.setNearRadius(quality.drawDistance - 250);
       this.scene.add(this.far.mesh);
@@ -2479,6 +2479,11 @@ export class Game {
   }
 
   /** Close-up photograph of the Martian ground, loaded after the title screen is up. */
+  /** Photo of the horizon (Jezero): laid onto the far relief. */
+  setPanorama(tex: THREE.Texture): void {
+    this.far?.setPanorama(tex);
+  }
+
   setGroundPhoto(tex: THREE.Texture): void {
     this.terrainR.setGroundPhoto(tex);
   }
