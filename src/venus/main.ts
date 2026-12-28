@@ -2,12 +2,15 @@ import { TOUCH } from './device';
 import * as THREE from 'three';
 import { loadTelegram, setupWebApp } from '../telegram';
 import { Ground } from './ground';
+import { cliffDist, outward, rockHeight } from './cliffplan';
+import { Cliffs } from './cliffs';
 import { buildLander } from './lander';
 import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyMaterial } from './shaders';
 import { Footprints } from './footprints';
 import { Stones } from './stones';
 import { setupPaywall } from './paywall';
 import { PLACES, zone } from './places';
+import { Rockfall } from './rockfall';
 import { VenusSound } from './sound';
 import { T } from './texts';
 import { Walker } from './walker';
@@ -72,6 +75,9 @@ skyMesh.renderOrder = 10;
 scene.add(skyMesh);
 const stones = new Stones(ground);
 scene.add(stones.group, buildLander(ground));
+const cliffs = new Cliffs((x, z) => ground.height(x, z));
+scene.add(cliffs.group);
+cliffs.group.traverse((o) => (o.renderOrder = -1));
 stones.group.traverse((o) => (o.renderOrder = -1)); // before the ground they hide
 camera.layers.enable(1);
 while (!stones.update(3, 4, 1000).done);
@@ -90,6 +96,17 @@ walker.onStep = (x, _y, z, rock) => {
   if (!rock) prints.add(x, z);
   sound.step(rock ? 'slab' : zone(x, z).dune > 0.45 ? 'sand' : 'soil', rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, Math.min(1, walker.vel.length()));
 };
+const heard = (p: THREE.Vector3): [number, number] => {
+  const d = p.distanceTo(camera.position);
+  return [rightward(p.x - camera.position.x, p.z - camera.position.z) / (d + 1), d];
+};
+const falls = new Rockfall(cliffs, ground, {
+  hit: (p, hard) => sound.rock(hard, ...heard(p)),
+  slide: (p, size) => sound.slide(size, ...heard(p)),
+  tremor: (s) => sound.rumble(s),
+});
+stones.extra = falls.fallen;
+scene.add(falls.group);
 /** The player has touched the controls: sound may start, the trial counts from here. */
 let begun = false;
 function begin(): void {
@@ -125,7 +142,7 @@ function renderOcc(x: number, z: number): void {
   occCam.updateProjectionMatrix();
   occCam.projectionMatrix.elements[0] *= -1;
   occCam.projectionMatrixInverse.copy(occCam.projectionMatrix).invert();
-  const hidden = scene.children.filter((c) => c === skyMesh || (c as THREE.Mesh).geometry === grid);
+  const hidden = [...scene.children, cliffs.walls].filter((c) => c === skyMesh || c === cliffs.walls || (c as THREE.Mesh).geometry === grid);
   for (const c of hidden) c.visible = false;
   scene.overrideMaterial = occMat;
   renderer.setRenderTarget(occTarget);
@@ -377,17 +394,43 @@ function avoid(): void {
     vz -= (k * dz) / d;
     hit = true;
   }
+  // Room for the legs before a wall, and a way back from the rim.
+  const d = cliffDist(walker.pos.x, walker.pos.z);
+  if (d > -3 && d < 4) {
+    const [nx, nz] = outward(walker.pos.x, walker.pos.z), side = d < 0 ? 1 : -1, gap = d < 0 ? -d - 1.75 : d - 2.6;
+    const into = -(vx * nx + vz * nz) * side, k = Math.max(0, into) * (1 - THREE.MathUtils.smoothstep(gap, 0, 0.5)) + 0.35 * THREE.MathUtils.smoothstep(-gap, 0, 0.5);
+    if (k > 0) {
+      vx += k * nx * side;
+      vz += k * nz * side;
+      hit = true;
+    }
+  }
   if (hit) walker.cmd = { fwd: sy * vx + cy * vz, side: cy * vx - sy * vz, turn: c.turn };
 }
 let pay: { readonly open: boolean } = { open: false };
 const eye = new THREE.Vector3(), aimAt = new THREE.Vector3();
-let camYaw = walker.yaw;
+let camYaw = walker.yaw, reach = orbit.dist;
 function chase(dt: number): void {
   const k = 1 - Math.exp(-dt * 3);
   camYaw += Math.atan2(Math.sin(walker.yaw - camYaw), Math.cos(walker.yaw - camYaw)) * k;
-  const a = camYaw + Math.PI + orbit.yaw, c = Math.cos(orbit.pitch) * orbit.dist;
+  const a = camYaw + Math.PI + orbit.yaw;
   aimAt.lerp(goal.set(walker.pos.x, walker.pos.y + 0.1, walker.pos.z), aimAt.lengthSq() ? 1 - Math.exp(-dt * 10) : 1);
-  eye.set(aimAt.x + Math.sin(a) * c, aimAt.y + Math.sin(orbit.pitch) * orbit.dist, aimAt.z + Math.cos(a) * c);
+  // The camera stays on this side of the rock.
+  const ux = Math.sin(a) * Math.cos(orbit.pitch), uy = Math.sin(orbit.pitch), uz = Math.cos(a) * Math.cos(orbit.pitch);
+  let free1 = orbit.dist;
+  if (cliffDist(aimAt.x, aimAt.z) > -orbit.dist - 1 && cliffDist(aimAt.x, aimAt.z) < 0) {
+    const foot = ground.height(aimAt.x, aimAt.z);
+    for (let r = 0.6; r < orbit.dist + 0.4; r += 0.3) {
+      const x = aimAt.x + ux * r, z = aimAt.z + uz * r;
+      if (cliffDist(x, z) > -0.75 && aimAt.y + uy * r < foot + rockHeight(x, z) + 0.6) {
+        free1 = Math.max(1.3, r - 0.4);
+        break;
+      }
+    }
+  }
+  reach += (free1 - reach) * (free1 < reach ? 1 - Math.exp(-dt * 14) : k * 0.7);
+  if (Math.abs(free1 - orbit.dist) < 0.01 && reach > orbit.dist) reach = orbit.dist;
+  eye.set(aimAt.x + ux * reach, aimAt.y + uy * reach, aimAt.z + uz * reach);
   eye.y = Math.max(eye.y, ground.height(eye.x, eye.z) + 0.25);
   camera.position.copy(eye);
   camera.lookAt(aimAt);
@@ -414,6 +457,12 @@ function frame(now: number): void {
   stones.focus(walker.pos.x, walker.pos.z);
   avoid();
   walker.update(dt);
+  if (!pano && !pay.open && begun) falls.update(dt, walker);
+  if (falls.settled) {
+    falls.settled = false;
+    stones.refocus();
+    occAt.x = 1e9; // (their shade on the ground)
+  }
   const work: [number, number] = [0, 0];
   for (const l of walker.legs) if (l.swing) work[rightward(l.x - walker.pos.x, l.z - walker.pos.z) < 0 ? 0 : 1] += 0.5 * Math.sin(Math.PI * l.t);
   sound.update(dt, [Math.min(1, work[0]), Math.min(1, work[1])], free ? camera.position.distanceTo(walker.pos) : orbit.dist);
@@ -430,6 +479,14 @@ function frame(now: number): void {
     camera.position.set(view.x, ground.height(view.x, view.z) + view.h, view.z);
     camera.rotation.set(view.pitch, view.yaw, 0);
   } else chase(dt);
+  if (falls.shake && !pano) {
+    const [x, y, z] = falls.sway(now / 1000);
+    camera.position.x += x;
+    camera.position.y += y;
+    camera.position.z += z;
+    walker.vel.x += x * 6 * dt * 60 * 0.12;
+    walker.vel.z += z * 6 * dt * 60 * 0.12;
+  }
   const px = camera.position.x, pz = camera.position.z;
   placeRings(px, pz);
   // Long building steps only on arrival somewhere new; on the walk a little in every frame.
@@ -462,4 +519,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

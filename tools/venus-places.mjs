@@ -8,6 +8,7 @@ mkdirSync(out, { recursive: true });
 // from -> to across the place, camera height
 const PLACES = {
   hill: [[14, 46], [50, 100]], dunes: [[-42, 36], [-90, 54]], blocks: [[-38, -8], [-90, -20]], channel: [[2, -36], [14, -88]], pits: [[70, 2], [112, 14]],
+  cliffs: [[-24, 84], [-35, 106]], cleft: [[-35, 106], [-50, 140]],
 };
 const ctx = await chromium.launchPersistentContext('raw_data/venus/profile', {
   headless: true, channel: 'chrome', viewport: { width: 1280, height: 720 },

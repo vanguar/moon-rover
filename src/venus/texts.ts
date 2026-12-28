@@ -43,12 +43,14 @@ const TEXTS = {
   blocks: ['россыпь глыб', 'field of blocks'],
   channel: ['лавовое русло', 'lava channel'],
   pits: ['провалы', 'collapse pits'],
+  cliffs: ['скалы', 'cliffs'],
   m: ['м', 'm'],
   hillFact: ['Слоистый холм. Такую плитчатую породу сняли «Венера-10», «-13» и «-14».', 'Layered hill. Venera 10, 13 and 14 photographed platy rock like this.'],
   dunesFact: ['Песчаная рябь. Ветер у грунта слабый, 0,3–0,6 м/с, но воздух в 50 раз плотнее земного и может двигать песок.', 'Rippled sand. The wind here is a mere 0.3-0.6 m/s, but the air is 50 times denser than ours and can move sand.'],
   blocksFact: ['Россыпь глыб. Острые камни, как на снимке «Венеры-9».', 'Field of blocks. Sharp rocks, as in the Venera 9 picture.'],
   channelFact: ['Лавовое русло. На Венере их много; самое длинное, долина Балтис, тянется примерно на 6800 км.', 'Lava channel. Venus has many; the longest, Baltis Vallis, runs for about 6800 km.'],
   pitsFact: ['Провалы. Грунт осел над пустотами; цепочки таких ям видны на радарных снимках «Магеллана».', 'Collapse pits. The ground sank into voids below; Magellan radar images show chains of such pits.'],
+  cliffsFact: ['Обрыв из слоёв лавы. На радарных снимках «Магеллана» видны уступы и следы оползней. Осторожно, стены осыпаются.', 'A scarp of bedded lava. Magellan radar images show scarps and landslides. Careful, the walls are crumbling.'],
   scan: ['Вид сканера станции', "Lander's scanner"],
 };
 export const T = (k: keyof typeof TEXTS): string => TEXTS[k][RU ? 0 : 1];

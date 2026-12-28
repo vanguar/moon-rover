@@ -71,6 +71,7 @@ uniform vec3 uWB;
 uniform float uExposure;
 uniform highp sampler2D uNoise;
 uniform vec4 uBlob[${BLOBS}];
+uniform sampler2D uZone;
 const vec3 LIGHT = vec3(${LIGHT.toArray().map((v) => v.toFixed(3)).join(', ')});
 const vec3 BETA = vec3(8.6e-4, 1.0e-3, 1.12e-3);
 
@@ -287,7 +288,6 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
       ${COMMON}
       ${MATTER}
       uniform vec4 uInner;
-      uniform sampler2D uZone;
       varying vec3 vP; varying vec4 vG;
       uniform sampler2D uGritA; uniform sampler2D uGritB;
       // Baked grit (bakeGrit), one layer: slope x, slope z, tone (each times the cover), cover; shade = sky lost beside chips.
@@ -313,7 +313,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         vec3 fine = fbm(p * 70.0, fp * 70.0, 3, 0.7);
         sl += fine.yz * 0.10;
         vec3 alb = soilColor(p, fp);
-        vec2 zone = texture2D(uZone, p / 512.0 + 0.5).rg;
+        vec3 zone = texture2D(uZone, p / 512.0 + 0.5).rgb;
         // Sand: paler, combed by the slow heavy wind into ripples a hand wide that fork and fade.
         float sand = zone.x;
         if (sand > 0.0) {
@@ -349,7 +349,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           alb = mix(alb, SLAB * (0.6 + 0.5 * n1.x), s * 0.6);
         }
         vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
-        vec2 vis = skyView(vP + vec3(0.0, 0.006 * cov, 0.0)) * ao * blobs(vP, vec3(0.0, 1.0, 0.0));
+        vec2 vis = skyView(vP + vec3(0.0, 0.006 * cov, 0.0)) * ao * blobs(vP, vec3(0.0, 1.0, 0.0)) * (1.0 - zone.z);
         gl_FragColor = finish(haze(alb * lit(n, vis), toP));
       }`,
   });
@@ -393,6 +393,7 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
           if (!gl_FrontFacing) n = -n;
           vec2 vis = vec2(1.0);
           if (vP.y - uOccR.w < 0.35) vis = skyView(vP + n * 0.02);
+          vis *= 1.0 - 0.85 * texture2D(uZone, vP.xz / 512.0 + 0.5).b;
           vec3 v = normalize(toP), r = reflect(v, n);
           vec3 refl = r.y > 0.0 ? sky(r) : LIGHT * SOIL * 1.4;
           float fr = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
@@ -441,6 +442,8 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
         vec2 vis = skyView(vP + vec3(n.x * 0.035, 0.013, n.z * 0.035)) * blobs(vP, n);
         // The broken edge faces the ground as much as the sky.
         vis *= mix(0.62, 1.0, smoothstep(0.1, 0.7, an.y));
+        // Walls of the cliff hide the sky, less so toward their top.
+        vis *= 1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b * (1.0 - smoothstep(0.0, 9.0, vI.x));
         gl_FragColor = finish(haze(alb * lit(n, vis), toP));
       }`,
     side: THREE.DoubleSide,
