@@ -219,6 +219,12 @@ export class VenusSound {
     this.fall(6.05 + 2 * Math.random(), 0.45, 1.1, 0.2, pan, dist);
   }
 
+  /** A plate of dried silt gives way under a pad, size 0..1: a dull crack, then crumbs. */
+  crumble(size: number, pan: number, dist: number): void {
+    this.fall(1.2 * Math.floor(Math.random() * 5) + 0.03, 0.35, 1.25 + 0.3 * Math.random(), 0.14 + 0.16 * size, pan, dist);
+    this.fall(6.05 + 2 * Math.random(), 0.5 + 0.3 * size, 0.85 + 0.2 * Math.random(), 0.26 + 0.2 * size, pan, dist);
+  }
+
   /** A pad touches down; pan -1..1 as seen by the camera, strength 0..1. */
   step(on: Footing, pan: number, strength: number): void {
     const ctx = this.ctx;

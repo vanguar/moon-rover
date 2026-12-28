@@ -332,6 +332,8 @@ export class Stones {
   private blocksAt = [1e9, 0];
   /** Height of the cliff's rim where it is not the relief map's (cliffs.ts). */
   cap: (x: number, z: number) => number | null = () => null;
+  /** How high the lake's crust stands above its floor (crust.ts). */
+  crust: (x: number, z: number) => number = () => 0;
   /** A rim higher than this is a roof overhead, not ground. */
   level = 1e9;
   /** Fallen from the cliff since (rockfall.ts). */
@@ -355,6 +357,8 @@ export class Stones {
   surface(x: number, z: number): number {
     const h = this.slabTop(x, z), rim = this.cap(x, z);
     let y = this.g.height(x, z) + h;
+    const plate = h > 0 ? 0 : this.crust(x, z);
+    y += plate;
     if (rim !== null && rim > y && rim < this.level) {
       y = rim;
       this.onRock = true;

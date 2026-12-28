@@ -50,14 +50,17 @@ async function openSafari(quality) {
   const call = async (path, body, method = 'POST') => {
     const r = await fetch(`http://localhost:4444/session${path}`, { method, headers: { 'content-type': 'application/json' }, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
     const v = (await r.json()).value;
-    if (v?.error) throw new Error(`${v.error}: ${v.message}`);
+    if (v?.error) throw new Error(`${path.split('/').slice(2).join('/')}: ${v.error}: ${v.message}`.replace(/\n/g, ' '));
     return v;
   };
   const s = await call('', { capabilities: { alwaysMatch: { browserName: 'safari' } } });
   const id = `/${s.sessionId}`;
   console.log(`    Safari ${s.capabilities.browserVersion}`);
+  await sleep(3000);
+  const [tab] = await call(`${id}/window/handles`, null, 'GET');
+  await call(`${id}/window`, { handle: tab });
   await call(`${id}/timeouts`, { script: 300000, pageLoad: 300000 });
-  await call(`${id}/window/rect`, { width: 1280, height: 800 });
+  await call(`${id}/window/rect`, { width: 1280, height: 800 }).catch((e) => console.log('   ', e.message));
   const run = (f) => call(`${id}/execute/async`, { script: `const done = arguments[0]; Promise.resolve((${f})()).then(done, (e) => done('failed: ' + e.message));`, args: [] });
   return {
     go: async (u) => {

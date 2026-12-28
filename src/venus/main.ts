@@ -2,6 +2,7 @@ import { TOUCH } from './device';
 import * as THREE from 'three';
 import { loadTelegram, setupWebApp } from '../telegram';
 import { Ground } from './ground';
+import { Crust } from './crust';
 import { Lake } from './lake';
 import { cliffDist, outward, rockHeight } from './cliffplan';
 import { Cliffs } from './cliffs';
@@ -81,6 +82,9 @@ const cliffs = new Cliffs((x, z) => ground.height(x, z));
 scene.add(cliffs.group);
 const lake = new Lake((x, z) => ground.height(x, z));
 scene.add(lake.group);
+const crust = new Crust((x, z) => ground.height(x, z));
+scene.add(crust.group);
+stones.crust = (x, z) => crust.top(x, z);
 stones.cap = (x, z) => cliffs.cap(x, z);
 cliffs.group.traverse((o) => (o.renderOrder = -1));
 stones.group.traverse((o) => (o.renderOrder = -1)); // before the ground they hide
@@ -100,12 +104,27 @@ const sound = new VenusSound(volume);
 /** Screen-right part of a horizontal offset, m. */
 const rightward = (dx: number, dz: number) => dx * camera.matrixWorld.elements[0] + dz * camera.matrixWorld.elements[2];
 walker.onStep = (x, _y, z, rock, weight) => {
-  if (!rock && weight > 0.5) prints.add(x, z);
+  // (On a plate of the crust no print is left; the plate may not hold.)
+  if (!rock && weight > 0.5 && !crust.press(x, z)) prints.add(x, z);
   sound.step(rock ? 'slab' : zone(x, z).dune > 0.45 ? 'sand' : 'soil', rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, Math.min(1, walker.vel.length()) * weight - (weight < 0.5 ? 0.6 : 0));
 };
 walker.onSlip = (x, y, z) => {
   sound.scrape(rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, camera.position.distanceTo(walker.pos));
   falls.puff(x, y + 0.03, z, 0, 0.12, 0, 0.1, 0.22);
+};
+crust.onCrush = (x, z, size, within) => {
+  const side = rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, y = ground.height(x, z);
+  sound.crumble(size, side, camera.position.distanceTo(walker.pos));
+  for (let k = 0; k < 3; k++) falls.puff(x + (Math.random() - 0.5) * size * 0.6, y + 0.04, z + (Math.random() - 0.5) * size * 0.6, (Math.random() - 0.5) * 0.3, 0.12, (Math.random() - 0.5) * 0.3, 0.09 + 0.1 * size, 0.24);
+  for (const l of walker.legs) {
+    // The pads that stood on it go down with it; one on its way there comes to the floor.
+    if (l.swing) {
+      if (within(l.tx, l.tz)) l.ty = stones.surface(l.tx, l.tz);
+    } else if (!l.hangs && l.slip <= 0 && within(l.x, l.z)) {
+      l.slip = 0.05;
+      l.sv = 0;
+    }
+  }
 };
 const heard = (p: THREE.Vector3): [number, number] => {
   const d = p.distanceTo(camera.position);
@@ -654,6 +673,8 @@ function frame(now: number): void {
     camera.rotation.set(view.pitch, view.yaw, 0);
   } else chase(dt);
   shared.uTime.value = now / 1000;
+  crust.update(camera.position.x, camera.position.z);
+  crust.tick(dt);
   if (falls.shake && !pano) {
     const [x, y, z] = falls.sway(now / 1000);
     camera.position.x += x;
@@ -678,7 +699,8 @@ function frame(now: number): void {
   const st = stones.update(px, pz, arriving ? 40 : TOUCH ? 3 : 5);
   ready = st.done;
   if (ready) arriving = false;
-  if (st.changed || Math.hypot(px - occAt.x, pz - occAt.y) > 1.5) renderOcc(px, pz);
+  if (st.changed || crust.changed || Math.hypot(px - occAt.x, pz - occAt.y) > 1.5) renderOcc(px, pz);
+  crust.changed = false;
   if (pano) {
     if (!panoDrawn && ready) {
       cube.position.copy(camera.position);
@@ -702,4 +724,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { lake, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { lake, crust, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

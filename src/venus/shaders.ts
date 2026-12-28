@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FAR_CELL, FAR_N, NEAR_CELL, NEAR_N } from './ground';
+import { CRUST_GLSL, CRUST_REACH, crushed } from './crustplan';
 import { TOUCH } from './device';
 import { hash2 } from './noise';
 
@@ -33,6 +34,7 @@ export const shared = {
   uWB: { value: new THREE.Vector3(1, 1, 1) },
   uExposure: { value: 1 },
   uNoise: { value: noiseTexture() },
+  uCrushed: { value: crushed },
   /** Big things that hide a part of the sky: centre and radius (lander, walker's hull and feet). */
   uBlob: { value: Array.from({ length: BLOBS }, () => new THREE.Vector4(0, -1e4, 0, 0)) },
 };
@@ -222,7 +224,7 @@ vec3 soilColor(vec2 p, float fp) {
 `;
 
 /** Rock and sediment of the dried-up lake: hues of Petra (measured on photographs), greyed and darkened toward the slabs and soil of the plain. */
-const PETRA = /* glsl */ `
+export const PETRA = /* glsl */ `
 const vec3 CREAM = vec3(0.250, 0.200, 0.148), ROSE = vec3(0.185, 0.128, 0.092), BRICK = vec3(0.142, 0.085, 0.060), WINE = vec3(0.094, 0.062, 0.049), OCHRE = vec3(0.200, 0.148, 0.092);
 // Colour of the bed at height b (m, bent by the noise around); red = how much iron it holds, 0..1.
 vec3 petra(float b, float along, float red, float fp) {
@@ -329,6 +331,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
       ${COMMON}
       ${MATTER}
       ${PETRA}
+      ${CRUST_GLSL}
       uniform vec4 uInner;
       varying vec3 vP; varying vec4 vG;
       uniform sampler2D uGritA; uniform sampler2D uGritB;
@@ -382,19 +385,29 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           c = mix(c, alb * 1.35, 0.42 * (1.0 - bed));
           float on = smoothstep(0.55, 0.8, lake + 0.12 * (n2.x - 0.5));
           if (on > 0.0) {
-            // Large plates, each split again; the edges have curled up as they dried.
-            vec2 bent = p + 0.16 * (vec2(nd(p * 1.9).x, nd(p * 1.9 + 31.0).x) - 0.5) + 0.03 * (vec2(nd(p * 9.0).x, nd(p * 9.0 + 47.0).x) - 0.5);
-            vec4 A = plates(bent / 1.35), B = plates(bent / 0.31 + 19.0);
-            float dA = A.x * 1.35, dB = B.x * 0.31, f2 = fp * 1.2;
-            float wA = 0.012 + 0.030 * nd(p * 0.8 + 11.0).x, wB = 0.0025 + 0.010 * smoothstep(0.35, 0.75, nd(p * 0.6 + 21.0).x);
-            float cA = (1.0 - smoothstep(wA, wA * 1.5 + f2, dA)) * min(1.0, wA * 2.2 / (f2 + 1e-4)), cB = (1.0 - smoothstep(wB, wB * 1.6 + f2, dB)) * min(1.0, wB * 2.2 / (f2 + 1e-4));
-            cA *= on; cB *= on * smoothstep(0.35, 0.6, nd(p * 0.37 + 5.0).x + 0.25 * bed);
-            float near1 = 1.0 - smoothstep(0.01, 0.05, fp), near2 = 1.0 - smoothstep(0.004, 0.016, fp);
+            // Curled plates (crust.ts): near the camera they are bodies, and here is only the floor under them; farther off
+            // they are drawn: tilted, dished, with a lit rim and a gap in shadow.
+            Plate P = plateAt(p + 0.03 * (vec2(nd(p * 6.0).x, nd(p * 6.0 + 47.0).x) - 0.5));
+            float body = 1.0 - smoothstep(${(0.74 * CRUST_REACH).toFixed(1)}, ${(0.9 * CRUST_REACH).toFixed(1)}, dist), f2 = fp * 1.2;
+            float there = step(crustGone(lake), P.rnd.y) * P.whole * on, wide = 0.018 + 0.022 * P.rnd.x;
+            float cut = (1.0 - smoothstep(wide, wide * 1.4 + f2, P.edge)) * min(1.0, wide * 2.2 / (f2 + 1e-4));
+            float shown = there * (1.0 - body), seen = 1.0 - smoothstep(0.03, 0.14, fp);
+            // The floor: finer flakes of the layer below, darker, dusty.
+            vec4 B = plates(p / 0.13 + 19.0 + 0.5 * vec2(nd(p * 9.0).x, nd(p * 9.0 + 31.0).x));
+            float fineB = 1.0 - smoothstep(0.004, 0.02, fp), dB = B.x * 0.13, cB = (1.0 - smoothstep(0.003, 0.006 + f2, dB)) * min(1.0, 0.008 / (f2 + 1e-4));
+            // (Dust has drifted over a good part of it.)
+            float bare = smoothstep(0.42, 0.62, nd(p * 1.3 + 51.0).x * 0.7 + nd(p * 4.7 + 13.0).x * 0.3);
+            cB *= bare; fineB *= 0.25 + 0.75 * bare;
+            vec3 below = c * (0.62 + 0.30 * (B.w - 0.5) * fineB) * (1.0 - 0.55 * cB);
+            vec2 slB = (B.yz * 0.35 * exp(-dB / 0.015) + (vec2(B.w, fract(B.w * 7.7)) - 0.5) * 0.35) * fineB;
+            float rim = exp(-max(P.edge - wide, 0.0) / 0.045);
+            vec2 tilt = (vec2(P.rnd.x, fract(P.rnd.y * 17.3)) - 0.5) * 0.42;
+            vec3 top = crustColor(p, P.rnd, rim * seen, fp);
             sl *= 1.0 - 0.55 * on;
-            sl += A.yz * 0.30 * exp(-max(dA - wA, 0.0) / 0.055) * near1 * on + B.yz * 0.24 * exp(-max(dB - wB, 0.0) / 0.018) * near2 * on;
-            sl -= A.yz * 1.1 * cA * near1 + B.yz * 0.7 * cB * near2;
-            c *= 1.0 + on * (0.26 * (A.w - 0.5) * (1.0 - smoothstep(0.3, 1.0, fp)) + 0.20 * (B.w - 0.5) * (1.0 - smoothstep(0.08, 0.25, fp)));
-            gap = (1.0 - 0.80 * cA) * (1.0 - 0.66 * cB);
+            sl += mix(slB * on, tilt * seen + P.to * (0.42 * rim * (0.4 + P.rnd.x) + 0.10) * seen, shown);
+            // (Under the bodies little light comes in.)
+            c = mix(c, mix(below, top, shown), on);
+            gap = (1.0 - 0.78 * cut * shown) * (1.0 - 0.40 * there * body * smoothstep(0.0, 0.10, P.edge)) * mix(1.0, 0.86, on * (1.0 - shown));
           }
           alb = mix(alb, c, cover);
           plain = 1.0 - 0.94 * smoothstep(0.25, 0.75, lake);
