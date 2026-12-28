@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { TerrainData } from '../terrain/TerrainData';
 import { mulberry32 } from '../terrain/TerrainData';
 import { DITHER_GLSL } from '../render/haze';
+import { world } from '../world';
 import { DevilDust } from './DevilDust';
 import { SandSpray } from './SandSpray';
 import { StormFront } from './StormFront';
@@ -29,6 +30,8 @@ interface Devil {
 }
 
 const MAX_DEVILS = 8;
+/** Ground heights under a devil: PATCH x PATCH samples over its bounding square. */
+const PATCH = 16;
 /** Storm front: first seen this far out, m; speed, m/s; the storm sets in over its last metres. */
 const FRONT_START = 4500;
 const FRONT_SPEED = 22;
@@ -74,6 +77,12 @@ export class MarsWeather {
   private devilMesh: THREE.InstancedMesh;
   private devilParams: THREE.InstancedBufferAttribute;
   private devilU: Record<string, THREE.IUniform>;
+  /** Relief under each devil: heights above its centre (texture rows of MAX_DEVILS patches). */
+  private devilGround: THREE.DataTexture;
+  /** x, z the patch was taken at, how far the ground falls below the centre, centre height. */
+  private devilPatch: THREE.InstancedBufferAttribute;
+  private patchOf: number[] = new Array(MAX_DEVILS).fill(-1);
+  private patchNext = 0;
   private blow: THREE.InstancedMesh;
   private blowPos: Float32Array;
   private blowSeed: Float32Array;
@@ -113,19 +122,37 @@ export class MarsWeather {
       uFogDensity: { value: 0 },
       uWindDir: { value: new THREE.Vector2(1, 0) },
       uSteps: { value: 30 },
+      uGround: { value: null },
+      uCurvK: { value: 0.5 / world().radius },
     };
+    this.devilGround = new THREE.DataTexture(new Float32Array(PATCH * PATCH * MAX_DEVILS), PATCH, PATCH * MAX_DEVILS, THREE.RedFormat, THREE.FloatType);
+    this.devilU.uGround.value = this.devilGround;
     const devilMat = new THREE.ShaderMaterial({
       uniforms: this.devilU,
+      defines: { PATCH },
       vertexShader: /* glsl */ `
         attribute vec4 aP; // strength, seed, spin, wall
+        attribute vec4 aG; // relief patch: centre x, z, fall of the ground below the devil's centre, the patch's own zero
+        uniform float uCurvK;
         varying vec3 vW;
         varying vec3 vC;
-        varying vec3 vS; // r, h, base y
+        varying vec3 vS; // r, h
         varying vec4 vP;
+        flat varying vec4 vG;
+        flat varying float vI;
         void main() {
           vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
-          vW = w.xyz;
           vC = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+          // The volume reaches down to the lowest ground under it, and sinks with the planet's
+          // curvature like the terrain does.
+          w.y -= (1.0 - position.y) * aG.z;
+          vec2 dc = vC.xz - cameraPosition.xz;
+          float drop = dot(dc, dc) * uCurvK;
+          w.y -= drop;
+          vC.y -= drop;
+          vW = w.xyz;
+          vG = aG;
+          vI = float(gl_InstanceID);
           vS = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), 0.0);
           vP = aP;
           gl_Position = projectionMatrix * viewMatrix * w;
@@ -135,6 +162,10 @@ export class MarsWeather {
         varying vec3 vC;
         varying vec3 vS;
         varying vec4 vP;
+        flat varying vec4 vG;
+        flat varying float vI;
+        uniform mat4 projectionMatrix;
+        uniform highp sampler2D uGround;
         uniform vec3 uSun;
         uniform float uTime;
         uniform vec3 uLight;
@@ -154,6 +185,15 @@ export class MarsWeather {
                      mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z);
         }
         float hg(float g, float c) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
+        // Height of the ground at p, above the devil's centre.
+        float groundAt(vec2 p, float R) {
+          vec2 st = clamp((p - vG.xy) / (2.0 * R) + 0.5, 0.0, 1.0) * float(PATCH - 1);
+          ivec2 i = min(ivec2(st), ivec2(PATCH - 2));
+          vec2 f = st - vec2(i);
+          i.y += int(vI + 0.5) * PATCH;
+          return mix(mix(texelFetch(uGround, i, 0).r, texelFetch(uGround, i + ivec2(1, 0), 0).r, f.x),
+                     mix(texelFetch(uGround, i + ivec2(0, 1), 0).r, texelFetch(uGround, i + ivec2(1, 1), 0).r, f.x), f.y) + vG.w;
+        }
         // Column radius as a fraction of the bounding radius, by height fraction.
         float radiusAt(float y) {
           // Debris skirt at the foot (the inflow layer), a narrow waist, then a column
@@ -176,9 +216,9 @@ export class MarsWeather {
           if (disc <= 0.0 || a < 1e-6) discard;
           float sq = sqrt(disc);
           float t0 = max((-b - sq) / a, 0.0), t1 = (-b + sq) / a;
-          // Clip to the slab vC.y .. vC.y + H.
+          // Clip to the slab from the lowest ground to the top.
           if (abs(rd.y) > 1e-5) {
-            float ya = (vC.y - ro.y) / rd.y, yb = (vC.y + H - ro.y) / rd.y;
+            float ya = (vC.y - vG.z - ro.y) / rd.y, yb = (vC.y + H - ro.y) / rd.y;
             t0 = max(t0, min(ya, yb));
             t1 = min(t1, max(ya, yb));
           }
@@ -200,6 +240,18 @@ export class MarsWeather {
             t1 = min(t1, (-b2 + s2) / a);
             if (t1 <= t0) discard;
           }
+          // The ray ends where it meets the ground - a little below it, as the distant ground
+          // is drawn coarser than the heights used here.
+          {
+            float skin = 0.15 + 0.0015 * t0, tp = t0, fp = 1.0;
+            for (int i = 0; i <= 10; i++) {
+              float t = mix(t0, t1, float(i) / 10.0);
+              vec3 p = ro + rd * t;
+              float f = p.y + skin - vC.y - groundAt(p.xz, R);
+              if (f < 0.0) { if (i == 0) discard; t1 = mix(tp, t, fp / (fp - f)); break; }
+              tp = t; fp = f;
+            }
+          }
           // Up to 30 steps; fewer when the load watchdog asks for relief.
           const int N = 30;
           float dt = (t1 - t0) / float(uSteps);
@@ -208,17 +260,22 @@ export class MarsWeather {
           float jit = 0.2 + 0.6 * fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
           float trans = 1.0;
           vec3 col = vec3(0.0);
+          float depthSum = 0.0, depthW = 0.0;
           float phase = 0.7 * hg(0.6, dot(rd, uSun)) + 0.3;
           vec2 sunH = normalize(uSun.xz + 1e-4);
           for (int i = 0; i < N; i++) {
             if (i >= uSteps) break;
             float t = t0 + (float(i) + jit) * dt;
             vec3 p = ro + rd * t;
+            // Heights count from the ground below the point near the foot (the skirt lies on
+            // the slope), from the devil's centre higher up (the column stands upright).
             float y = (p.y - vC.y) / H;
+            float hg0 = max(p.y - vC.y - groundAt(p.xz, R) * (1.0 - smoothstep(0.02, 0.3, y)), 0.0);
+            y = hg0 / H;
             vec2 q = p.xz - vC.xz - axisAt(y, rc);
             float r = length(q) / rc;
             // Billows: the outline swells and pinches as eddies roll up along the wall.
-            vec3 bp = vec3(q / rc * 0.55, (p.y - vC.y) / rc * 0.45 - uTime * 0.35) + vP.y * 17.0;
+            vec3 bp = vec3(q / rc * 0.55, hg0 / rc * 0.45 - uTime * 0.35) + vP.y * 17.0;
             r *= 1.0 + (0.75 * (n3(bp) - 0.5) + 0.35 * (n3(bp * 2.3 + 4.0) - 0.5)) * smoothstep(0.0, 0.1, y);
             float rr = radiusAt(y);
             float wall = exp(-pow((r - rr * 0.8) / (rr * 0.35 + 0.05), 2.0));
@@ -254,7 +311,7 @@ export class MarsWeather {
             // rising): clumps and eddies, not the vertical hatching that stretched noise
             // drew when seen close.
             if (lam < 0.999) {
-              vec3 P = vec3(length(q) * vec2(cos(sw), sin(sw)), p.y - vC.y);
+              vec3 P = vec3(length(q) * vec2(cos(sw), sin(sw)), hg0);
               float tA = n3(P * 0.32 + vec3(0.0, 0.0, -uTime * 1.6) + vP.y * 7.0);
               // (An eddy finer than a few pixels, or than the march step, would only sparkle.)
               float tB = mix(n3(P * 0.85 + vec3(0.0, 0.0, -uTime * 3.0) + vP.y * 3.0), 0.5, max(smoothstep(90.0, 260.0, t), smoothstep(0.6, 1.4, dt)));
@@ -273,12 +330,18 @@ export class MarsWeather {
             vec3 c = (uLight * phase * lit + uAmb) * vec3(1.3, 0.98, 0.7);
             float a1 = 1.0 - exp(-dens * dt * 0.6);
             col += trans * a1 * c;
+            depthSum += trans * a1 * t; depthW += trans * a1;
             trans *= 1.0 - a1;
             if (trans < 0.03) break;
           }
           float alpha = 1.0 - trans;
           if (alpha < 0.004) discard;
           col /= max(alpha, 1e-3);
+          // Hidden by what stands before the middle of the dust. (The far wall of the volume,
+          // drawn here, is mostly under the ground: by its own depth the foot was cut off
+          // wherever the ground lay behind it, and the devil hung in the air.)
+          vec4 dp = projectionMatrix * viewMatrix * vec4(ro + rd * (depthSum / max(depthW, 1e-5)), 1.0);
+          gl_FragDepth = clamp(dp.z / dp.w * 0.5 + 0.5, 0.0, 1.0);
           float dist = length(vC - cameraPosition);
           float fog = 1.0 - exp(-uFogDensity * dist);
           col = mix(col, uFogColor, fog);
@@ -294,6 +357,8 @@ export class MarsWeather {
     this.devilMesh = new THREE.InstancedMesh(cyl, devilMat, MAX_DEVILS);
     this.devilParams = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEVILS * 4), 4);
     this.devilMesh.geometry.setAttribute('aP', this.devilParams);
+    this.devilPatch = new THREE.InstancedBufferAttribute(new Float32Array(MAX_DEVILS * 4), 4);
+    this.devilMesh.geometry.setAttribute('aG', this.devilPatch);
     this.devilMesh.count = 0;
     this.devilMesh.frustumCulled = false;
     this.devilMesh.renderOrder = 3;
@@ -617,13 +682,19 @@ export class MarsWeather {
       // Eases in from 4 radii to the core (the arguments were swapped before: it switched on at once).
       this.devilNear = Math.max(this.devilNear, d.s * (1 - THREE.MathUtils.smoothstep(dist, d.r * 0.5, d.r * 4)));
       if (n < MAX_DEVILS) {
-        const y = this.terrain.height(d.x, d.z) - 1;
+        const y = this.terrain.height(d.x, d.z);
+        // The relief underneath: at once for a devil new in this slot, then one slot a frame.
+        if (this.patchOf[n] !== d.id || this.patchNext === n) this.takePatch(n, d);
+        const lift = this.patchY[n] - y;
+        this.devilPatch.setXYZW(n, this.patchX[n], this.patchZ[n], Math.max(0.5, 1 - this.patchLow[n] - lift), lift);
         m4.compose(p.set(d.x, y, d.z), q, sc.set(d.r * 3.6, d.h, d.r * 3.6));
         this.devilMesh.setMatrixAt(n, m4);
         this.devilParams.setXYZW(n, d.s, d.seed, d.spin, d.bend);
         n++;
       }
     }
+    this.patchNext = n ? (this.patchNext + 1) % n : 0;
+    this.devilPatch.needsUpdate = true;
     this.devilMesh.count = n;
     this.devilMesh.instanceMatrix.needsUpdate = true;
     this.devilParams.needsUpdate = true;
@@ -710,6 +781,30 @@ export class MarsWeather {
       this.sheets.count = SHEETS;
       this.sheets.instanceMatrix.needsUpdate = true;
     } else this.sheets.count = 0;
+  }
+
+  private patchX = new Float64Array(MAX_DEVILS);
+  private patchZ = new Float64Array(MAX_DEVILS);
+  private patchY = new Float64Array(MAX_DEVILS);
+  private patchLow = new Float64Array(MAX_DEVILS);
+
+  /** Sample the ground under devil d into slot k (heights above the ground at its centre). */
+  private takePatch(k: number, d: Devil): void {
+    const out = this.devilGround.image.data as unknown as Float32Array, R = d.r * 3.6, y0 = this.terrain.height(d.x, d.z);
+    let low = 0;
+    for (let j = 0, o = k * PATCH * PATCH; j < PATCH; j++) {
+      for (let i = 0; i < PATCH; i++, o++) {
+        const h = this.terrain.height(d.x + ((i / (PATCH - 1)) * 2 - 1) * R, d.z + ((j / (PATCH - 1)) * 2 - 1) * R) - y0;
+        out[o] = h;
+        if (h < low) low = h;
+      }
+    }
+    this.patchOf[k] = d.id;
+    this.patchX[k] = d.x;
+    this.patchZ[k] = d.z;
+    this.patchY[k] = y0;
+    this.patchLow[k] = low;
+    this.devilGround.needsUpdate = true;
   }
 
   /** Devil positions for the minimap. */

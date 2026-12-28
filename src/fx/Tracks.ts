@@ -5,6 +5,7 @@ import type { Rover } from '../rover/Rover';
 import type { RoverSpec } from '../rover/specs';
 import { hash2, type TerrainData } from '../terrain/TerrainData';
 import { world } from '../world';
+import { SUN_MASK_GLSL, sunMask } from '../render/sunMask';
 
 const SEG_LEN = 0.25;
 const PER_TRACK = 3000;
@@ -116,6 +117,7 @@ export class Tracks {
         // Compacted soil in the rut is darker than the fluffy surface (both worlds).
         uFresh: { value: world().atmosphere ? 0.82 : 0.86 },
         uCurvK: { value: 0.5 / world().radius },
+        ...sunMask,
       },
       vertexShader: /* glsl */ `
         attribute vec3 aSide;
@@ -147,6 +149,7 @@ export class Tracks {
         varying float vDepth;
         varying vec3 vW;
         ${HASH2I_GLSL}
+        ${SUN_MASK_GLSL}
         float hsh(vec2 p) { return hash2i(p); }
         float vn(float x) { float i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(hsh(vec2(i, 3.0)), hsh(vec2(i + 1.0, 3.0)), f); }
         // Cross profile (in units of the local sinkage) at across-coordinate u (|u| = 1 at the wheel edge).
@@ -187,10 +190,11 @@ export class Tracks {
           L = mix(L0, L, 0.6);
           // Self-shadowing of the trough when the Sun is low: the near wall hides the floor.
           float wallShade = 1.0 - smoothstep(0.0, 1.0, -h0) * smoothstep(0.35, 0.05, uSun.y) * 0.15;
-          float f = (uAmb + L * wallShade) / (uAmb + L0);
+          float sun = sunMaskAt(vW.xz);
+          float f = (uAmb + L * wallShade * sun) / (uAmb + L0 * sun);
           // Freshly turned, compacted soil is darker than the dusted surface.
-          float fresh = mix(1.0, uFresh, clamp(-h0, 0.0, 1.0));
-          float m = f * fresh * (1.0 + 0.35 * clods(u, v));
+          float fresh = mix(1.0, uFresh, clamp(-h0, 0.0, 1.0) * smoothstep(0.0, 0.007, d));
+          float m = f * fresh * (1.0 + 0.35 * clods(u, v) * smoothstep(0.0, 0.007, d));
           // Fade the far end of the rut set and the outer berm margin.
           float fade = (1.0 - smoothstep(80.0, 160.0, length(vW - cameraPosition))) * (1.0 - smoothstep(1.3, ${BERM.toFixed(2)}, abs(u)));
           m = mix(1.0, m, fade);
@@ -231,6 +235,7 @@ export class Tracks {
     this.lastR = this.wheels.map(() => new THREE.Vector3());
     this.lastSide = this.wheels.map(() => new THREE.Vector3(1, 0, 0));
     this.lastD = this.wheels.map(() => 0);
+    this.run = this.wheels.map(() => 0);
     this.lastV = this.wheels.map(() => 0);
     this.rim = this.wheels.map(() => 0);
     const old = this.mat.uniforms.uTread.value as THREE.Texture;
@@ -258,6 +263,9 @@ export class Tracks {
     return THREE.MathUtils.clamp(zs * (1 + 1.6 * Math.min(1, Math.abs(slip))), 0.001, 0.09);
   }
 
+  /** Length of the present rut under each wheel, m. */
+  private run: number[] = [];
+
   update(rover: Rover, dt = 1 / 60): void {
     const fwd = rover.forwardVector(new THREE.Vector3());
     for (let t = 0; t < this.wheels.length; t++) {
@@ -273,17 +281,20 @@ export class Tracks {
       const prev = this.last[t];
       const speed = Math.abs(rover.speed) + 1e-3;
       const slip = (Math.abs(rover.wheelRimSpeed[w]) - Math.abs(rover.speed)) / Math.max(speed, Math.abs(rover.wheelRimSpeed[w]), 0.05);
-      const d = this.sinkage(rover.wheelLoad[w], c.x, c.z, slip);
+      // (A rut begins and ends shallow, not with a straight cut across.)
+      const d = this.sinkage(rover.wheelLoad[w], c.x, c.z, slip) * Math.min(1, this.run[t] / 2.2);
       const pitch = this.treadPitch();
       if (!prev) {
         this.last[t] = p;
         this.edges(p, fwd, this.lastL[t], this.lastR[t], this.lastSide[t]);
-        this.lastD[t] = d;
+        this.run[t] = 0;
+        this.lastD[t] = 1e-5;
         this.lastV[t] = this.rim[t] / pitch;
         continue;
       }
       const dist = Math.hypot(p.x - prev.x, p.z - prev.z);
       if (dist < this.segLen) continue;
+      this.run[t] += dist;
       if (dist > 3) {
         this.last[t] = p;
         this.edges(p, fwd, this.lastL[t], this.lastR[t], this.lastSide[t]);

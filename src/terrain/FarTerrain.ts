@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shadowMix } from '../render/ShadowBaker';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
 import { MARS_SOIL_GLSL } from '../render/marsSoil';
 import type { TerrainData } from './TerrainData';
@@ -102,7 +103,7 @@ export class FarTerrain {
     const mat = makeLunar(new THREE.MeshLambertMaterial({ color: mars ? 0xffffff : 0x989690, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 }), 'far', (shader) => {
       u.uFarShadow.value = u.uFarShadow.value ?? farShadow ?? null;
       Object.assign(shader.uniforms, this.pano, {
-        uFarShadow: u.uFarShadow, uNearR: u.uNearR, uHasShadow: { value: farShadow ? 1 : 0 }, uFarAlb: { value: farAlbedo ?? null },
+        uFarShadow: u.uFarShadow, uShadowMix: shadowMix, uNearR: u.uNearR, uHasShadow: { value: farShadow ? 1 : 0 }, uFarAlb: { value: farAlbedo ?? null },
         uOrtho: { value: ortho ?? null }, uMapSize: { value: new THREE.Vector2(terrain.meta.sizeX, terrain.meta.sizeZ) }, uFarK: u.uFarK,
       });
       shader.defines = { ...(shader.defines ?? {}), FAR_ALB: farAlbedo ? 1 : 0, ORTHO: ortho && !mars ? 1 : 0, PANO: panorama ? 1 : 0, FAR_DUST: mars && ortho && !farAlbedo ? 1 : 0 };
@@ -116,6 +117,7 @@ varying vec3 vWP;
 varying vec2 vFarUv;
 varying vec3 vWN;
 uniform sampler2D uFarShadow;
+uniform float uShadowMix;
 uniform sampler2D uFarAlb;
 uniform float uFarK;
 uniform float uHasShadow;
@@ -258,7 +260,7 @@ vec2 fgrad = nA.yz * 0.0016 * 120.0 + nB.yz * 0.011 * 25.0;
   diffuseColor.rgb *= 1.0 + 0.22 * steep * smoothstep(0.55, 0.8, fr.x) + 0.06 * (h1.x - 0.5);
 }
 #endif
-float farSun = uHasShadow > 0.5 ? smoothstep(0.02, 0.98, texture2D(uFarShadow, vFarUv).r) : 1.0;
+float farSun = uHasShadow > 0.5 ? smoothstep(0.02, 0.98, mix(texture2D(uFarShadow, vFarUv).r, texture2D(uFarShadow, vFarUv).g, uShadowMix)) : 1.0;
 #if PANO > 0
 if (onRing) farSun = 1.0;
 #endif`)

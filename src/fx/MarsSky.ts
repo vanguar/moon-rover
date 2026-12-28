@@ -5,18 +5,27 @@ import { azElToDir } from './Sky';
 /**
  * Martian daytime sky. Suspended dust (≈1.5 µm, optical depth τ ≈ 0.5–0.9 in
  * clear weather) absorbs blue and scatters strongly forward: the sky is
- * butterscotch, brighter and hazier toward the horizon, and around the Sun the
- * forward-scattered light is bluish — most visibly at sunset. In a dust storm
+ * a pale pinkish tan, brighter and hazier toward the horizon, and around the Sun the
+ * forward-scattered light is bluish — most visibly at sunset, when the rest greys. In a dust storm
  * (τ 3–8) the sky goes dark brown, the Sun fades to a dim disc and then vanishes,
  * and the light becomes diffuse.
  *
  * The same model (in JS) gives the aerial-perspective colour for the fog and the
  * colours of the sky and ground fill lights.
  */
-/** Overhead, at the horizon, and how fast one turns into the other (linear RGB). Calibrated
- * on Perseverance natural-colour frames (PIA24264, PIA24802, PIA25217): a pale, dusty tan
- * low down (R/G ~1.15, G/B ~1.27), deeper brown above - not an even mustard. */
-const ZEN = [0.26, 0.163, 0.093], HOR = [0.74, 0.45, 0.25], AIR = 0.25;
+/**
+ * Overhead and at the horizon (linear RGB), by day and with a low Sun, the wide glow round
+ * the Sun for both, and how fast the zenith turns into the horizon. Measured on rover
+ * pictures: by day a pale pinkish tan (Curiosity, PIA23240: sRGB 243 199 172 near the
+ * Sun's side, 183 146 120 away from it; Perseverance, PIA24802: 214 181 136); at sunset the
+ * dust goes greyish mauve and the light round the Sun blue-white over tens of degrees
+ * (Spirit, PIA07997: 126 111 108 aside, 172 167 168 nearer; Curiosity, PIA19400: 170 182 196).
+ */
+const ZEN = [0.25, 0.166, 0.118], HOR = [0.71, 0.5, 0.375], AIR = 0.25;
+const ZEN_LOW = [0.235, 0.18, 0.165], HOR_LOW = [0.52, 0.405, 0.365];
+const GLOW = [0.405, 0.278, 0.19], GLOW_LOW = [0.33, 0.34, 0.39];
+/** Sine of the Sun's height where the evening colours begin and where they are complete. */
+const LOW0 = 0.42, LOW1 = -0.02;
 const vec = (c: number[]) => `vec3(${c.join(', ')})`;
 
 const SKY_GLSL = /* glsl */ `
@@ -36,13 +45,14 @@ vec3 marsSky(vec3 d) {
   day *= exp(-max(uTau - 0.6, 0.0) * 0.28);
   // Path length through the dusty layer: brighter, lighter toward the horizon.
   float air = 1.0 / (el + 0.1);
-  vec3 col = mix(${vec(ZEN)}, ${vec(HOR)}, 1.0 - exp(-air * ${AIR}));
+  float low = 1.0 - smoothstep(${LOW1}, ${LOW0}, sunEl);
+  vec3 col = mix(mix(${vec(ZEN)}, ${vec(ZEN_LOW)}, low), mix(${vec(HOR)}, ${vec(HOR_LOW)}, low), 1.0 - exp(-air * ${AIR}));
   // Forward-scattering aureole: blue core near the Sun, warm wide glow.
-  float blueCore = exp(-ang / mix(0.11, 0.3, storm)) * (1.0 - storm * 0.8);
+  float blueCore = exp(-ang / mix(mix(0.11, 0.24, low), 0.3, storm)) * (1.0 - storm * 0.8);
   float glow = exp(-ang / mix(0.55, 1.2, storm));
   vec3 blue = vec3(0.42, 0.56, 0.86);
-  col += blue * blueCore * (0.9 + 1.4 * smoothstep(0.35, 0.0, sunEl));
-  col += vec3(0.9, 0.58, 0.33) * glow * 0.45;
+  col += blue * blueCore * (0.9 + 0.7 * low);
+  col += mix(${vec(GLOW)}, ${vec(GLOW_LOW)}, low) * glow;
   // Antisolar side slightly darker; storms flatten everything into brown murk.
   col *= 0.85 + 0.15 * (mu * 0.5 + 0.5);
   col = mix(col, vec3(0.30, 0.19, 0.12) * (0.8 + 0.4 * glow), storm);
@@ -150,13 +160,14 @@ export class MarsSky {
     const k = 1 - Math.exp(-air * AIR);
     // Same colours as the shader (ZEN, HOR, glow).
     const lerp = (a: number, c: number, t: number) => a + (c - a) * t;
-    let [r, g, b] = ZEN.map((z, i) => lerp(z, HOR[i], k));
-    const blueCore = Math.exp(-ang / lerp(0.11, 0.3, storm)) * (1 - storm * 0.8);
+    const low = 1 - ss(LOW1, LOW0, s.y);
+    let [r, g, b] = ZEN.map((z, i) => lerp(lerp(z, ZEN_LOW[i], low), lerp(HOR[i], HOR_LOW[i], low), k));
+    const blueCore = Math.exp(-ang / lerp(lerp(0.11, 0.24, low), 0.3, storm)) * (1 - storm * 0.8);
     const glow = Math.exp(-ang / lerp(0.55, 1.2, storm));
-    const bc = 0.9 + 1.4 * ss(0.35, 0, s.y);
-    r += 0.42 * blueCore * bc + 0.9 * glow * 0.45;
-    g += 0.56 * blueCore * bc + 0.58 * glow * 0.45;
-    b += 0.86 * blueCore * bc + 0.33 * glow * 0.45;
+    const bc = 0.9 + 0.7 * low;
+    r += 0.42 * blueCore * bc + lerp(GLOW[0], GLOW_LOW[0], low) * glow;
+    g += 0.56 * blueCore * bc + lerp(GLOW[1], GLOW_LOW[1], low) * glow;
+    b += 0.86 * blueCore * bc + lerp(GLOW[2], GLOW_LOW[2], low) * glow;
     const side = 0.85 + 0.15 * (mu * 0.5 + 0.5);
     r *= side; g *= side; b *= side;
     const m = 0.8 + 0.4 * glow;
