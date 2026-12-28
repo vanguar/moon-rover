@@ -79,7 +79,7 @@ const ru: Dict = {
     'Реальный рельеф у подножия горы Шарп в кратере Гейл, где работает Curiosity: глинистая ложбина Glen Torridon и слоистые холмы сульфатного слоя - страницы истории высыхания Марса (DTM HiRISE 1 м, снимок 25 см). На горизонте склоны горы Шарп высотой 5 км.',
   chipCoords_gale: '4.75°S 137.41°E',
   chipDtm_gale: 'DTM 1 м · 5×5 км',
-  chipEpoch_gale: '15:00 LTST',
+  chipEpoch_gale: '10:00 LTST',
   credit_gale:
     'Данные: USGS / NASA / JPL-Caltech - объединённая модель рельефа Гейла 1 м (HiRISE, CTX, HRSC на MOLA; Calef, Parker) и цветная мозаика HiRISE (University of Arizona); рельеф вокруг: HRSC + MOLA.',
   'mission-gale_title': 'К слоям горы Шарп',
@@ -131,9 +131,9 @@ const ru: Dict = {
     'Реальный рельеф склона вулкана Павлина (Pavonis Mons) на высоте 5,4 км: конический провал ~190 м с отверстием ~30 м в пустоту под ним - «окно» в подземную полость глубиной не меньше 90 м (HiRISE DTM 1 м, снимок 25 см). Вокруг - гладкий пыльный покров Тарсиса.',
   chipCoords_pavonis: '3.75°N 248.49°E',
   chipDtm_pavonis: 'DTM 1 м · 3,3×3,3 км',
-  chipEpoch_pavonis: '15:00 LTST',
-  chipSun_pavonis: 'Солнце 248° / 42°',
-  chipSun_gale: 'Солнце 240° / 42°',
+  chipEpoch_pavonis: '10:00 LTST',
+  chipSun_pavonis: 'Солнце 121° / 56°',
+  chipSun_gale: 'Солнце 129° / 55°',
   credit_pavonis:
     'Данные: NASA / JPL-Caltech / University of Arizona - HiRISE DTM DTEEC_023531_1840_023953_1840 и снимок ESP_023531_1840; рельеф вулкана: HRSC + MOLA (ESA / DLR / FU Berlin, NASA, USGS).',
   'mission-pavonis_title': 'Окно в лавовую трубу',
@@ -329,8 +329,8 @@ const uk: Dict = {
   lead_pavonis:
     'Реальний рельєф схилу вулкана Павича (Pavonis Mons) на висоті 5,4 км: конічний провал ~190 м з отвором ~30 м у порожнину під ним - «вікно» в підземну порожнину глибиною щонайменше 90 м (HiRISE DTM 1 м, знімок 25 см).',
   chipDtm_pavonis: 'DTM 1 м · 3,3×3,3 км',
-  chipSun_pavonis: 'Сонце 248° / 42°',
-  chipSun_gale: 'Сонце 240° / 42°',
+  chipSun_pavonis: 'Сонце 121° / 56°',
+  chipSun_gale: 'Сонце 129° / 55°',
   'mission-pavonis_title': 'Вікно в лавову трубу',
   'mission-pavonis_intro':
     'Схил вулкана Павича. Колись тут під застиглою кіркою текла лава; труба спорожніла, її склепіння обвалилося, і ґрунт осипався всередину. Під’їдьте до краю вирви й сфотографуйте її. Схили вирви - під кутом природного укосу: у неї не з’їхати.',
@@ -476,7 +476,7 @@ const en: Dict = {
     'Real terrain at the foot of Mount Sharp in Gale crater, where Curiosity works: the clay-bearing trough of Glen Torridon and the layered buttes of the sulfate unit - pages of the story of Mars drying out (HiRISE DTM 1 m, image 25 cm). On the horizon, the 5 km slopes of Mount Sharp.',
   chipCoords_gale: '4.75°S 137.41°E',
   chipDtm_gale: 'DTM 1 m · 5×5 km',
-  chipEpoch_gale: '15:00 LTST',
+  chipEpoch_gale: '10:00 LTST',
   credit_gale:
     'Data: USGS / NASA / JPL-Caltech - Gale merged DEM 1 m (HiRISE, CTX, HRSC on MOLA; Calef, Parker) and the HiRISE colour mosaic (University of Arizona); surroundings: HRSC + MOLA.',
   'mission-gale_title': 'To the layers of Mount Sharp',
@@ -528,9 +528,9 @@ const en: Dict = {
     'Real terrain of the flank of Pavonis Mons, 5.4 km up: a conical collapse ~190 m across with a ~30 m opening into a void below - a skylight into a cavity at least 90 m deep (HiRISE DTM 1 m, image 25 cm). Around it, the smooth dust mantle of Tharsis.',
   chipCoords_pavonis: '3.75°N 248.49°E',
   chipDtm_pavonis: 'DTM 1 m · 3.3×3.3 km',
-  chipEpoch_pavonis: '15:00 LTST',
-  chipSun_pavonis: 'Sun 248° / 42°',
-  chipSun_gale: 'Sun 240° / 42°',
+  chipEpoch_pavonis: '10:00 LTST',
+  chipSun_pavonis: 'Sun 121° / 56°',
+  chipSun_gale: 'Sun 129° / 55°',
   credit_pavonis:
     'Data: NASA / JPL-Caltech / University of Arizona - HiRISE DTM DTEEC_023531_1840_023953_1840 and image ESP_023531_1840; volcano terrain: HRSC + MOLA (ESA / DLR / FU Berlin, NASA, USGS).',
   'mission-pavonis_title': 'A window into a lava tube',

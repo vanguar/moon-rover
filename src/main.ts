@@ -322,6 +322,7 @@ async function boot(): Promise<void> {
   // and the photographic Milky Way start only now, so they do not share the bandwidth
   // with the essential data, and are attached when they arrive (title screen or later).
   const orthoHi = loadTexture(dataUrl(`${D}ortho_hi.webp`), 'late', false).catch(() => undefined);
+  const groundPhoto = moon ? null : loadTexture(dataUrl(`${C}ground.webp`), 'late', false).catch(() => undefined);
   const milkyWay = loadTexture(dataUrl(moon ? `${C}milkyway.jpg` : `${BASE}data/milkyway.jpg`), 'late', true).catch(() => undefined);
   await models;
   loadStage('loadPhysics', 0.85);
@@ -334,6 +335,7 @@ async function boot(): Promise<void> {
   const spec = list.find((r) => r.id === settings.rover[W.id]) ?? list[0];
   const game = new Game($('#app'), terrain, physics, ortho, baked, makeQuality(level), settings.quality === 'auto', { stars, constellations, farShadow, farAlbedo, rockPhoto, starsIcrf }, spec, settings.weather);
   void orthoHi.then((tex) => tex && game.setOrthoHi(tex));
+  void groundPhoto?.then((tex) => tex && game.setGroundPhoto(tex));
   void milkyWay?.then((tex) => tex && game.setMilkyWay(tex));
   (window as unknown as { game: Game; ROVERS_: unknown }).game = game;
   (window as unknown as { ROVERS_: unknown }).ROVERS_ = ROVERS;
@@ -526,7 +528,7 @@ function setupMenu(game: Game): void {
   showSection('garage');
   // Mars: start at a chosen part of the sol (the clock then runs on).
   const daytimeSel = $<HTMLSelectElement>('#daytime');
-  daytimeSel.value = '15';
+  daytimeSel.value = '10';
   daytimeSel.addEventListener('change', () => {
     if (daytimeSel.value === 'eclipse') game.showPhobosTransit();
     else game.setMarsLtst(Number(daytimeSel.value));

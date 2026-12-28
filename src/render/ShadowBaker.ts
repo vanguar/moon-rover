@@ -197,9 +197,11 @@ export class ShadowBaker {
       if (!rt) continue;
       const h = rt.height / BANDS;
       this.mat.uniforms.uFarPass.value = farPass;
-      r.setRenderTarget(rt);
+      // Before binding: setRenderTarget copies the scissor. Set after it, each call drew the
+      // previous band, and a time jump (bakeAll) left the old Sun's shadows in all but one.
       rt.scissor.set(0, Math.floor(this.band * h), rt.width, Math.ceil(h * n) + 1);
       rt.viewport.set(0, 0, rt.width, rt.height);
+      r.setRenderTarget(rt);
       r.render(this.scene, this.cam);
     }
     r.setRenderTarget(prevRt);

@@ -5,6 +5,7 @@ import type RAPIER from '@dimforge/rapier3d';
 import type { QualitySettings } from '../config';
 import type { Physics } from '../physics/Physics';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
+import { markRange } from '../render/upload';
 import { hash2, mulberry32, type TerrainData } from './TerrainData';
 import { site as currentSite } from '../world';
 
@@ -26,6 +27,7 @@ const BOULDER_P_PAVE = 0.05;
 const BOULDER_P_MAX = BOULDER_P0 + BOULDER_P_SLOPE + BOULDER_P_PAVE;
 /** Gravel layer (5–30 cm) in the 3 × 3 cells around the rover, per m² (Moon / Mars). */
 const GRAVEL = { moon: 0.12, mars: 0.4 };
+const GRAVEL_CAP = Math.ceil((9 * CELL * CELL * GRAVEL.mars * 1.2) / VARIANTS) + 32;
 
 interface Rock {
   x: number; y: number; z: number;
@@ -35,6 +37,23 @@ interface Rock {
   albedo: number;
   outcrop?: boolean;
 }
+
+/** The stones of one cell, laid out once: their instance matrices and colours ready to copy. */
+interface Stones {
+  rocks: Rock[];
+  mat: Float32Array;
+  col: Float32Array;
+}
+interface Cell {
+  cobbles: Stones;
+  /** Sown only close to the rover. */
+  gravel?: Stones;
+}
+/** A stone this small on screen (radius / distance, ~7 px) is drawn with the coarse shape. */
+const COARSE = 0.008;
+/** The instances are chosen anew every so many metres. */
+const REGATHER = 6;
+const cellId = (x: number, z: number) => (x + 32768) * 65536 + z + 32768;
 
 /** Seeded 3D value noise + fbm (for rock shapes). */
 function noise3(seed: number): (x: number, y: number, z: number) => number {
@@ -447,10 +466,12 @@ export class Rocks {
   /** Outcrop shapes: the Moon's bedded slab; on Mars several bedrock plates. */
   private outcropMeshes: THREE.InstancedMesh[] = [];
   private boulders: Rock[] = [];
-  private boulderGrid = new Map<string, number[]>();
+  /** Matrix (16) and colour (3) of each boulder, filled at its first use. */
+  private boulderData: (Float32Array | undefined)[] = [];
+  private boulderGrid = new Map<number, number[]>();
   private cellKey = '';
   private boulderKey = '';
-  private colliders = new Map<string, RAPIER.Collider[]>();
+  private colliders = new Map<number, { small: boolean; list: RAPIER.Collider[] }>();
   private boulderColliders = new Map<number, RAPIER.Collider>();
   private rockSize = new Map<number, number>();
   private q: QualitySettings;
@@ -458,6 +479,8 @@ export class Rocks {
   private abundance: number;
   private mars: boolean;
   private gravelMeshes: THREE.InstancedMesh[] = [];
+  /** Cobbles and gravel too far off to show their shape: a quarter of the triangles. */
+  private coarseMeshes: THREE.InstancedMesh[] = [];
   /** Where layered ledges crop out (for checks). */
   readonly ledgeSpots: { x: number; z: number }[] = [];
   /** A skylight (Pavonis): centre, radius with margin, rim height - no rocks hang over it. */
@@ -725,13 +748,14 @@ float rockH(vec3 p, vec3 w) {
       this.cobbleShapes.push([shape(1), shape(2), shape(3)]);
       const m = new THREE.InstancedMesh(this.cobbleShapes[v][quality.rockDetail - 1], mat, this.capacity());
       this.prep(m);
-      this.limitShadow(m, v);
+      this.limitShadow(m, () => this.casters[v]);
       this.meshes.push(m);
       // Gravel: the same shapes (a few cm on screen), coarser on the lower levels.
-      const gm = new THREE.InstancedMesh(this.cobbleShapes[v][quality.gravelDetail - 1], mat, Math.ceil((9 * CELL * CELL * GRAVEL.mars * 1.2) / VARIANTS) + 32);
+      const gm = new THREE.InstancedMesh(this.cobbleShapes[v][quality.gravelDetail - 1], mat, GRAVEL_CAP);
       this.prep(gm);
       gm.castShadow = false;
       this.gravelMeshes.push(gm);
+      this.coarseMeshes.push(this.coarseMesh(v, mat));
     }
     for (let v = 0; v < BOULDER_VARIANTS; v++) {
       // Two rounded and two angular boulder shapes.
@@ -833,21 +857,28 @@ float rockH(vec3 p, vec3 w) {
   private cobbleShapes: THREE.BufferGeometry[][] = [];
   /** How many of each cobble mesh's instances (nearest first) cast real-time shadows. */
   private casters = new Array<number>(VARIANTS).fill(0);
+  private coarseCasters = new Array<number>(VARIANTS).fill(0);
 
   /** Draw only the near instances into the shadow map (instanced meshes are not culled). */
-  private limitShadow(m: THREE.InstancedMesh, v: number): void {
+  private limitShadow(m: THREE.InstancedMesh, casters: () => number): void {
     let all = 0;
     m.onBeforeShadow = () => {
       all = m.count;
-      m.count = Math.min(all, this.casters[v]);
+      m.count = Math.min(all, casters());
     };
     m.onAfterShadow = () => {
       m.count = all;
     };
   }
 
+  private coarseMesh(v: number, mat: THREE.Material | THREE.Material[]): THREE.InstancedMesh {
+    const m = new THREE.InstancedMesh(this.cobbleShapes[v][0], mat, this.capacity() + GRAVEL_CAP);
+    this.prep(m);
+    this.limitShadow(m, () => this.coarseCasters[v]);
+    return m;
+  }
+
   private capacity(): number {
-    // + the gravel layer of the 3 × 3 cells around the rover.
     return Math.ceil(this.q.maxRocks / VARIANTS) + 64;
   }
 
@@ -862,15 +893,19 @@ float rockH(vec3 p, vec3 w) {
 
   setQuality(q: QualitySettings): void {
     this.q = q;
-    this.surfCells.clear(); // cobble density depends on the quality
+    this.cells.clear(); // cobble density depends on the quality
     for (let v = 0; v < VARIANTS; v++) {
       const old = this.meshes[v];
       const m = new THREE.InstancedMesh(this.cobbleShapes[v][q.rockDetail - 1], old.material, this.capacity());
       this.group.remove(old);
       old.dispose();
       this.prep(m);
-      this.limitShadow(m, v);
+      this.limitShadow(m, () => this.casters[v]);
       this.meshes[v] = m;
+      const coarse = this.coarseMeshes[v];
+      this.coarseMeshes[v] = this.coarseMesh(v, coarse.material);
+      this.group.remove(coarse);
+      coarse.dispose();
       this.gravelMeshes[v].geometry = this.cobbleShapes[v][q.gravelDetail - 1];
     }
     this.cellKey = '';
@@ -910,7 +945,15 @@ float rockH(vec3 p, vec3 w) {
         // Mars: the bedrock pavement (material map) is strewn with blocks and low ledges
         // of the Máaz lava flows; the sand between them has few.
         const mat = t.materialAt(x, z);
-        const p = BOULDER_P0 + BOULDER_P_SLOPE * THREE.MathUtils.smoothstep(slopeDeg, 10, 30) + BOULDER_P_PAVE * mat;
+        let p = BOULDER_P0 + BOULDER_P_SLOPE * THREE.MathUtils.smoothstep(slopeDeg, 10, 30) + BOULDER_P_PAVE * mat;
+        // Mars: talus - blocks that broke off a scarp and rolled out onto the flat at its foot
+        // (the apron round Kodiak, PIA24802), thinning out over some 30 m.
+        if (this.mars && slopeDeg < 16 && h > p) {
+          const y = t.height(x, z);
+          let rise = 0;
+          for (let k = 0; k < 6; k++) rise = Math.max(rise, t.height(x + Math.cos(k * 1.047) * 26, z + Math.sin(k * 1.047) * 26) - y);
+          p += (BOULDER_P_MAX - p) * THREE.MathUtils.smoothstep(rise, 7, 14) * 0.8;
+        }
         if (h > p) continue;
         const rnd = mulberry32(Math.floor(hash2(i, j, 4242) * 4294967296));
         const px = x + (rnd() - 0.5) * BOULDER_GRID, pz = z + (rnd() - 0.5) * BOULDER_GRID;
@@ -926,6 +969,17 @@ float rockH(vec3 p, vec3 w) {
             if (rnd() < 0.6) this.placePlateRow(px + (this.tmpN[0] / dn) * 2.8, pz + (this.tmpN[2] / dn) * 2.8, rnd, strike + (rnd() - 0.5) * 0.25, 0.55 + rnd() * 0.2, 1.9);
             continue;
           }
+        }
+        // Mars, a steep face: the beds of the delta crop out in ledges along the contour, one
+        // above another (Kodiak and the scarp, PIA24802, PIA24813).
+        if (outcrop && this.mars && slopeDeg > 24) {
+          t.normal(px, pz, nB, 8);
+          const strike = Math.atan2(nB[0], -nB[2]), dn = Math.hypot(nB[0], nB[2]) || 1, beds = 1 + Math.floor(rnd() * 3);
+          for (let k = 0; k < beds; k++) {
+            const o = k * (2.2 + rnd() * 1.6);
+            this.placePlateRow(px + (nB[0] / dn) * o, pz + (nB[2] / dn) * o, rnd, strike + (rnd() - 0.5) * 0.3, 0.72 + rnd() * 0.3, 0.8 + rnd() * 0.8);
+          }
+          continue;
         }
         // Mars bedrock on flat ground: a row of low plates along the strike (Rochette ridge).
         if (outcrop && this.mars && slopeDeg <= 24) {
@@ -948,10 +1002,19 @@ float rockH(vec3 p, vec3 w) {
           if (r > 6) r = 6;
           sx = r * (0.8 + rnd() * 0.4); sy = r * (0.55 + rnd() * 0.4); sz = r * (0.8 + rnd() * 0.4);
           q.setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.8, rnd() * 6.28, (rnd() - 0.5) * 0.8));
+          // Mars: now and then a slab stands on edge, its beds steep (as at Rocky Top, PIA25658).
+          if (this.mars && rnd() < 0.16) {
+            q.setFromEuler(new THREE.Euler(0.7 + rnd() * 0.7, rnd() * 6.28, (rnd() - 0.5) * 0.4, 'YXZ'));
+            sy *= 0.75;
+          }
         }
         // Partially buried; large blocks sink deeper into the regolith.
         const y = t.height(px, pz) - sy * (outcrop ? 0.45 : 0.3);
-        this.addBoulder({ x: px, y, z: pz, r, sx, sy, sz, q, v: Math.floor(rnd() * BOULDER_VARIANTS), albedo: outcrop ? (this.mars ? 0.75 : 0.5) + rnd() * 0.2 : 0.85 + rnd() * 0.4, outcrop });
+        // (The bedded shapes, v 2-3, have beds a few centimetres thick: blown up past ~2 m they
+        // are plain facets. The biggest blocks take the massive shapes.)
+        let v = Math.floor(rnd() * BOULDER_VARIANTS);
+        if (this.mars && r > 1.9) v %= 2;
+        this.addBoulder({ x: px, y, z: pz, r, sx, sy, sz, q, v, albedo: outcrop ? (this.mars ? 0.75 : 0.5) + rnd() * 0.2 : 0.85 + rnd() * 0.4, outcrop });
       }
     }
   }
@@ -1029,9 +1092,29 @@ float rockH(vec3 p, vec3 w) {
     return !!h && Math.hypot(x - h.x, z - h.z) < h.r && y < h.rimY + 1.5;
   }
 
+  /**
+   * A rock's colour. Mars: two rocks lie side by side (PIA24802, PIA24833, PIA25175) - dark,
+   * bluish-grey basalt washed or thrown in, and pale tan plates of the local bed; which
+   * prevails changes over tens of metres, single strangers are found everywhere. The Moon:
+   * one grey.
+   */
+  private colour(r: Rock, out: THREE.Color): THREE.Color {
+    if (!this.mars) return out.setScalar(r.albedo);
+    const ix = Math.round(r.x * 50), iz = Math.round(r.z * 50);
+    const field = 0.5 + 0.28 * Math.sin(r.x * 0.031 + 1.3 * Math.sin(r.z * 0.017)) + 0.22 * Math.sin(r.z * 0.043 + 2.1 * Math.sin(r.x * 0.011 + 2));
+    const pick = hash2(ix, iz, 5151) * 0.75 + field * 0.5 - (r.outcrop ? 0.25 : 0);
+    const a = r.albedo;
+    if (pick > 0.74) {
+      const k = 0.62 + 0.2 * hash2(ix, iz, 77);
+      return out.setRGB(a * k * 0.93, a * k * 1.04, a * k * 1.2);
+    }
+    if (pick < 0.22) return out.setRGB(a * 1.12, a * 1.08, a * 1.02);
+    return out.setScalar(a);
+  }
+
   private addBoulder(b: Rock): void {
     if (this.overHole(b.x, b.z, b.y)) return;
-    const key = `${Math.floor(b.x / BOULDER_CELL)},${Math.floor(b.z / BOULDER_CELL)}`;
+    const key = cellId(Math.floor(b.x / BOULDER_CELL), Math.floor(b.z / BOULDER_CELL));
     if (!this.boulderGrid.has(key)) this.boulderGrid.set(key, []);
     this.boulderGrid.get(key)!.push(this.boulders.length);
     this.boulders.push(b);
@@ -1162,80 +1245,143 @@ float rockH(vec3 p, vec3 w) {
     return out;
   }
 
-  update(pos: THREE.Vector3): void {
+  private cells = new Map<number, Cell>();
+  /** Cells of the view, nearest first: x, z, squared distance in cells. */
+  private order: [number, number, number][] = [];
+  /** How many of `order` are ready (sown, with colliders where needed). */
+  private ready = 0;
+  private gatherAt = new THREE.Vector2(Infinity, Infinity);
+
+  private lay(rocks: Rock[]): Stones {
+    const mat = new Float32Array(rocks.length * 16), col = new Float32Array(rocks.length * 3);
+    const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), s = new THREE.Vector3(), c = new THREE.Color();
+    rocks.forEach((r, i) => {
+      m4.compose(p.set(r.x, r.y, r.z), r.q, s.set(r.sx, r.sy, r.sz)).toArray(mat, i * 16);
+      this.colour(r, c).toArray(col, i * 3);
+    });
+    return { rocks, mat, col };
+  }
+
+  private cell(cx: number, cz: number): Cell {
+    const k = cellId(cx, cz);
+    let c = this.cells.get(k);
+    if (!c) this.cells.set(k, (c = { cobbles: this.lay(this.cellRocks(cx, cz)) }));
+    return c;
+  }
+
+  private gravelOf(cx: number, cz: number): Stones {
+    const c = this.cell(cx, cz);
+    return (c.gravel ??= this.lay(this.cellGravel(cx, cz)));
+  }
+
+  /** Colliders of a cell: near the rover the small cobbles too. */
+  private collide(cx: number, cz: number, small: boolean): void {
+    const k = cellId(cx, cz), old = this.colliders.get(k);
+    if (old?.small === small) return;
+    const min = small ? COLLIDER_SMALL : COLLIDER_BIG;
+    this.colliders.set(k, { small, list: this.cell(cx, cz).cobbles.rocks.filter((r) => r.r >= min).map((r) => this.makeCollider(r)) });
+    old?.list.forEach((c) => this.removeCollider(c));
+  }
+
+  /**
+   * Rocks around `pos`. The nine cells around it are complete on return; the rest are sown
+   * nearest first for at most `budget` ms a call, one ring ahead of the view, so that
+   * crossing into a new cell costs no more than any other frame.
+   */
+  update(pos: THREE.Vector3, budget = Infinity): void {
     this.updateBoulders(pos);
     const cx = Math.floor(pos.x / CELL), cz = Math.floor(pos.z / CELL);
     const key = `${cx},${cz}`;
-    if (key === this.cellKey) return;
-    this.cellKey = key;
-
-    const rad = Math.ceil(this.q.rockRadius / CELL);
-    const counts = new Array(VARIANTS).fill(0);
-    this.casters.fill(0);
-    const gCounts = new Array(VARIANTS).fill(0);
-    const cap = this.meshes[0].instanceMatrix.count;
-    const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
-    const keep = new Set<string>();
-    const cRad = Math.ceil(COLLIDER_RADIUS / CELL);
-    const cells: [number, number, number][] = [];
-    for (let dz = -rad; dz <= rad; dz++)
-      for (let dx = -rad; dx <= rad; dx++) {
-        const d2 = dx * dx + dz * dz;
-        if (d2 <= rad * rad) cells.push([cx + dx, cz + dz, d2]);
-      }
-    cells.sort((a, b) => a[2] - b[2]);
-    for (const [ix, iz, d2] of cells) {
-      const near1 = Math.abs(ix - cx) <= 1 && Math.abs(iz - cz) <= 1;
-      const rocks = this.cellRocks(ix, iz);
-      if (near1) {
-        for (const r of this.cellGravel(ix, iz)) {
-          const gm = this.gravelMeshes[r.v];
-          const c = gCounts[r.v];
-          if (c >= gm.instanceMatrix.count) continue;
-          m4.compose(p.set(r.x, r.y, r.z), r.q, s.set(r.sx, r.sy, r.sz));
-          gm.setMatrixAt(c, m4);
-          gm.setColorAt(c, col.setScalar(r.albedo));
-          gCounts[r.v] = c + 1;
+    const rad = Math.ceil(this.q.rockRadius / CELL), cRad = Math.ceil(COLLIDER_RADIUS / CELL);
+    let changed = key !== this.cellKey;
+    if (changed) {
+      this.cellKey = key;
+      this.order = [];
+      for (let dz = -rad - 1; dz <= rad + 1; dz++)
+        for (let dx = -rad - 1; dx <= rad + 1; dx++) {
+          const d2 = dx * dx + dz * dz;
+          if (d2 <= (rad + 1) * (rad + 1)) this.order.push([cx + dx, cz + dz, d2]);
         }
-      }
-      const far = Math.sqrt(d2) * CELL;
-      const casts = far <= this.q.rockShadowRange;
-      for (const r of rocks) {
-        if (r.r < far * this.q.rockMinAngle) continue;
-        const c = counts[r.v];
-        if (c >= cap) continue;
-        m4.compose(p.set(r.x, r.y, r.z), r.q, s.set(r.sx, r.sy, r.sz));
-        this.meshes[r.v].setMatrixAt(c, m4);
-        this.meshes[r.v].setColorAt(c, col.setScalar(r.albedo));
-        counts[r.v] = c + 1;
-        if (casts) this.casters[r.v] = c + 1;
-      }
-      const adj = Math.abs(ix - cx) <= 1 && Math.abs(iz - cz) <= 1;
-      if (Math.abs(ix - cx) <= cRad && Math.abs(iz - cz) <= cRad) {
-        // Key includes whether small cobbles are simulated, so cells are rebuilt when that changes.
-        const k = `${ix},${iz},${adj ? 1 : 0}`;
-        keep.add(k);
-        if (!this.colliders.has(k)) {
-          const min = adj ? COLLIDER_SMALL : COLLIDER_BIG;
-          this.colliders.set(k, rocks.filter((r) => r.r >= min && r.r >= min).map((r) => this.makeCollider(r)));
-        }
-      }
-    }
-    for (let v = 0; v < VARIANTS; v++) {
-      const gm = this.gravelMeshes[v];
-      gm.count = gCounts[v];
-      gm.instanceMatrix.needsUpdate = true;
-      if (gm.instanceColor) gm.instanceColor.needsUpdate = true;
-      this.meshes[v].count = counts[v];
-      this.meshes[v].instanceMatrix.needsUpdate = true;
-      this.meshes[v].instanceColor!.needsUpdate = true;
-    }
-    for (const [k, list] of this.colliders) {
-      if (!keep.has(k)) {
-        for (const c of list) this.removeCollider(c);
+      this.order.sort((a, b) => a[2] - b[2]);
+      this.ready = 0;
+      const keep = new Set(this.order.map(([x, z]) => cellId(x, z)));
+      for (const k of this.cells.keys()) if (!keep.has(k)) this.cells.delete(k);
+      for (const [k, c] of this.colliders) {
+        const x = Math.floor(k / 65536) - 32768, z = (k % 65536) - 32768;
+        if (Math.abs(x - cx) <= cRad && Math.abs(z - cz) <= cRad) continue;
+        c.list.forEach((o) => this.removeCollider(o));
         this.colliders.delete(k);
       }
     }
+    if (this.ready < this.order.length) {
+      const t0 = performance.now();
+      while (this.ready < this.order.length) {
+        const [x, z] = this.order[this.ready], d = Math.max(Math.abs(x - cx), Math.abs(z - cz));
+        if (d > 1 && performance.now() - t0 > budget) break;
+        this.cell(x, z);
+        if (d <= 2) this.gravelOf(x, z);
+        if (d <= cRad) this.collide(x, z, d <= 1);
+        this.ready++;
+      }
+      if (this.ready === this.order.length) changed = true;
+    }
+    if (changed || Math.hypot(pos.x - this.gatherAt.x, pos.z - this.gatherAt.y) > REGATHER) this.gather(pos, cx, cz, rad);
+  }
+
+  /** Fill the instance buffers from the cells that are ready. */
+  private gather(pos: THREE.Vector3, cx: number, cz: number, rad: number): void {
+    this.gatherAt.set(pos.x, pos.z);
+    const fine = new Array<number>(VARIANTS).fill(0), coarse = new Array<number>(VARIANTS).fill(0), gravel = new Array<number>(VARIANTS).fill(0);
+    this.casters.fill(0);
+    this.coarseCasters.fill(0);
+    const cap = this.capacity();
+    const put = (m: THREE.InstancedMesh, at: number, s: Stones, i: number) => {
+      const a = m.instanceMatrix.array, c = m.instanceColor!.array;
+      for (let k = 0; k < 16; k++) a[at * 16 + k] = s.mat[i * 16 + k];
+      for (let k = 0; k < 3; k++) c[at * 3 + k] = s.col[i * 3 + k];
+    };
+    const small = (r: Rock) => {
+      const dx = r.x - pos.x, dz = r.z - pos.z;
+      return r.r * r.r < (dx * dx + dz * dz) * COARSE * COARSE;
+    };
+    for (const [x, z, d2] of this.order) {
+      const s = this.cells.get(cellId(x, z))?.cobbles;
+      if (!s || d2 > rad * rad) continue;
+      const far = Math.sqrt(d2) * CELL, min = far * this.q.rockMinAngle, casts = far <= this.q.rockShadowRange;
+      for (let i = 0; i < s.rocks.length; i++) {
+        const r = s.rocks[i], v = r.v;
+        if (r.r < min || fine[v] + coarse[v] >= cap) continue;
+        if (small(r)) {
+          put(this.coarseMeshes[v], coarse[v]++, s, i);
+          if (casts) this.coarseCasters[v] = coarse[v];
+        } else {
+          put(this.meshes[v], fine[v]++, s, i);
+          if (casts) this.casters[v] = fine[v];
+        }
+      }
+    }
+    // Gravel after the cobbles: it casts no shadow.
+    for (const [x, z] of this.order) {
+      if (Math.abs(x - cx) > 1 || Math.abs(z - cz) > 1) continue;
+      const s = this.gravelOf(x, z);
+      for (let i = 0; i < s.rocks.length; i++) {
+        const v = s.rocks[i].v, far = small(s.rocks[i]);
+        const m = (far ? this.coarseMeshes : this.gravelMeshes)[v], n = far ? coarse : gravel;
+        if (n[v] < m.instanceMatrix.count) put(m, n[v]++, s, i);
+      }
+    }
+    for (let v = 0; v < VARIANTS; v++) {
+      this.show(this.meshes[v], fine[v]);
+      this.show(this.coarseMeshes[v], coarse[v]);
+      this.show(this.gravelMeshes[v], gravel[v]);
+    }
+  }
+
+  private show(m: THREE.InstancedMesh, n: number): void {
+    m.count = n;
+    m.visible = n > 0;
+    markRange(m.instanceMatrix, 0, n * 16);
+    markRange(m.instanceColor!, 0, n * 3);
   }
 
   private updateBoulders(pos: THREE.Vector3): void {
@@ -1245,35 +1391,41 @@ float rockH(vec3 p, vec3 w) {
     this.boulderKey = key;
     const range = Math.min(this.q.drawDistance, 2500);
     const rad = Math.ceil(range / BOULDER_CELL);
-    const m4 = new THREE.Matrix4(), p = new THREE.Vector3(), s = new THREE.Vector3(), col = new THREE.Color();
     const nNear = new Array(BOULDER_VARIANTS).fill(0), nFar = new Array(BOULDER_VARIANTS).fill(0);
     const nOut = new Array(this.outcropMeshes.length).fill(0), nOutFar = new Array(this.outcropFar.length).fill(0);
-    const lod = this.q.rockLod;
     const keepCol = new Set<number>();
     for (let dz = -rad; dz <= rad; dz++)
       for (let dx = -rad; dx <= rad; dx++) {
-        const list = this.boulderGrid.get(`${bx + dx},${bz + dz}`);
+        const list = this.boulderGrid.get(cellId(bx + dx, bz + dz));
         if (!list) continue;
         for (const idx of list) {
           const b = this.boulders[idx];
           const d = Math.hypot(b.x - pos.x, b.z - pos.z);
           if (d > range || b.r < d * this.q.rockMinAngle) continue;
-          m4.compose(p.set(b.x, b.y, b.z), b.q, s.set(b.sx, b.sy, b.sz));
-          col.setScalar(b.albedo);
+          let data = this.boulderData[idx];
+          if (!data) {
+            const one = this.lay([b]);
+            this.boulderData[idx] = data = new Float32Array(19);
+            data.set(one.mat);
+            data.set(one.col, 16);
+          }
+          // A block several metres across shows its facets from farther than a small one.
+          const lod = this.q.rockLod * Math.min(3, Math.max(1, b.r / 1.3));
+          let m: THREE.InstancedMesh, n: number[], v = b.v;
           if (b.outcrop) {
-            const o = b.v % this.outcropMeshes.length;
+            v = b.v % this.outcropMeshes.length;
             const far = this.outcropFar.length > 0 && d >= lod;
-            const om = (far ? this.outcropFar : this.outcropMeshes)[o], n = far ? nOutFar : nOut;
-            if (n[o] < om.instanceMatrix.count) {
-              om.setMatrixAt(n[o], m4);
-              om.setColorAt(n[o]++, col);
-            }
-          } else if (d < lod && nNear[b.v] < this.boulderNear[b.v].instanceMatrix.count) {
-            this.boulderNear[b.v].setMatrixAt(nNear[b.v], m4);
-            this.boulderNear[b.v].setColorAt(nNear[b.v]++, col);
-          } else if (nFar[b.v] < this.boulderFar[b.v].instanceMatrix.count) {
-            this.boulderFar[b.v].setMatrixAt(nFar[b.v], m4);
-            this.boulderFar[b.v].setColorAt(nFar[b.v]++, col);
+            m = (far ? this.outcropFar : this.outcropMeshes)[v];
+            n = far ? nOutFar : nOut;
+          } else {
+            const near = d < lod && nNear[v] < this.boulderNear[v].instanceMatrix.count;
+            m = (near ? this.boulderNear : this.boulderFar)[v];
+            n = near ? nNear : nFar;
+          }
+          if (n[v] < m.instanceMatrix.count) {
+            for (let k = 0; k < 16; k++) m.instanceMatrix.array[n[v] * 16 + k] = data[k];
+            for (let k = 0; k < 3; k++) m.instanceColor!.array[n[v] * 3 + k] = data[16 + k];
+            n[v]++;
           }
           if (d < COLLIDER_RADIUS + b.r * 2) {
             keepCol.add(idx);
@@ -1284,11 +1436,7 @@ float rockH(vec3 p, vec3 w) {
     const all: [THREE.InstancedMesh, number][] = this.outcropMeshes.map((m, o) => [m, nOut[o]]);
     this.outcropFar.forEach((m, o) => all.push([m, nOutFar[o]]));
     for (let v = 0; v < BOULDER_VARIANTS; v++) all.push([this.boulderNear[v], nNear[v]], [this.boulderFar[v], nFar[v]]);
-    for (const [m, n] of all) {
-      m.count = n;
-      m.instanceMatrix.needsUpdate = true;
-      m.instanceColor!.needsUpdate = true;
-    }
+    for (const [m, n] of all) this.show(m, n);
     for (const [idx, c] of this.boulderColliders) {
       if (!keepCol.has(idx)) {
         this.removeCollider(c);
@@ -1324,22 +1472,9 @@ float rockH(vec3 p, vec3 w) {
     return this.rockSize.get(c.handle) ?? 0;
   }
 
-  /** Rocks of the cells around a point, for surfaceAt (deterministic, so cached). */
-  private surfCells = new Map<string, Rock[]>();
   private tq = new THREE.Quaternion();
   private ta = new THREE.Vector3();
   private tb = new THREE.Vector3();
-
-  private surfCell(cx: number, cz: number): Rock[] {
-    const key = `${cx},${cz}`;
-    let list = this.surfCells.get(key);
-    if (!list) {
-      if (this.surfCells.size > 24) this.surfCells.clear();
-      list = [...this.cellRocks(cx, cz), ...this.cellGravel(cx, cz)];
-      this.surfCells.set(key, list);
-    }
-    return list;
-  }
 
   /**
    * Top of the rock surface under (x, z), m (−Infinity where there is none): for
@@ -1367,16 +1502,19 @@ float rockH(vec3 p, vec3 w) {
     };
     const c0x = Math.floor((x - 3) / CELL), c1x = Math.floor((x + 3) / CELL);
     const c0z = Math.floor((z - 3) / CELL), c1z = Math.floor((z + 3) / CELL);
-    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) for (const r of this.surfCell(cx, cz)) test(r);
+    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) {
+      this.cell(cx, cz).cobbles.rocks.forEach(test);
+      this.gravelOf(cx, cz).rocks.forEach(test);
+    }
     const b0x = Math.floor((x - 8) / BOULDER_CELL), b1x = Math.floor((x + 8) / BOULDER_CELL);
     const b0z = Math.floor((z - 8) / BOULDER_CELL), b1z = Math.floor((z + 8) / BOULDER_CELL);
     for (let bz = b0z; bz <= b1z; bz++)
-      for (let bx = b0x; bx <= b1x; bx++) for (const i of this.boulderGrid.get(`${bx},${bz}`) ?? []) test(this.boulders[i]);
+      for (let bx = b0x; bx <= b1x; bx++) for (const i of this.boulderGrid.get(cellId(bx, bz)) ?? []) test(this.boulders[i]);
     return top;
   }
 
   count(): number {
     const sum = (l: THREE.InstancedMesh[]) => l.reduce((a, m) => a + m.count, 0);
-    return sum(this.meshes) + sum(this.boulderNear) + sum(this.boulderFar) + sum(this.outcropMeshes);
+    return sum(this.meshes) + sum(this.coarseMeshes) + sum(this.boulderNear) + sum(this.boulderFar) + sum(this.outcropMeshes);
   }
 }

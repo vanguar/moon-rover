@@ -140,6 +140,11 @@ export class Missions {
         { key: 'r_rochette', target: site('rochette'), done: (c) => c.found.has('rochette') },
         { key: 'r_kodiak', target: site('kodiak'), done: (c) => c.found.has('kodiak') },
         { key: 'r_scarp', target: site('scarp'), done: (c) => c.found.has('scarp') },
+        // Third campaign: the depot at Three Forks and the wreckage of the landing itself.
+        { key: 'r_tubes', target: site('tubes'), done: (c) => c.found.has('tubes') },
+        { key: 'r_backshell', target: site('backshell'), done: (c) => c.found.has('backshell') },
+        { key: 'r_chute', target: site('chute'), done: (c) => c.found.has('chute') },
+        { key: 'r_crane', target: site('crane'), done: (c) => c.found.has('crane') },
       ];
     } else {
       this.steps = [

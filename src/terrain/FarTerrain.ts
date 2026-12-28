@@ -14,17 +14,24 @@ export class FarTerrain {
 
   constructor(terrain: TerrainData, farShadow: THREE.Texture | undefined, mobile: boolean, farAlbedo?: THREE.Texture, ortho?: THREE.Texture) {
     const f = terrain.far!;
-    const stride = mobile ? 2 : 1;
-    const n = Math.floor((f.n - 1) / stride) + 1;
+    // Grid lines: every sample of the data. On phones only round the middle (the hills on
+    // the player's horizon), then ever sparser outward - a uniformly halved grid made the
+    // near skyline a broken line that shifted with every metre driven.
+    const lines: number[] = [];
+    const mid = (f.n - 1) / 2, core = 6000 / f.spacing;
+    for (let g = 0; g < mid; g += mobile && g > core ? Math.min(5, 1 + Math.floor((g - core) / 12)) : 1) lines.push(g);
+    const ticks = [...lines.slice(1).map((g) => mid - g).reverse(), ...lines.map((g) => mid + g)];
+    ticks.unshift(0);
+    ticks.push(f.n - 1);
+    const n = ticks.length;
     const pos = new Float32Array(n * n * 3);
     const nor = new Float32Array(n * n * 3);
     const uv = new Float32Array(n * n * 2);
-    const sp = f.spacing * stride;
     const half = (f.n - 1) * f.spacing / 2;
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const k = j * n + i;
-        const x = -half + i * sp, z = -half + j * sp;
+        const x = -half + ticks[i] * f.spacing, z = -half + ticks[j] * f.spacing;
         pos[k * 3] = x;
         pos[k * 3 + 1] = terrain.farHeight(x, z);
         pos[k * 3 + 2] = z;
@@ -34,8 +41,8 @@ export class FarTerrain {
         nor[k * 3] = -hx / l;
         nor[k * 3 + 1] = (2 * f.spacing) / l;
         nor[k * 3 + 2] = -hz / l;
-        uv[k * 2] = i / (n - 1);
-        uv[k * 2 + 1] = j / (n - 1);
+        uv[k * 2] = ticks[i] / (f.n - 1);
+        uv[k * 2 + 1] = ticks[j] / (f.n - 1);
       }
     }
     const idx = new Uint32Array((n - 1) * (n - 1) * 6);
@@ -133,7 +140,7 @@ float alt = smoothstep(150.0, 1800.0, vWP.y);
 // (uFarK: the CTX mosaic's brightness matched to the HiRISE photo over their overlap -
 // from above, the window's edge showed as a light patch on darker ground.)
 float fa = texture2D(uFarAlb, vFarUv).r * uFarK * (0.92 + 0.12 * nB.x);
-fa = clamp(0.13 + (fa - 0.13) * 1.3, 0.015, 1.0);
+fa = clamp(fa, 0.015, 1.0);
 // Same palette as the near ground (PIA24264-calibrated soil/dust mix): with its own
 // orange ramp the far mosaic met the near photo at a visible light-on-dark edge.
 float fDust = 0.15 + 0.35 * smoothstep(0.9, 1.15, fa / max(textureLod(uFarAlb, vFarUv, 6.0).r * uFarK, 0.01));

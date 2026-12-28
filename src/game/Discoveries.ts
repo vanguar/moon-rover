@@ -48,6 +48,11 @@ const PHOTOS_MARS: Record<string, { file: string; frame: string; radius: number 
   rochette: { file: 'mars/rochette.jpg', frame: 'PIA24840', radius: 60 },
   kodiak: { file: 'mars/kodiak.jpg', frame: 'PIA24802', radius: 900 },
   scarp: { file: 'mars/scarp.jpg', frame: 'PIA24813', radius: 250 },
+  // What the landing left behind, photographed by Perseverance, Ingenuity and HiRISE.
+  tubes: { file: 'mars/tubes.jpg', frame: 'PIA25340', radius: 40 },
+  backshell: { file: 'mars/backshell.jpg', frame: 'PIA25217', radius: 60 },
+  chute: { file: 'mars/chute.jpg', frame: 'PIA25218', radius: 60 },
+  crane: { file: 'mars/crane.jpg', frame: 'PIA24333 (HiRISE)', radius: 60 },
 };
 
 const KEY_MOON = 'moon-rover-journal';
@@ -114,7 +119,9 @@ export class Discoveries {
       const dist = d.length();
       if (dist > s.radius) continue;
       // Big features (craters) count when looked at from anywhere inside them.
-      const dot = dist < 15 ? 1 : d.normalize().dot(new THREE.Vector3(fwd.x, 0, fwd.z).normalize());
+      // Anything this near counts too, but gives way to a neighbour the camera is aimed at.
+      const aim = d.normalize().dot(new THREE.Vector3(fwd.x, 0, fwd.z).normalize());
+      const dot = dist < 15 ? Math.max(aim, 0.94) : aim;
       if (dot > bestDot) {
         best = s;
         bestDot = dot;

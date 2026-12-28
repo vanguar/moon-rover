@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TerrainData } from '../terrain/TerrainData';
 import { mulberry32 } from '../terrain/TerrainData';
+import { DITHER_GLSL } from '../render/haze';
 import { DevilDust } from './DevilDust';
 import { SandSpray } from './SandSpray';
 import { StormFront } from './StormFront';
@@ -111,7 +112,7 @@ export class MarsWeather {
       uFogColor: { value: new THREE.Color() },
       uFogDensity: { value: 0 },
       uWindDir: { value: new THREE.Vector2(1, 0) },
-      uSteps: { value: 14 },
+      uSteps: { value: 30 },
     };
     const devilMat = new THREE.ShaderMaterial({
       uniforms: this.devilU,
@@ -157,8 +158,12 @@ export class MarsWeather {
         float radiusAt(float y) {
           // Debris skirt at the foot (the inflow layer), a narrow waist, then a column
           // widening upward as it entrains air.
-          float skirt = 1.0 - smoothstep(0.0, 0.07, y);
-          return mix(0.38, 0.8, smoothstep(0.05, 1.0, y)) + 0.75 * skirt * skirt;
+          return mix(0.38, 0.8, smoothstep(0.05, 1.0, y)) + 0.45 * exp(-y * 28.0);
+        }
+        // The axis: wind shear bends the top downwind, and it meanders and sways with height.
+        vec2 axisAt(float y, float rc) {
+          return uWindDir * vP.w * y * y * rc * 2.6
+            + vec2(sin(uTime * 0.37 + y * 4.0 + vP.y * 20.0), cos(uTime * 0.29 + y * 3.1 + vP.y * 11.0)) * rc * 0.55 * y;
         }
         void main() {
           // Bounding cylinder radius R = 3.6 × the column radius rc (room for the bent, swaying axis).
@@ -178,39 +183,60 @@ export class MarsWeather {
             t1 = min(t1, max(ya, yb));
           }
           if (t1 <= t0) discard;
-          // Up to 14 steps; fewer when the load watchdog asks for relief.
-          const int N = 14;
+          // March only where the dust can be: a tube round the bent axis, not the whole
+          // bounding cylinder. The same steps are then ~4x finer and the column is smooth
+          // without per-frame noise (which made it a swarm of grains from afar).
+          {
+            vec3 pa = ro + rd * t0, pb = ro + rd * t1;
+            float y0 = clamp((pa.y - vC.y) / H, 0.0, 1.0), y1 = clamp((pb.y - vC.y) / H, 0.0, 1.0), ym = 0.5 * (y0 + y1);
+            vec2 am = axisAt(ym, rc);
+            float sway = max(length(axisAt(y0, rc) - am), length(axisAt(y1, rc) - am));
+            float R2 = (1.35 + 0.4 * (1.0 - smoothstep(0.1, 0.25, min(y0, y1)))) * rc + sway;
+            vec2 o2 = ro.xz - vC.xz - am;
+            float b2 = dot(o2, rd.xz), d2 = b2 * b2 - a * (dot(o2, o2) - R2 * R2);
+            if (d2 <= 0.0) discard;
+            float s2 = sqrt(d2);
+            t0 = max(t0, (-b2 - s2) / a);
+            t1 = min(t1, (-b2 + s2) / a);
+            if (t1 <= t0) discard;
+          }
+          // Up to 30 steps; fewer when the load watchdog asks for relief.
+          const int N = 30;
           float dt = (t1 - t0) / float(uSteps);
+          // Where in its step each ray samples: an even, fixed screen pattern (interleaved
+          // gradient). With steps this fine it only smooths what would be faint bands.
+          float jit = 0.2 + 0.6 * fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
           float trans = 1.0;
           vec3 col = vec3(0.0);
           float phase = 0.7 * hg(0.6, dot(rd, uSun)) + 0.3;
           vec2 sunH = normalize(uSun.xz + 1e-4);
           for (int i = 0; i < N; i++) {
             if (i >= uSteps) break;
-            // Per-pixel jitter of the steps (screen-space integer hash): grain, not bands.
-            float t = t0 + (float(i) + 0.5 + 0.5 * (h3(vec3(gl_FragCoord.xy, float(i) + floor(uTime * 30.0))) - 0.5)) * dt;
+            float t = t0 + (float(i) + jit) * dt;
             vec3 p = ro + rd * t;
             float y = (p.y - vC.y) / H;
-            // Axis: wind shear bends the top downwind (stronger wind aloft); the column also
-            // meanders and sways, more so with height.
-            vec2 axis = uWindDir * vP.w * y * y * rc * 2.6
-              + vec2(sin(uTime * 0.37 + y * 4.0 + vP.y * 20.0), cos(uTime * 0.29 + y * 3.1 + vP.y * 11.0)) * rc * 0.55 * y;
-            vec2 q = p.xz - vC.xz - axis;
+            vec2 q = p.xz - vC.xz - axisAt(y, rc);
             float r = length(q) / rc;
+            // Billows: the outline swells and pinches as eddies roll up along the wall.
+            vec3 bp = vec3(q / rc * 0.55, (p.y - vC.y) / rc * 0.45 - uTime * 0.35) + vP.y * 17.0;
+            r *= 1.0 + (0.75 * (n3(bp) - 0.5) + 0.35 * (n3(bp * 2.3 + 4.0) - 0.5)) * smoothstep(0.0, 0.1, y);
             float rr = radiusAt(y);
             float wall = exp(-pow((r - rr * 0.8) / (rr * 0.35 + 0.05), 2.0));
             float core = smoothstep(rr * 1.05, rr * 0.2, r) * 0.35;
-            float skirt = (1.0 - smoothstep(0.0, 0.07, y)) * smoothstep(1.6, 0.4, r) * 0.9;
+            // The foot: a low, ragged apron of raised sand, thinning outward and upward.
+            float rag = n3(vec3(q / rc * 1.1, uTime * 0.35 + vP.y * 9.0));
+            float hs = (0.02 + 0.075 * rag) * (1.25 - 0.55 * min(r, 1.7));
+            float skirt = exp(-y / max(hs, 0.004)) * smoothstep(1.25 + 0.45 * rag, 0.25, r) * 0.95;
             float top = (1.0 - smoothstep(0.55, 1.0, y)) * (0.35 + 0.65 * (1.0 - y));
             // Cheap envelope first: where there is no dust to speak of (between the wall
             // and the eye, outside the column) skip all the noise - most of a ray's steps.
             float env = (wall + core) * top + skirt;
             if (env * vP.x < 0.02) continue;
             float ang = atan(q.y, q.x);
-            // Rotating, rising spiral streaks: dust is carried round (~2.5 rad/s) and lifted.
-            // Angular speed falls with radius and height (Rankine: Ω ∝ 1/r² outside the core).
-            float omega = 3.2 / (0.6 + r * r) * (1.0 - 0.5 * y);
-            float sw = ang - vP.z * (uTime * omega - y * 9.0);
+            // Rotating, rising spiral streaks: dust is carried round and lifted. The pattern
+            // turns as one, its arms trailing in a logarithmic spiral (the outer dust lags):
+            // a speed that varied with radius wound it, minute by minute, into fine hatching.
+            float sw = ang - vP.z * (uTime * 1.9 - y * 9.0 - 1.3 * log(r + 0.25));
             // Upper column: laminar — a few smooth helical dust sheets winding up the wall.
             // Sheets of uneven strength and pitch: the phase wanders (noise), so no regular
             // stripes show when close.
@@ -230,18 +256,21 @@ export class MarsWeather {
             if (lam < 0.999) {
               vec3 P = vec3(length(q) * vec2(cos(sw), sin(sw)), p.y - vC.y);
               float tA = n3(P * 0.32 + vec3(0.0, 0.0, -uTime * 1.6) + vP.y * 7.0);
-              float tB = n3(P * 0.85 + vec3(0.0, 0.0, -uTime * 3.0) + vP.y * 3.0);
-              float tC = t < 40.0 ? n3(P * 2.1 + vec3(uTime * 1.3, 0.0, -uTime * 4.0) + vP.y) : 0.5;
+              // (An eddy finer than a few pixels, or than the march step, would only sparkle.)
+              float tB = mix(n3(P * 0.85 + vec3(0.0, 0.0, -uTime * 3.0) + vP.y * 3.0), 0.5, max(smoothstep(90.0, 260.0, t), smoothstep(0.6, 1.4, dt)));
+              tA = mix(tA, 0.5, max(smoothstep(300.0, 800.0, t), smoothstep(1.6, 3.6, dt)));
+              float tC = t < 40.0 && dt < 0.6 ? n3(P * 2.1 + vec3(uTime * 1.3, 0.0, -uTime * 4.0) + vP.y) : 0.5;
               turbN = smoothstep(0.25, 0.85, tA * 0.5 + tB * 0.35 + tC * 0.25) * 1.4;
             }
             float nz = mix(turbN, lamN, lam) * (0.6 + 0.4 * n3(vec3(q / rc * 0.8, y * 5.0 - uTime * 0.7) + vP.y));
             float dens = (wall + core) * nz * top;
             // Dense debris skirt hugging the ground, wider than the column.
             dens += skirt * nz;
-            dens *= vP.x * 1.3 / max(rc * 0.3, 0.6);
+            dens *= vP.x * 0.8 / max(rc * 0.3, 0.6);
             float lit = 0.55 + 0.45 * dot(normalize(q + 1e-4), sunH);
             // Martian dust: single-scattering albedo ~0.9 in red, lower in blue.
-            vec3 c = (uLight * phase * lit + uAmb) * vec3(0.92, 0.66, 0.46);
+            // (The same dust as the sky's: a column is about as bright as the haze behind it.)
+            vec3 c = (uLight * phase * lit + uAmb) * vec3(1.3, 0.98, 0.7);
             float a1 = 1.0 - exp(-dens * dt * 0.6);
             col += trans * a1 * c;
             trans *= 1.0 - a1;
@@ -251,11 +280,12 @@ export class MarsWeather {
           if (alpha < 0.004) discard;
           col /= max(alpha, 1e-3);
           float dist = length(vC - cameraPosition);
-          float fog = 1.0 - exp(-pow(uFogDensity * dist, 2.0));
+          float fog = 1.0 - exp(-uFogDensity * dist);
           col = mix(col, uFogColor, fog);
           gl_FragColor = vec4(col, alpha * (1.0 - fog * 0.6));
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
+          ${DITHER_GLSL}
         }`,
       transparent: true,
       depthWrite: false,
@@ -478,14 +508,21 @@ export class MarsWeather {
    * A storm is born out on the plain, off to one side of where the camera looks (so it
    * can be watched coming), FRONT_START metres away; the wind turns to blow from it.
    */
-  private startFront(): void {
+  private startFront(from = FRONT_START): void {
     this.stormPhase = 'approach';
     this.stormT = 0;
     const side = this.rnd() < 0.5 ? -1 : 1;
     this.frontAng = this.camAng + side * (0.45 + this.rnd() * 0.5);
-    this.frontDist = FRONT_START;
+    this.frontDist = from;
     const ws = Math.hypot(this.baseWind.x, this.baseWind.z) || 3;
     this.baseWind.set(-Math.cos(this.frontAng) * ws, 0, -Math.sin(this.frontAng) * ws);
+  }
+
+  /** A front close by, already rolling in (the story's storm); false if the player chose calm weather. */
+  summonFront(from: number): boolean {
+    if (this.mode === 'calm' || this.stormPhase !== 'calm') return false;
+    this.startFront(from);
+    return true;
   }
 
   /** The devil whose flow reaches (x, z) (within ~3 core radii + 30 m), or null. */
@@ -503,7 +540,7 @@ export class MarsWeather {
 
   /** Load relief 0..3 from the watchdog: thinner particles, fewer ray-march steps. */
   setRelief(relief: number, budget: number): void {
-    this.devilU.uSteps.value = [14, 12, 10, 8][relief];
+    this.devilU.uSteps.value = [30, 24, 18, 12][relief];
     this.feet.budget = budget;
     this.sand.budget = budget;
   }
@@ -597,7 +634,7 @@ export class MarsWeather {
     this.camAng = Math.atan2(fwd.z, fwd.x);
     // The front: fades in far out, fades as it passes over (inside, the storm haze takes over).
     const approaching = this.stormPhase === 'approach';
-    const wallAmt = approaching ? (1 - THREE.MathUtils.smoothstep(this.frontDist, FRONT_START - 600, FRONT_START)) * THREE.MathUtils.smoothstep(this.frontDist, -100, 250) : 0;
+    const wallAmt = approaching ? (1 - THREE.MathUtils.smoothstep(this.frontDist, FRONT_START - 600, FRONT_START)) * THREE.MathUtils.smoothstep(this.frontDist, -100, 250) * Math.min(1, this.stormT / 15) : 0;
     this.front.update(dt, cam, this.terrain.height(cam.x, cam.z), Math.max(this.frontDist, 1), this.frontAng, wallAmt, this.rnd);
     // Inside the front zone (its leading 350 m and the first ~40 s of the storm) lightning
     // strikes the ground around the rover - now and then the rover itself.

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DITHER_GLSL } from '../render/haze';
 import { azElToDir } from './Sky';
 
 /**
@@ -83,6 +84,7 @@ export class MarsSky {
           gl_FragColor = vec4(marsSky(d) * uBright, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
+          ${DITHER_GLSL}
         }`,
       side: THREE.BackSide,
       depthWrite: false,

@@ -11,7 +11,8 @@ export interface QualitySettings {
   drawDistance: number;
   /** Segments per terrain chunk for LOD level 0..4. */
   lodSegments: number[];
-  /** Distance thresholds between LOD levels, metres. */
+  /** Distance thresholds between LOD levels, metres. (A triangle side seen as more than
+   * ~10 px makes a ridge on the horizon a broken line that shifts as the rover drives.) */
   lodDistances: number[];
   rockRadius: number;
   rockDensity: number;
@@ -45,13 +46,13 @@ const PRESETS: Record<QualityLevel, Omit<QualitySettings, 'level' | 'pixelRatio'
   },
   low: {
     maxPixelRatio: 1.25, minPixelRatio: 0.75, shadowMapSize: 2048, shadowRange: 30, drawDistance: 1600,
-    lodSegments: [128, 64, 32, 16, 8], lodDistances: [70, 260, 600, 1100],
+    lodSegments: [128, 64, 32, 16, 8], lodDistances: [90, 340, 900, 1700],
     rockRadius: 110, rockDensity: 0.45, maxRocks: 2500, dustParticles: 1200, stars: 2500,
     ground: 1, craterShadows: false, rockDetail: 2, gravelDetail: 1, rockLod: 100, rockShadowRange: 45, rockMinAngle: 0.002, roverDetail: 0.5,
   },
   medium: {
     maxPixelRatio: 1.25, minPixelRatio: 0.75, shadowMapSize: 2048, shadowRange: 40, drawDistance: 2600,
-    lodSegments: [128, 64, 32, 16, 8], lodDistances: [110, 360, 800, 1600],
+    lodSegments: [128, 64, 32, 16, 8], lodDistances: [150, 580, 1500, 2700],
     rockRadius: 170, rockDensity: 0.7, maxRocks: 6000, dustParticles: 2500, stars: 4500,
     ground: 1, craterShadows: true, rockDetail: 3, gravelDetail: 2, rockLod: 130, rockShadowRange: 100, rockMinAngle: 0.0012, roverDetail: 1,
   },
