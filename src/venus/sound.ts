@@ -19,31 +19,43 @@ function render(seconds: number, f: (t: number, i: number) => number): Samples {
   return d;
 }
 
-/** A pad on soil: a dull push, then grains giving way. */
+export type Footing = 'slab' | 'soil' | 'sand';
+
+/** Noise kept between two one-pole filters (coefficients 0..1). */
+function band(seed: number, top: number, bottom: number): (i: number) => number {
+  let a = 0, b = 0, c = 0;
+  return (i) => {
+    a += (hash2(i, seed, 4) * 2 - 1 - a) * top;
+    b += (a - b) * top;
+    c += (b - c) * bottom;
+    return b - c;
+  };
+}
+
+/** Rock under the pad: hard and short, "tok", the toes a moment after the heel. Stone on stone, nothing rings on. */
+function slabStep(seed: number): Samples {
+  const f0 = 205 + 50 * hash2(seed, 2), gap = 0.026 + 0.022 * hash2(seed, 3), click = band(seed, 0.3, 0.05);
+  const knock = (t: number, f: number) => (t < 0 ? 0 : Math.min(1, t * 1400) * (Math.sin(6.283 * f * t) * Math.exp(-t * 75) + 0.55 * Math.sin(6.283 * f * 2.63 * t) * Math.exp(-t * 130)));
+  return render(0.16, (t, i) => knock(t, f0) + 0.55 * knock(t - gap, f0 * 1.17) + 2.4 * click(i) * (Math.exp(-t * 170) + (t > gap ? 0.5 * Math.exp(-(t - gap) * 170) : 0)));
+}
+
+/** Soil with pebbles: a dull push, and grit crunching while the pad settles. */
 function soilStep(seed: number): Samples {
-  let low = 0, mid = 0, crack = 0;
-  const f0 = 74 + 26 * hash2(seed, 1);
-  return render(0.42, (t, i) => {
-    const n = hash2(i, seed, 1) * 2 - 1;
-    low += (n - low) * 0.05;
-    mid += (n - mid) * 0.1;
-    if (hash2(i, seed, 2) > 0.9975) crack = 1; // a grain slips
-    crack *= 0.985;
-    const thud = Math.sin(6.283 * f0 * t * (1 - 0.8 * t)) * Math.exp(-t * 24);
-    return Math.min(1, t * 90) ** 2 * (0.9 * thud + 3.4 * low * Math.exp(-t * 15) + (mid - low) * (0.5 * Math.exp(-t * 11) + 0.7 * crack * Math.exp(-t * 9)));
+  const f0 = 78 + 24 * hash2(seed, 1), low = band(seed, 0.09, 0.012), grit = band(seed + 40, 0.24, 0.05);
+  const grains = Array.from({ length: 17 }, (_, k) => ({ t: 0.012 + 0.23 * hash2(seed, k, 7) ** 1.4, a: 0.35 + 0.65 * hash2(seed, k, 8), d: 90 + 160 * hash2(seed, k, 9) }));
+  return render(0.36, (t, i) => {
+    let g = 0;
+    for (const q of grains) if (t > q.t) g += q.a * Math.exp(-(t - q.t) * q.d);
+    return Math.min(1, t * 140) * (0.75 * Math.sin(6.283 * f0 * t * (1 - 0.7 * t)) * Math.exp(-t * 26) + 1.8 * low(i) * Math.exp(-t * 17)) + 4.8 * grit(i) * g * Math.exp(-t * 4);
   });
 }
 
-/** A pad on a slab: the same dull push, shorter and firmer. Nothing rings: the leg is loaded and the air is thick. */
-function rockStep(seed: number): Samples {
-  let low = 0, body = 0;
-  const f0 = 104 + 30 * hash2(seed, 2);
-  return render(0.26, (t, i) => {
-    const n = hash2(i, seed, 4) * 2 - 1;
-    low += (n - low) * 0.06;
-    body += (low - body) * 0.12;
-    const thud = Math.sin(6.283 * f0 * t * (1 - 1.1 * t)) * Math.exp(-t * 38);
-    return Math.min(1, t * 130) ** 2 * (thud + 2.6 * low * Math.exp(-t * 34) + 3 * body * Math.exp(-t * 20));
+/** Loose sand: no blow at all, a soft hiss that swells and dies as the pad sinks in and pushes it aside. */
+function sandStep(seed: number): Samples {
+  const flow = band(seed + 80, 0.16, 0.04), slow = band(seed + 120, 0.012, 0.0008), len = 0.3 + 0.09 * hash2(seed, 5);
+  return render(0.5, (t, i) => {
+    const x = Math.min(1, t / len), swell = Math.sin(Math.PI * x ** 0.6) ** 1.5;
+    return flow(i) * swell * (1 + 9 * Math.abs(slow(i)));
   });
 }
 
@@ -56,8 +68,10 @@ export class VenusSound {
   private wind!: GainNode;
   private windTone!: BiquadFilterNode;
   private drives: { osc: OscillatorNode; tone: BiquadFilterNode; gain: GainNode }[] = [];
-  private soil: AudioBuffer[] = [];
-  private rock: AudioBuffer[] = [];
+  private steps: Record<Footing, AudioBuffer[]> = { slab: [], soil: [], sand: [] };
+  /** Steps keep more of their character than the machine's hum: their own, milder loss of high notes. */
+  private feet!: BiquadFilterNode;
+  private feetNear!: GainNode;
   private n = 0;
   private gustIn = 0;
   private quiet = false;
@@ -114,6 +128,9 @@ export class VenusSound {
     }), ctx.sampleRate);
     tail.connect(gain(0.5, first));
     this.near.connect(tail);
+    this.feet = filter('lowpass', 900, 0.6, this.master);
+    this.feetNear = gain(1, this.feet);
+    this.feetNear.connect(gain(0.35, tail));
 
     // Wind: 9 s of noise whose ends are blended into each other, so the loop has no click.
     const len = 9 * RATE, over = RATE;
@@ -159,21 +176,22 @@ export class VenusSound {
       this.drives.push({ osc, tone, gain: g });
     }
     for (let k = 0; k < 6; k++) {
-      this.soil.push(buf(soilStep(k + 1)));
-      this.rock.push(buf(rockStep(k + 1)));
+      this.steps.slab.push(buf(slabStep(k + 1)));
+      this.steps.soil.push(buf(soilStep(k + 1)));
+      this.steps.sand.push(buf(sandStep(k + 1)));
     }
   }
 
   /** A pad touches down; pan -1..1 as seen by the camera, strength 0..1. */
-  step(rock: boolean, pan: number, strength: number): void {
+  step(on: Footing, pan: number, strength: number): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const k = this.n++, s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner();
-    s.buffer = (rock ? this.rock : this.soil)[Math.floor(hash2(k, 3, 6) * 6)];
+    s.buffer = this.steps[on][Math.floor(hash2(k, 3, 6) * 6)];
     s.playbackRate.value = 0.86 + 0.2 * hash2(k, 4, 6);
-    g.gain.value = (rock ? 0.58 : 0.6) * (0.55 + 0.45 * strength) * (0.75 + 0.5 * hash2(k, 5, 6));
+    g.gain.value = { slab: 0.66, soil: 0.62, sand: 0.4 }[on] * (0.55 + 0.45 * strength) * (0.75 + 0.5 * hash2(k, 5, 6));
     p.pan.value = Math.max(-0.8, Math.min(0.8, pan));
-    s.connect(g).connect(p).connect(this.near);
+    s.connect(g).connect(p).connect(this.feetNear);
     s.start();
   }
 
@@ -188,7 +206,10 @@ export class VenusSound {
       d.tone.frequency.setTargetAtTime(220 + 260 * w, t, 0.09);
       d.gain.gain.setTargetAtTime(0.11 * w, t, 0.07);
     });
-    this.near.gain.setTargetAtTime(Math.min(0.95, 3.9 / Math.max(dist, 3)), t, 0.1);
+    const near = Math.min(0.95, 3.9 / Math.max(dist, 3));
+    this.near.gain.setTargetAtTime(near, t, 0.1);
+    this.feetNear.gain.setTargetAtTime(near, t, 0.1);
+    this.feet.frequency.setTargetAtTime(1250 / (1 + 0.09 * dist), t, 0.1);
     for (const f of this.far) f.frequency.setTargetAtTime(900 / (1 + 0.09 * dist), t, 0.1);
     this.gustIn -= dt;
     if (this.gustIn < 0) {
@@ -211,3 +232,6 @@ export class VenusSound {
     void this.ctx?.suspend();
   }
 }
+
+/** For tools/venus-steps.mjs. */
+export const STEPS = { slab: slabStep, soil: soilStep, sand: sandStep, RATE };
