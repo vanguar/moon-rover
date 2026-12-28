@@ -57,8 +57,12 @@ async function openSafari(quality) {
   const id = `/${s.sessionId}`;
   console.log(`    Safari ${s.capabilities.browserVersion}`);
   await sleep(3000);
-  const [tab] = await call(`${id}/window/handles`, null, 'GET');
-  await call(`${id}/window`, { handle: tab });
+  // (Safari may give the tab another name when a page of another site opens in it.)
+  const tab = async () => {
+    const tabs = await call(`${id}/window/handles`, null, 'GET');
+    await call(`${id}/window`, { handle: tabs[tabs.length - 1] });
+  };
+  await tab();
   await call(`${id}/timeouts`, { script: 300000, pageLoad: 300000 });
   await call(`${id}/window/rect`, { width: 1280, height: 800 }).catch((e) => console.log('   ', e.message));
   const run = (f) => call(`${id}/execute/async`, { script: `const done = arguments[0]; Promise.resolve((${f})()).then(done, (e) => done('failed: ' + e.message));`, args: [] });
@@ -66,8 +70,11 @@ async function openSafari(quality) {
     go: async (u) => {
       // The settings live with the site: set them on a light page of it first.
       await call(`${id}/url`, { url: `${base}icons/favicon-64.png` });
+      await sleep(1000);
+      await tab();
       await run(`() => { localStorage.setItem('moon-rover-settings', JSON.stringify({ quality: ${JSON.stringify(quality)} })); }`);
       await call(`${id}/url`, { url: u });
+      await tab();
       await run(`() => (${prepare})('')`);
     },
     run,
