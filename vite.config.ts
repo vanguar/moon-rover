@@ -64,7 +64,10 @@ function preloadData() {
         dirs[w.id] = Object.fromEntries(w.sites.map((st) => [st.id, st.dataDir]));
         for (const st of w.sites) for (const f of files) hashes[st.dataDir + f] = DATA_HASHES[st.dataDir + f] ?? DATA_VERSION;
       }
+      // The Venus trial page (venus.html, built apart: vite.venus.config.ts) by the bot's link ?startapp=venus.
+      // Before anything of the game is downloaded; the launch data in the hash goes along.
       const script = `<script>(function(){try{
+if(!/[?&]world=/.test(location.search)&&/(^|[?&#]|%26)(tgWebAppStartParam|start_param)(=|%3D)venus(&|%26|#|$)/.test(location.search+location.hash)){location.replace('venus.html'+location.hash);return}
 var D=${JSON.stringify(dirs)},H=${JSON.stringify(hashes)};
 var u=new URLSearchParams(location.search),s={};
 try{s=JSON.parse(localStorage.getItem('moon-rover-settings')||'{}')}catch(e){}

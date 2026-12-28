@@ -61,6 +61,14 @@ body.switching .m-wrap { opacity: 0.55; transition: opacity 0.3s; }
   background-size: 200% 100%;
   animation: planet-spin 30s linear infinite;
 }
+.planet.venus {
+  background:
+    radial-gradient(ellipse 90% 12% at 40% 30%, #fbe6b8, transparent 80%),
+    radial-gradient(ellipse 80% 10% at 65% 62%, #c98f45, transparent 80%),
+    radial-gradient(circle at 40% 40%, #f0cd8a, #b87a34);
+  background-size: 200% 100%;
+  animation: planet-spin 40s linear infinite reverse;
+}
 @keyframes planet-spin { from { background-position: 0 0; } to { background-position: -200% 0; } }
 .world-note { font: 13px var(--mono); color: var(--dim); }
 /* Landing sites of the current world (shown when it has more than one). */

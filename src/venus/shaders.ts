@@ -1,0 +1,474 @@
+import * as THREE from 'three';
+import { FAR_CELL, FAR_N, NEAR_CELL, NEAR_N } from './ground';
+import { TOUCH } from './device';
+import { hash2 } from './noise';
+
+/**
+ * Light and air of the Venusian surface.
+ *
+ * - The Sun is never seen: ~65 kg/m³ of CO2 and the clouds above turn its light into an
+ *   even glow, only a little stronger on the Sun's side. So there is no directional light
+ *   and no shadow map: each point is lit by the part of the sky it can see, measured in a
+ *   height map of the stones around the camera (uOcc).
+ * - Blue is scattered and absorbed on the way down: the light is orange.
+ * - Haze is Rayleigh scattering in CO2: ~1.0e-3 /m at 550 nm. Pure wavelength^-4 (red 5.1e-4,
+ *   blue 2.2e-3) turned the distance green against the orange sky; the spread is mostly removed
+ *   here: an artistic choice.
+ */
+export const BLOBS = 10;
+export const shared = {
+  uNear: { value: null as THREE.Texture | null },
+  uFar: { value: null as THREE.Texture | null },
+  uOcc: { value: null as THREE.Texture | null },
+  uZone: { value: null as THREE.Texture | null },
+  /** Centre x, z, half size (m) and reference height of the occlusion map. */
+  uOccR: { value: new THREE.Vector4(0, 0, 1, 0) },
+  /** Azimuth of the Sun's side of the sky (unit, x/z). */
+  uSunAz: { value: new THREE.Vector2(0.8, -0.6) },
+  /** Colour gain: 1 = the light as it is; its inverse = "white lamp" view. */
+  uWB: { value: new THREE.Vector3(1, 1, 1) },
+  uExposure: { value: 1 },
+  uNoise: { value: noiseTexture() },
+  /** Big things that hide a part of the sky: centre and radius (lander, walker's hull and feet). */
+  uBlob: { value: Array.from({ length: BLOBS }, () => new THREE.Vector4(0, -1e4, 0, 0)) },
+};
+
+/** Tile of value noise with its derivatives, 4 texels per cell: one fetch instead of four hashes. */
+function noiseTexture(): THREE.DataTexture {
+  const n = 1024, per = 256, d = new Uint16Array(n * n * 4), h = THREE.DataUtils.toHalfFloat, one = h(1);
+  const lat = new Float32Array(per * per);
+  for (let k = 0; k < lat.length; k++) lat[k] = hash2(k % per, Math.floor(k / per), 77);
+  for (let j = 0, o = 0; j < n; j++) {
+    const z = (j + 0.5) / 4, iz = Math.floor(z), fz = z - iz, z1 = (iz + 1) % per;
+    const v = fz * fz * fz * (fz * (fz * 6 - 15) + 10), dv = 30 * fz * fz * (fz * (fz - 2) + 1);
+    for (let i = 0; i < n; i++, o += 4) {
+      const x = (i + 0.5) / 4, ix = Math.floor(x), fx = x - ix, x1 = (ix + 1) % per;
+      const u = fx * fx * fx * (fx * (fx * 6 - 15) + 10), du = 30 * fx * fx * (fx * (fx - 2) + 1);
+      const a = lat[iz * per + ix], b = lat[iz * per + x1], c = lat[z1 * per + ix], e = lat[z1 * per + x1];
+      const k1 = b - a, k2 = c - a, k4 = a - b - c + e;
+      d[o] = h(a + k1 * u + k2 * v + k4 * u * v);
+      d[o + 1] = h(du * (k1 + k4 * v));
+      d[o + 2] = h(dv * (k2 + k4 * u));
+      d[o + 3] = one;
+    }
+  }
+  const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat, THREE.HalfFloatType);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+export const LIGHT = new THREE.Vector3(1.0, 0.57, 0.22);
+
+export const COMMON = /* glsl */ `
+precision highp float;
+precision highp int;
+uniform vec4 uOccR;
+uniform sampler2D uOcc;
+uniform vec2 uSunAz;
+uniform vec3 uWB;
+uniform float uExposure;
+uniform highp sampler2D uNoise;
+uniform vec4 uBlob[${BLOBS}];
+const vec3 LIGHT = vec3(${LIGHT.toArray().map((v) => v.toFixed(3)).join(', ')});
+const vec3 BETA = vec3(8.6e-4, 1.0e-3, 1.12e-3);
+
+uvec2 pcg(ivec2 p) {
+  uvec2 v = uvec2(p + 1048576);
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+  v ^= v >> 16u;
+  v.x += v.y * 1664525u; v.y += v.x * 1664525u;
+  v ^= v >> 16u;
+  return v;
+}
+vec2 h22(ivec2 p) { return vec2(pcg(p)) * (1.0 / 4294967296.0); }
+float h21(ivec2 p) { return h22(p).x; }
+// Value noise with derivatives (value, d/dx, d/dy), from a 256-cell tile (noiseTexture).
+vec3 nd(vec2 x) { return textureLod(uNoise, x * (1.0 / 256.0), 0.0).xyz; }
+// Sum of turned octaves; those finer than a pixel (fp, in units of x) fade to their mean.
+vec3 fbm(vec2 x, float fp, int n, float gain) {
+  vec3 s = vec3(0.0);
+  float a = 1.0, f = 1.0, tot = 0.0;
+  mat2 r = mat2(1.0, 0.0, 0.0, 1.0);
+  const mat2 R = mat2(0.7986, 0.6018, -0.6018, 0.7986);
+  for (int i = 0; i < n; i++) {
+    float k = 1.0 - smoothstep(0.25, 0.8, fp * f);
+    vec3 v = vec3(0.5, 0.0, 0.0);
+    if (k > 0.0) v = mix(v, nd(r * x * f + float(i) * 17.3), k);
+    s.x += a * v.x;
+    s.yz += a * f * (v.yz * r);
+    tot += a; a *= gain; f *= 2.13; r = R * r;
+  }
+  return s / tot;
+}
+vec3 sky(vec3 d) {
+  float up = clamp(d.y, 0.0, 1.0);
+  float side = dot(normalize(d.xz + 1e-5), uSunAz) * (1.0 - up * up);
+  // Brightest overhead (least gas in the way), redder and dimmer toward the horizon.
+  vec3 c = mix(vec3(0.84, 0.41, 0.115), vec3(1.0, 0.57, 0.20), pow(up, 0.55));
+  return c * (1.0 + 0.16 * side) * 0.62;
+}
+vec3 haze(vec3 col, vec3 toP) {
+  float dist = length(toP);
+  vec3 T = exp(-BETA * dist);
+  vec3 d = toP / max(dist, 1e-3);
+  return col * T + sky(normalize(vec3(d.x, 0.0, d.z))) * (1.0 - T);
+}
+// Share of the sky seen from p over the stones around it: x = even part, y = the Sun's side.
+vec2 skyView(vec3 p) {
+  vec2 q = (p.xz - uOccR.xy) / uOccR.z;
+  float w = 1.0 - smoothstep(0.8, 0.97, max(abs(q.x), abs(q.y)));
+  if (w <= 0.0) return vec2(1.0);
+  vec2 acc = vec2(0.0), tot = vec2(0.0);
+  for (int k = 0; k < 6; k++) {
+    float a = float(k) * 1.047198 + 0.31;
+    vec2 dir = vec2(cos(a), sin(a));
+    float t = 0.0, r = 0.045;
+    for (int s = 0; s < 3; s++) {
+      float h = textureLod(uOcc, (q + dir * r / uOccR.z) * 0.5 + 0.5, 0.0).r + uOccR.w;
+      t = max(t, (h - p.y - 0.007) / r);
+      r *= 2.8;
+    }
+    float v = 1.0 / (1.0 + t * t);
+    float ws = max(dot(dir, uSunAz), 0.0);
+    acc += vec2(v, v * ws);
+    tot += vec2(1.0, ws);
+  }
+  return mix(vec2(1.0), acc / tot, w);
+}
+// Sky hidden by the big things above the ground (soft, as there is no sharp light).
+float blobs(vec3 p, vec3 n) {
+  float k = 1.0;
+  vec2 a = p.xz - uBlob[0].xz, b = p.xz - uBlob[1].xz;
+  if (dot(a, a) > 40.0 && dot(b, b) > 25.0) return k;
+  for (int i = 0; i < ${BLOBS}; i++) {
+    vec3 d = uBlob[i].xyz - p;
+    float q = dot(d, d) + 1e-4, r2 = uBlob[i].w * uBlob[i].w;
+    if (q > r2 * 60.0) continue;
+    k *= 1.0 - 0.9 * clamp(r2 / q, 0.0, 1.0) * clamp(dot(n, d) / sqrt(q) * 0.85 + 0.15, 0.0, 1.0);
+  }
+  return k;
+}
+// Diffuse light on a surface of normal n that sees vis of the sky.
+vec3 lit(vec3 n, vec2 vis) {
+  float even = (0.62 + 0.38 * n.y) * vis.x;
+  float s = max(dot(n, normalize(vec3(uSunAz.x, 0.75, uSunAz.y))), 0.0) * vis.y;
+  // Light bounced off the ground fills what the sky does not reach.
+  return LIGHT * (0.55 * even + 0.75 * s) + LIGHT * vec3(1.0, 0.8, 0.65) * 0.045;
+}
+vec4 finish(vec3 c) {
+  c *= uWB * uExposure;
+  // A shoulder that keeps the hue of the bright sky (no burnt white).
+  float m = max(c.r, max(c.g, c.b));
+  c = mix(c / (1.0 + c * 0.7), c / (1.0 + m * 0.7), 0.6);
+  c = pow(max(c, 0.0), vec3(1.0 / 2.2));
+  return vec4(c + (h21(ivec2(gl_FragCoord.xy)) - 0.5) / 255.0, 1.0);
+}
+`;
+
+const GROUND_HEIGHT = /* glsl */ `
+uniform highp sampler2D uNear;
+uniform highp sampler2D uFar;
+// Cubic B-spline: (height, slope x, slope z, bedrock).
+vec4 spline(highp sampler2D t, vec2 p, float cell, float n) {
+  p = clamp(p / cell + n * 0.5, vec2(2.0), vec2(n - 4.0));
+  ivec2 i = ivec2(floor(p));
+  vec2 f = p - vec2(i), f2 = f * f, f3 = f2 * f;
+  vec2 w[4]; vec2 g[4];
+  w[0] = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; g[0] = (-1.0 + 2.0 * f - f2) / 2.0;
+  w[1] = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;     g[1] = (-4.0 * f + 3.0 * f2) / 2.0;
+  w[2] = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; g[2] = (1.0 + 2.0 * f - 3.0 * f2) / 2.0;
+  w[3] = f3 / 6.0; g[3] = f2 / 2.0;
+  vec4 s = vec4(0.0);
+  for (int b = 0; b < 4; b++) for (int a = 0; a < 4; a++) {
+    vec2 v = texelFetch(t, i + ivec2(a - 1, b - 1), 0).rg;
+    s += vec4(v.r * w[a].x * w[b].y, v.r * g[a].x * w[b].y / cell, v.r * w[a].x * g[b].y / cell, v.g * w[a].x * w[b].y);
+  }
+  return s;
+}
+vec4 groundAt(vec2 p) {
+  float m = max(abs(p.x), abs(p.y));
+  float w = 1.0 - smoothstep(190.0, 245.0, m);
+  vec4 s = vec4(0.0);
+  if (w > 0.0) s += w * spline(uNear, p, ${NEAR_CELL.toFixed(2)}, ${NEAR_N}.0);
+  if (w < 1.0) s += (1.0 - w) * spline(uFar, p, ${FAR_CELL.toFixed(1)}, ${FAR_N}.0);
+  return s;
+}
+`;
+
+/** Colours (linear albedo) read off the Venera 13 panorama, relative to each other. */
+const MATTER = /* glsl */ `
+const vec3 SOIL = vec3(0.070, 0.055, 0.044);
+const vec3 SLAB = vec3(0.235, 0.200, 0.158);
+vec3 soilColor(vec2 p, float fp) {
+  float a = fbm(p * 0.35, fp * 0.35, 4, 0.55).x, b = fbm(p * 9.0 + 40.0, fp * 9.0, 4, 0.7).x;
+  return SOIL * (0.62 + 0.76 * a) * (0.62 + 0.76 * b);
+}
+`;
+
+export const GRIT_CELLS = 128;
+export const gritMaps = { uGritA: { value: null as THREE.Texture | null }, uGritB: { value: null as THREE.Texture | null } };
+
+/** Angular grit drawn once into a seamless tile of 128 x 128 cells; mipmaps then keep it calm at any distance. */
+export function bakeGrit(renderer: THREE.WebGLRenderer): void {
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
+  quad.frustumCulled = false;
+  const sc = new THREE.Scene().add(quad), cam = new THREE.Camera();
+  for (const part of [0, 1]) {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { ...shared },
+      vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `${COMMON}
+        varying vec2 vU;
+        void main() {
+          vec2 p = vU * ${GRIT_CELLS}.0;
+          ivec2 c = ivec2(floor(p));
+          float top = 0.0, shade = 1.0, rnd = 1.0, srnd = 1.0, tone = 0.0;
+          vec2 sl = vec2(0.0);
+          for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+            ivec2 o = c + ivec2(i, j), id = o & ${GRIT_CELLS - 1};
+            vec2 a = h22(id + ivec2(3, 9)), b = h22(id + ivec2(415, 91)), r = h22(id + ivec2(37, 721));
+            vec2 d = p - vec2(o) - a;
+            float R = 0.13 + 0.32 * b.x * b.x, an = b.y * 6.2832, e = 0.0;
+            vec2 g = vec2(0.0);
+            // Outline cut by five planes at irregular angles.
+            for (int q = 0; q < 5; q++) {
+              float t = an + (float(q) + 0.7 * h21(id + ivec2(q * 131, 511))) * 1.2566;
+              vec2 n = vec2(cos(t), sin(t));
+              float v = dot(d, n) * (0.85 + 0.6 * h21(id + ivec2(977, q * 173)));
+              if (v > e) { e = v; g = n; }
+            }
+            if (e >= R) {
+              // Dark line where a chip meets the soil: no sky is seen from there.
+              float s = 0.40 + 0.60 * smoothstep(1.0, 1.6, e / R);
+              if (s < shade) { shade = s; srnd = r.x; }
+              continue;
+            }
+            float q = e / R, h = R * smoothstep(1.0, 0.45, q);
+            if (h >= top) { top = h; rnd = r.x; tone = 0.45 + 1.3 * r.y * r.y; sl = -g * 1.5 * smoothstep(0.35, 0.75, q); }
+          }
+          float c1 = top > 0.0 ? 1.0 : 0.0;
+          gl_FragColor = ${part ? 'vec4(c1 > 0.0 ? 1.0 : shade, c1 > 0.0 ? rnd : srnd, 0.0, 1.0)' : 'vec4(sl * c1 / 3.2 + 0.5, tone * c1 * 0.5, c1)'};
+        }`,
+      depthTest: false,
+      blending: THREE.NoBlending,
+    });
+    const rt = new THREE.WebGLRenderTarget(2048, 2048, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy: part ? 1 : 4, depthBuffer: false });
+    quad.material = mat;
+    renderer.setRenderTarget(rt);
+    renderer.render(sc, cam);
+    renderer.setRenderTarget(null);
+    (part ? gritMaps.uGritB : gritMaps.uGritA).value = rt.texture;
+    mat.dispose();
+  }
+}
+
+export const groundMaterial = (): THREE.ShaderMaterial =>
+  new THREE.ShaderMaterial({
+    uniforms: { ...shared, ...gritMaps, uCell: { value: 1 }, uCtr: { value: new THREE.Vector2() }, uHalf: { value: 1 }, uInner: { value: new THREE.Vector4(0, 0, 0, 0) } },
+    vertexShader: /* glsl */ `
+      ${GROUND_HEIGHT}
+      uniform float uCell; uniform float uHalf; uniform vec2 uCtr;
+      varying vec3 vP; varying vec4 vG;
+      void main() {
+        vec2 g = position.xz;
+        vec2 p = uCtr + g * uCell;
+        // Toward its edge each ring slides onto the grid of the next, coarser one: no cracks.
+        vec2 e = abs(g) * uCell / uHalf;
+        float m = smoothstep(0.7, 0.97, max(e.x, e.y));
+        p -= mod(g, 2.0) * uCell * m;
+        vG = groundAt(p);
+        vP = vec3(p.x, vG.x, p.y);
+        gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON}
+      ${MATTER}
+      uniform vec4 uInner;
+      uniform sampler2D uZone;
+      varying vec3 vP; varying vec4 vG;
+      uniform sampler2D uGritA; uniform sampler2D uGritB;
+      // Baked grit (bakeGrit), one layer: slope x, slope z, tone (each times the cover), cover; shade = sky lost beside chips.
+      vec4 grit(vec2 p, float cell, float turn, float dens, out float shade) {
+        float c = cos(turn), s = sin(turn);
+        vec2 u = vec2(c * p.x + s * p.y, c * p.y - s * p.x) / (cell * ${GRIT_CELLS}.0);
+        vec4 a = texture2D(uGritA, u), b = texture2D(uGritB, u);
+        float on = smoothstep(-0.03, 0.03, dens - b.y) * step(0.002, dens);
+        shade = mix(1.0, b.x, on);
+        a.xy = (a.xy - 0.5) * 3.2;
+        a.z *= 2.0;
+        return vec4(c * a.x - s * a.y, s * a.x + c * a.y, a.z, a.w) * on;
+      }
+      void main() {
+        if (max(abs(vP.x - uInner.x), abs(vP.z - uInner.y)) < uInner.z) discard;
+        vec3 toP = vP - cameraPosition;
+        float dist = length(toP);
+        vec2 p = vP.xz;
+        float fp = length(fwidth(p)) * 0.7;
+        vec2 sl = vG.yz;
+        vec3 lump = fbm(p * 2.6, fp * 2.6, 5, 0.62);
+        sl += lump.yz * 2.6 * 0.035;
+        vec3 fine = fbm(p * 70.0, fp * 70.0, 3, 0.7);
+        sl += fine.yz * 0.10;
+        vec3 alb = soilColor(p, fp);
+        vec2 zone = texture2D(uZone, p / 512.0 + 0.5).rg;
+        // Sand: paler, combed by the slow heavy wind into ripples a hand wide that fork and fade.
+        float sand = zone.x;
+        if (sand > 0.0) {
+          vec3 w1 = nd(p * 0.42), w2 = nd(p * 1.6 + 9.0);
+          float ph = dot(p, vec2(0.86, 0.51)) * 3.3 + 3.4 * w1.x + 0.9 * w2.x;
+          float on = sand * (1.0 - smoothstep(0.15, 0.45, fp * 3.6)) * smoothstep(0.2, 0.6, nd(p * 0.31 + 30.0).x);
+          sl += vec2(0.86, 0.51) * (cos(6.28318 * ph) + 0.3 * cos(12.5664 * ph + 0.8)) * 0.17 * on;
+          alb *= 1.0 + sand * (0.32 + 0.10 * on * sin(6.28318 * ph));
+        }
+        alb *= 1.0 - 0.18 * zone.y;
+        // Grit in patches, denser around the outcrops.
+        float dens = 0.34 + 0.45 * smoothstep(0.35, 0.7, nd(p * 0.9 + 3.0).x) + 0.2 * vG.w;
+        dens = dens * (1.0 - 0.85 * sand) + 0.25 * zone.y;
+        float farK = smoothstep(7.0, 10.0, dist); // (nearer, real pebbles lie here)
+        float ao = 1.0, sh;
+        vec4 g = grit(p, 0.024, 0.5, dens, sh); ao *= sh;
+        vec4 g2 = grit(p + 7.0, 0.052, 1.9, dens * 0.8, sh); ao *= sh;
+        g = mix(g, g2, g2.w);
+        if (farK > 0.0) {
+          g2 = grit(p + 19.0, 0.13, 2.7, dens * 0.85 * farK, sh); ao *= sh; g = mix(g, g2, g2.w);
+          g2 = grit(p + 31.0, 0.37, 4.1, dens * 0.55 * smoothstep(32.0, 42.0, dist), sh); ao *= sh; g = mix(g, g2, g2.w);
+        }
+        float cov = clamp(g.w, 0.0, 1.0);
+        sl = sl * (1.0 - 0.6 * cov) + g.xy;
+        alb = mix(alb, mix(alb, SLAB * 0.62, 0.38) * g.z / max(cov, 0.05), cov);
+        ao = mix(ao, 1.0, cov);
+        // Bedrock too far away to be built of slabs: pale broken patches.
+        float slabFar = smoothstep(${TOUCH ? '58.0, 80.0' : '95.0, 125.0'}, dist);
+        if (slabFar > 0.0) {
+          vec3 n1 = fbm(p * 0.7, fp * 0.35, 5, 0.85);
+          float wd = 0.06 + 0.25 * smoothstep(0.3, 4.0, fp);
+          float s = smoothstep(0.66 - wd, 0.66 + wd, n1.x * 0.75 + vG.w * 0.36) * slabFar;
+          alb = mix(alb, SLAB * (0.6 + 0.5 * n1.x), s * 0.6);
+        }
+        vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
+        vec2 vis = skyView(vP + vec3(0.0, 0.006 * cov, 0.0)) * ao * blobs(vP, vec3(0.0, 1.0, 0.0));
+        gl_FragColor = finish(haze(alb * lit(n, vis), toP));
+      }`,
+  });
+
+/** Slabs, stones and hardware. aInfo: x = height above the soil (m), y = random of the stone, z = kind (0 rock, 1 metal, 2 paint). */
+export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
+  new THREE.ShaderMaterial({
+    uniforms: { ...shared, uFade: { value: fadeR } },
+    vertexShader: /* glsl */ `
+      attribute vec3 aInfo;
+      attribute vec3 aTint;
+      uniform float uFade;
+      varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC; varying vec3 vL;
+      void main() {
+        vec3 q = position; vec3 n = normal;
+        vI = aInfo; vC = aTint;
+        #ifdef USE_INSTANCING
+          vec3 o = instanceMatrix[3].xyz;
+          float k = 1.0;
+          if (uFade > 0.0) k = 1.0 - smoothstep(0.82 * uFade, 0.98 * uFade, distance(o.xz, cameraPosition.xz));
+          vec3 rel = mat3(instanceMatrix) * q;
+          vI.x = (rel.y / length(instanceMatrix[0].xyz) + 0.32) * 0.06; // (soil only around its foot)
+          vI.y = fract(o.x * 7.31 + o.z * 3.77);
+          q = o + rel * k;
+          vec3 s2 = vec3(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), dot(instanceMatrix[1].xyz, instanceMatrix[1].xyz), dot(instanceMatrix[2].xyz, instanceMatrix[2].xyz));
+          n = mat3(instanceMatrix) * (n / s2);
+        #endif
+        vL = aInfo.z > 0.5 ? position : q;
+        vec4 w = modelMatrix * vec4(q, 1.0);
+        vP = w.xyz; vN = normalize(mat3(modelMatrix) * n);
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON}
+      ${MATTER}
+      varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC; varying vec3 vL;
+      void main() {
+        vec3 toP = vP - cameraPosition;
+        vec3 n = normalize(vN);
+        if (vI.z > 0.5) {
+          if (!gl_FrontFacing) n = -n;
+          vec2 vis = vec2(1.0);
+          if (vP.y - uOccR.w < 0.35) vis = skyView(vP + n * 0.02);
+          vec3 v = normalize(toP), r = reflect(v, n);
+          vec3 refl = r.y > 0.0 ? sky(r) : LIGHT * SOIL * 1.4;
+          float fr = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
+          float m = vI.z > 1.5 ? 0.02 : 0.30;
+          // Metal dulled by the descent and hot dust, no mirror finish.
+          float d1 = fbm(vL.xz * 9.0 + vL.y * 5.0, 0.0, 4, 0.6).x;
+          vec3 alb = vC * (0.62 + 0.6 * d1);
+          float d2 = fbm(vL.zy * 3.1 + vL.x * 4.0 + 20.0, 0.0, 3, 0.6).x;
+          alb *= mix(vec3(1.0), mix(vec3(1.05, 0.82, 0.55), vec3(0.72, 0.74, 0.86), d1), 0.75 * smoothstep(0.35, 0.65, d2));
+          alb = mix(alb, SOIL * 1.7, 0.6 * smoothstep(0.45, 0.62, d2 * 0.6 + d1 * 0.5) * clamp(0.35 + n.y, 0.0, 1.0));
+          vec3 c = alb * lit(n, vis) + refl * (m + 0.25 * fr) * vis.x * (0.5 + 0.8 * d1) * (vI.z > 1.5 ? vec3(1.0) : vC * 1.6);
+          gl_FragColor = finish(haze(c, toP));
+          return;
+        }
+        // Rock texture on the plane the face looks along.
+        vec3 an = abs(n);
+        vec2 p = an.y > 0.6 ? vP.xz : (an.x > an.z ? vP.zy : vP.xy);
+        float fp = length(fwidth(p)) * 0.7;
+        p += floor(vI.y * 97.0) * 1.37;
+        vec3 big = fbm(p * 3.1, fp * 3.1, 4, 0.6), mid = fbm(p * 23.0 + 9.0, fp * 23.0, 4, 0.75);
+        vec2 g = big.yz * 0.07 + mid.yz * 0.16;
+        float tone = (0.80 + 0.4 * big.x) * (0.30 + 1.4 * mid.x);
+        tone *= 0.72 + 0.56 * fbm(p * 140.0, fp * 140.0, 2, 0.7).x;
+        // Pits and dark grains of the rough top.
+        float pit = smoothstep(0.62, 0.74, fbm(p * 61.0, fp * 61.0, 2, 0.6).x);
+        tone *= 1.0 - 0.35 * pit;
+        if (an.y > 0.6) {
+          // Thin laminae flaked off the top: an irregular step along a noise contour.
+          float l = big.x + 0.25 * (mid.x - 0.5);
+          float w = max(fwidth(l), 0.004);
+          float e1 = (1.0 - smoothstep(0.0, w * 1.5 + 0.010, abs(l - 0.47 - 0.05 * vI.y))) * smoothstep(0.4, 0.62, nd(p * 6.0 + 50.0).x);
+          tone *= 1.0 - 0.3 * e1 * (1.0 - smoothstep(0.004, 0.02, fp));
+          tone *= l > 0.47 + 0.05 * vI.y ? 1.08 : 0.93;
+          n = normalize(n + vec3(-g.x, 0.0, -g.y));
+        } else {
+          // Bedding seen on the broken edge.
+          float y = vP.y * 120.0 + 5.0 * nd(p * 7.0).x;
+          float k = 1.0 - smoothstep(0.003, 0.012, fp);
+          tone *= 1.0 - 0.4 * k * smoothstep(0.55, 0.9, nd(vec2(y, vI.y * 50.0)).x);
+          n = normalize(n + 0.35 * vec3(g.x, g.y, g.x));
+        }
+        vec3 alb = SLAB * vC * tone * (0.8 + 0.4 * vI.y);
+        // Soil in the hollows and drifted against the edges.
+        float drift = (1.0 - smoothstep(0.0, 0.02, vI.x - 0.02 * big.x)) * 0.9 + (1.0 - smoothstep(0.30, 0.50, big.x * 0.7 + mid.x * 0.3)) * 0.55 * step(0.6, an.y);
+        alb = mix(alb, soilColor(vP.xz, fp), clamp(drift, 0.0, 0.9));
+        vec2 vis = skyView(vP + vec3(n.x * 0.035, 0.013, n.z * 0.035)) * blobs(vP, n);
+        // The broken edge faces the ground as much as the sky.
+        vis *= mix(0.62, 1.0, smoothstep(0.1, 0.7, an.y));
+        gl_FragColor = finish(haze(alb * lit(n, vis), toP));
+      }`,
+    side: THREE.DoubleSide,
+  });
+
+export const skyMaterial = (): THREE.ShaderMaterial =>
+  new THREE.ShaderMaterial({
+    uniforms: { ...shared },
+    vertexShader: 'varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
+    fragmentShader: `${COMMON}\nvarying vec3 vD;\nvoid main(){ gl_FragColor = finish(sky(normalize(vD))); }`,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+
+/** Height of whatever stands on the soil, seen from above (relative to uOccR.w). */
+export const occluderMaterial = (): THREE.ShaderMaterial =>
+  new THREE.ShaderMaterial({
+    uniforms: { uOccR: shared.uOccR },
+    vertexShader: /* glsl */ `
+      varying float vY;
+      void main() {
+        vec4 q = vec4(position, 1.0);
+        #ifdef USE_INSTANCING
+          q = instanceMatrix * q;
+        #endif
+        q = modelMatrix * q; vY = q.y;
+        gl_Position = projectionMatrix * viewMatrix * q;
+      }`,
+    fragmentShader: 'uniform vec4 uOccR; varying float vY; void main(){ gl_FragColor = vec4(vY - uOccR.w, 0.0, 0.0, 1.0); }',
+    side: THREE.DoubleSide,
+  });
