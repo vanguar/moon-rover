@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { TOUCH } from './device';
-import { ARCH, archDist, lakeR, noise3, pillarDist, PILLARS, rock } from './lakeplan';
+import { ARCH, archDist, lakeR, noise3, type Pillar, pillarDist, PILLARS, rock } from './lakeplan';
 import { len, rng, smooth } from './noise';
 import { cliffMaterial, stoneMaterial } from './shaders';
 import { chip } from './stones';
@@ -108,7 +108,7 @@ export class Lake {
     this.feet = PILLARS.map((p) => height(p.x, p.z));
     this.archFoot = Math.min(...[-10, 0, 10].map((u) => height(ARCH.x + ARCH.ux * u, ARCH.z + ARCH.uz * u)));
     PILLARS.forEach((p, k) => {
-      const R = p.R * 2.3 + 0.6;
+      const R = this.spread(p);
       const iron = (x: number, y: number, z: number) => 0.32 + 0.45 * smooth(-0.1, 0.35, noise3(p.seed, y / 2.6, 40)) - 0.2 * (y / p.H) + 0.2 * noise3(x / 2, y / 2, z / 2);
       const m = new THREE.Mesh(skin((x, y, z) => pillarDist(p, x, y, z), [-R, -1.2, -R], [R, p.H + 1.2, R], cell, (x, y, z, cap) => [cap, iron(x, y, z), p.seed / 10]), mat);
       m.position.set(p.x, this.feet[k], p.z);
@@ -123,12 +123,17 @@ export class Lake {
     this.group.add(this.rocks);
     this.debris();
     const crumb = chip(8200, 1, 0.7, true), t = crumb.getAttribute('aTint');
-    for (let i = 0; i < t.count; i++) t.setXYZ(i, 0.62, 0.4, 0.34);
+    for (let i = 0; i < t.count; i++) t.setXYZ(i, 0.6, 0.49, 0.42);
     this.mesh = new THREE.InstancedMesh(crumb, stoneMaterial(), CRUMBS);
     this.mesh.frustumCulled = false;
     this.mesh.count = 0;
     this.group.add(this.mesh);
     this.group.traverse((o) => (o.renderOrder = -1));
+  }
+
+  /** Half width of the box a pillar fits in. */
+  private spread(p: Pillar): number {
+    return p.R * (p.shape[0] + p.flat) + Math.max(Math.abs(p.lx), Math.abs(p.lz)) * 0.6 + 1.1;
   }
 
   /** What the caps have shed: large angular blocks close in, small ones farther out. */
@@ -142,9 +147,9 @@ export class Lake {
       lists[kind].push(new THREE.Matrix4().compose(new THREE.Vector3(x, this.height(x, z) + s * (0.32 * r() - 0.12), z), q, new THREE.Vector3(s, s * (0.6 + 0.5 * r()), s * (0.8 + 0.4 * r()))));
     };
     for (const p of PILLARS)
-      for (let n = Math.round(p.H * (TOUCH ? 9 : 18)); n > 0; n--) {
+      for (let n = Math.round((3 + p.H) * (TOUCH ? 8 : 15)); n > 0; n--) {
         // Each sheds to one side more than to the others.
-        const a = p.seed * 2.1 + (r() + r() + r() - 1.5) * 2.6, d = p.R * 1.35 - Math.log(1 - 0.95 * r()) * 0.95;
+        const a = p.seed * 2.1 + (r() + r() + r() - 1.5) * 2.6, d = p.R * (p.lie ? 0.9 : 1.35) - Math.log(1 - 0.95 * r()) * 0.95;
         put(p.x + Math.cos(a) * d, p.z + Math.sin(a) * d, Math.min(0.55, 0.06 * (1 - 0.99 * r()) ** -0.62) * (d > p.R * 2.2 ? 0.55 : 1));
       }
     for (let n = TOUCH ? 420 : 900; n > 0; n--) {
@@ -155,7 +160,7 @@ export class Lake {
     const mat = stoneMaterial();
     lists.forEach((l, k) => {
       const g = chip(8100 + k, 1, 0.75, true), t = g.getAttribute('aTint'), a = 0.8 + 0.35 * r();
-      const [cr, cg, cb] = k >= KINDS ? [1.75, 1.2, 0.95] : [0.62, 0.4, 0.34];
+      const [cr, cg, cb] = k >= KINDS ? [0.95, 0.82, 0.72] : [0.55, 0.45, 0.4];
       for (let i = 0; i < t.count; i++) t.setXYZ(i, cr * a, cg * a, cb * a);
       const m = new THREE.InstancedMesh(g, mat, l.length);
       l.forEach((x, i) => m.setMatrixAt(i, x));
@@ -167,7 +172,7 @@ export class Lake {
   dist(x: number, y: number, z: number): number {
     let d = 99;
     PILLARS.forEach((p, k) => {
-      const dx = x - p.x, dz = z - p.z, l = len(dx, dz) - p.R * 2.3 - 0.6, up = y - this.feet[k] - p.H;
+      const dx = x - p.x, dz = z - p.z, l = len(dx, dz) - this.spread(p), up = y - this.feet[k] - p.H;
       d = Math.min(d, l > 1 ? l : up > 2 ? up : pillarDist(p, dx, y - this.feet[k], dz));
     });
     const dx = x - ARCH.x, dz = z - ARCH.z, u = dx * ARCH.ux + dz * ARCH.uz, w = dz * ARCH.ux - dx * ARCH.uz, out = Math.max(Math.abs(u) - 15.5, Math.abs(w) - 5.5);
@@ -204,7 +209,7 @@ export class Lake {
   update(dt: number, at: THREE.Vector3): void {
     if ((this.wait -= dt) < 0 && this.near(at.x, at.z)) {
       this.wait = 5 + 14 * Math.random();
-      this.shed(len(at.x - ARCH.x, at.z - ARCH.z) < 30 && Math.random() < 0.7 ? -1 : Math.floor(Math.random() * PILLARS.length));
+      this.shed(len(at.x - ARCH.x, at.z - ARCH.z) < 30 && Math.random() < 0.7 ? -1 : Math.floor(Math.random() * 9));
     }
     let moved = false;
     this.loose.forEach((c, i) => {
@@ -256,7 +261,7 @@ export class Lake {
     } else {
       const q = PILLARS[k], a = Math.random() * 6.28;
       out.set(Math.cos(a), 0, Math.sin(a));
-      p.set(q.x + q.lx * 0.9, this.feet[k] + q.H * (q.slab ? 0.92 : 0.76), q.z + q.lz * 0.9);
+      p.set(q.x + q.lx * 0.9, this.feet[k] + q.H * (0.6 + 0.35 * Math.random()), q.z + q.lz * 0.9);
     }
     // Out to the surface.
     for (let i = 0; i < 60 && this.dist(p.x, p.y, p.z) < 0.12; i++) p.addScaledVector(out, 0.12);
