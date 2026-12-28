@@ -14,6 +14,8 @@
       #worlds a, #worlds b { padding: 9px 14px; border-radius: 999px; border: 1.5px solid #ffe9c866; background: #2a180866; color: #ffe9c8; font: 600 14px system-ui, sans-serif; text-decoration: none; }
       #worlds button { width: 40px; padding: 0; border-radius: 999px; border: 1.5px solid #ffe9c866; background: #2a180866; color: #ffe9c8; display: grid; place-items: center; cursor: pointer; }
       #worlds svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      #worlds #twice { font: 700 14px system-ui, sans-serif; }
+      #worlds #twice.on { background: #ffe9c8cc; color: #2a1808; }
       #worlds button.off .waves, #worlds button:not(.off) .cross { display: none; }
       #fact { position: fixed; left: 50%; top: calc(var(--top, 12px) + env(safe-area-inset-top) + 118px); transform: translateX(-50%); width: min(460px, calc(100vw - 48px)); box-sizing: border-box; padding: 11px 15px; border-radius: 12px; background: #2a1808cc; line-height: 1.4; opacity: 0; transition: opacity 0.5s; pointer-events: none; }
       #fact.on { opacity: 1; }
@@ -68,7 +70,7 @@
   </head>
   <body>
     <div id="info">Венера: строю местность…</div>
-    <nav id="worlds"><a data-world="moon">Луна</a><a data-world="mars">Марс</a><b data-world="venus">Венера</b><button id="mute" type="button"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" /><path class="waves" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" /><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5" /></svg></button></nav>
+    <nav id="worlds"><a data-world="moon">Луна</a><a data-world="mars">Марс</a><b data-world="venus">Венера</b><button id="twice" type="button" aria-pressed="false">×2</button><button id="mute" type="button"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" /><path class="waves" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" /><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5" /></svg></button></nav>
     <div id="mission">
       <div id="m-step"></div>
       <div class="bar"><div id="m-heat"></div></div>

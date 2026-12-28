@@ -96,9 +96,13 @@ try {
 const sound = new VenusSound(volume);
 /** Screen-right part of a horizontal offset, m. */
 const rightward = (dx: number, dz: number) => dx * camera.matrixWorld.elements[0] + dz * camera.matrixWorld.elements[2];
-walker.onStep = (x, _y, z, rock) => {
-  if (!rock) prints.add(x, z);
-  sound.step(rock ? 'slab' : zone(x, z).dune > 0.45 ? 'sand' : 'soil', rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, Math.min(1, walker.vel.length()));
+walker.onStep = (x, _y, z, rock, weight) => {
+  if (!rock && weight > 0.5) prints.add(x, z);
+  sound.step(rock ? 'slab' : zone(x, z).dune > 0.45 ? 'sand' : 'soil', rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, Math.min(1, walker.vel.length()) * weight - (weight < 0.5 ? 0.6 : 0));
+};
+walker.onSlip = (x, y, z) => {
+  sound.scrape(rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, camera.position.distanceTo(walker.pos));
+  falls.puff(x, y + 0.03, z, 0, 0.12, 0, 0.1, 0.22);
 };
 const heard = (p: THREE.Vector3): [number, number] => {
   const d = p.distanceTo(camera.position);
@@ -255,6 +259,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyP') nextPano();
   if (e.code === 'KeyF') setFree(!free);
   if (e.code === 'KeyM') mute.click();
+  if (e.code === 'KeyX') twice.click();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -288,6 +293,17 @@ canvas.addEventListener('pointermove', (e) => {
 // Touch: a stick (forward / turn, as far as it is pushed) and buttons.
 const stick = { x: 0, y: 0 };
 let run = false;
+/** Doubles whatever pace it goes at. */
+let turbo = false;
+const twice = document.getElementById('twice') as HTMLButtonElement;
+twice.title = T('twice');
+twice.setAttribute('aria-label', T('twice'));
+twice.addEventListener('click', () => {
+  turbo = !turbo;
+  twice.classList.toggle('on', turbo);
+  twice.setAttribute('aria-pressed', String(turbo));
+  twice.blur();
+});
 {
   const base = document.getElementById('stick')!, knob = document.getElementById('knob')!;
   let id = -1;
@@ -481,8 +497,88 @@ function chase(dt: number): void {
   eye.set(aimAt.x + ux * reach, aimAt.y + uy * reach, aimAt.z + uz * reach);
   const rim = cliffs.cap(eye.x, eye.z);
   eye.y = Math.max(eye.y, ground.height(eye.x, eye.z) + 0.25, rim !== null && rim < eye.y + 0.8 ? rim + 0.25 : -1e9); // (a rim far overhead is a roof)
+  flight(dt, atWall);
   camera.position.copy(eye);
   camera.lookAt(aimAt);
+}
+/** Rock or soil at a point (a rim overhead counts, as the map of tops sees it from above). */
+function solid(x: number, y: number, z: number): boolean {
+  if (y < ground.height(x, z) + 0.15) return true;
+  if (cliffDist(x, z) < -1.6) return false;
+  const top = cliffs.cap(x, z);
+  return top !== null && y < top + 0.15;
+}
+/** Nothing but air between two points (the first `skip` metres from a are not looked at). */
+function clear(a: THREE.Vector3, b: THREE.Vector3, skip = 0): boolean {
+  const d = a.distanceTo(b), n = Math.ceil(d / 0.2);
+  for (let i = 0; i <= n; i++) {
+    const t = i / Math.max(1, n);
+    if (t * d >= skip && solid(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)) return false;
+  }
+  return true;
+}
+/**
+ * When rock comes between the camera and the walker - it has gone over the brink - the camera flies
+ * after it like a small drone: out over the edge, down through the air, never through the cliff.
+ */
+const air = { on: false, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, gap: new THREE.Vector3() };
+const spot = new THREE.Vector3(), way = new THREE.Vector3();
+function flight(dt: number, atWall: number): void {
+  const seen = atWall < -14 || atWall > 14 || (!solid(eye.x, eye.y, eye.z) && clear(aimAt, eye, 0.9));
+  if (!air.on) {
+    // (A step of the camera itself through a corner of the rock counts too.)
+    if (seen || !walker.pos.lengthSq() || camera.position.distanceTo(aimAt) > 40) {
+      eye.add(air.gap.multiplyScalar(Math.exp(-dt * 3)));
+      return;
+    }
+    air.on = true;
+    air.pos.copy(camera.position);
+    air.vel.set(0, 0, 0);
+    air.yaw = Math.atan2(air.pos.x - aimAt.x, air.pos.z - aimAt.z);
+  }
+  const [nx, nz] = outward(aimAt.x, aimAt.z);
+  if (seen) spot.copy(eye);
+  else {
+    // A place in the open to watch from: the nearest way round, not too close.
+    let best = -1e9;
+    const far = Math.min(orbit.dist, 5), was = air.yaw;
+    for (let i = 0; i < 24; i++) {
+      const a = was + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 0.262;
+      for (const p of [Math.max(0.15, orbit.pitch), 0.8]) {
+        way.set(aimAt.x + Math.sin(a) * Math.cos(p) * far, aimAt.y + Math.sin(p) * far, aimAt.z + Math.cos(a) * Math.cos(p) * far);
+        if (!clear(aimAt, way, 0.9)) continue;
+        const score = 0.6 * (Math.sin(a) * nx + Math.cos(a) * nz) - 0.05 * i - (p > 0.7 ? 0.3 : 0);
+        if (score > best) {
+          best = score;
+          spot.copy(way);
+          air.yaw = a;
+        }
+      }
+    }
+    if (best < -1e8) spot.set(aimAt.x + nx * 3, aimAt.y + 2, aimAt.z + nz * 3);
+  }
+  if (!clear(air.pos, spot)) {
+    // Over the edge first, then down.
+    const ex = aimAt.x + nx * atWall, ez = aimAt.z + nz * atWall, top = Math.max(cliffs.cap(ex - nx, ez - nz) ?? -1e9, cliffs.cap(ex, ez) ?? -1e9, aimAt.y);
+    way.set(ex + nx * 3, Math.max(top + 1.5, air.pos.y), ez + nz * 3);
+    if (clear(air.pos, way)) spot.copy(way);
+    else spot.copy(air.pos).setY(air.pos.y + 3);
+  }
+  const want = way.copy(spot).sub(air.pos).multiplyScalar(3.6).clampLength(0, 17);
+  air.vel.lerp(want, 1 - Math.exp(-dt * 9));
+  way.copy(air.pos);
+  air.pos.addScaledVector(air.vel, dt);
+  if (solid(air.pos.x, air.pos.y, air.pos.z)) {
+    // (Along the rock, not into it.)
+    air.vel.set(nx * 3, 4, nz * 3);
+    air.pos.copy(way).addScaledVector(air.vel, dt);
+  }
+  for (let i = 0; i < 12 && solid(air.pos.x, air.pos.y, air.pos.z); i++) air.pos.set(air.pos.x + nx * 0.06, air.pos.y + 0.12, air.pos.z + nz * 0.06);
+  if (seen && air.pos.distanceTo(eye) < 0.6) {
+    air.on = false;
+    air.gap.copy(air.pos).sub(eye);
+  }
+  eye.copy(air.pos);
 }
 const goal = new THREE.Vector3();
 const cpu = { ms: 0 };
@@ -499,7 +595,7 @@ function frame(now: number): void {
   // (The detailed relief reaches 190 m from the centre.)
   view.x = Math.max(-180, Math.min(180, view.x));
   view.z = Math.max(-180, Math.min(180, view.z));
-  const dh = Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), pace1 = run || keys.has('ShiftLeft') ? 1.3 : 0.75;
+  const dh = Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), pace1 = (run || keys.has('ShiftLeft') ? 1.3 : 0.75) * (turbo ? 2 : 1);
   // (Hull frame: +x is the walker's left.)
   walker.cmd = free || pano || pay.open || !mission.alive || walker.falling ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
   if (Math.max(Math.abs(walker.pos.x), Math.abs(walker.pos.z)) > 180) walker.place(walker.pos.x * 0.97, walker.pos.z * 0.97, walker.yaw + Math.PI);
@@ -581,4 +677,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

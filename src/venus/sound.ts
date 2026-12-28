@@ -214,6 +214,11 @@ export class VenusSound {
     this.fall(14.1, 8.8, 0.9, 0.9 * size, 0, 0);
   }
 
+  /** A pad slides off a stone: a short dry rub. */
+  scrape(pan: number, dist: number): void {
+    this.fall(6.05 + 2 * Math.random(), 0.45, 1.1, 0.2, pan, dist);
+  }
+
   /** A pad touches down; pan -1..1 as seen by the camera, strength 0..1. */
   step(on: Footing, pan: number, strength: number): void {
     const ctx = this.ctx;
@@ -224,7 +229,7 @@ export class VenusSound {
     this.last = (this.last + 1 + Math.floor(hash2(k, 3, 6) * (count - 1))) % count;
     s.buffer = this.steps;
     s.playbackRate.value = rate * (0.92 + 0.16 * hash2(k, 4, 6));
-    g.gain.value = loud * (0.55 + 0.45 * strength) * (0.75 + 0.5 * hash2(k, 5, 6));
+    g.gain.value = loud * Math.max(0.08, 0.55 + 0.45 * strength) * (0.75 + 0.5 * hash2(k, 5, 6));
     p.pan.value = Math.max(-0.8, Math.min(0.8, pan));
     s.connect(g).connect(p).connect(this.feetNear);
     s.start(0, (first + this.last) * SLOT, SLOT);

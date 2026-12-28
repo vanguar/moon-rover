@@ -14,6 +14,10 @@ import { Wreck, type Blow } from './wreck';
  * and its neighbours carry the load, so the gait comes out of the motion itself.
  * Simplification: while it walks the legs have no inertia of their own.
  *
+ * A pad set down on the slant or the edge of a stone may slide off it; the walker dips toward that
+ * foot and catches itself. On ground that has let it down, or that is rough, it goes with care: slower,
+ * its leading feet touch the ground once or twice before they take weight, and move on from a bad spot.
+ *
  * It keeps its feet on anything short of a precipice. Over the brink, once the centre of mass has
  * left the feet that stand, it falls as an articulated body: the hull and the three joints of every
  * leg move by gravity, drag, contact with friction and joint motors of limited torque. It rights
@@ -90,6 +94,10 @@ interface Leg {
   /** Nothing to stand on within reach: it hangs. */
   hangs: boolean;
   sink: number;
+  /** Sliding off a stone: seconds left, speed, m/s. */
+  slip: number; sv: number;
+  /** Careful step: touches still to make, time into the present one, spots tried. */
+  taps: number; tap: number; tries: number;
   /** Force on the hull through this leg, N. */
   px: number; py: number; pz: number;
 }
@@ -124,6 +132,10 @@ export class Walker {
   /** How long it has been driven on at a brink, and without support, s. */
   private dare = 0;
   private unheld = 0;
+  /** How carefully it goes, 0..1; what a slip has taught it (fades); time to the next possible slip, s. */
+  care = 0;
+  private shaken = 0;
+  private calm = 0;
   private points: Point[] = [];
   private acc = 0;
   /** What the falls have done to it. */
@@ -131,7 +143,12 @@ export class Walker {
   private blows: Blow[] = [];
   private before = new THREE.Vector3();
   private parts: THREE.InstancedMesh[];
-  onStep?: (x: number, y: number, z: number, rock: boolean) => void;
+  /** A pad touches down; weight 0..1 (a careful touch is light). */
+  onStep?: (x: number, y: number, z: number, rock: boolean, weight: number) => void;
+  /** A pad slides off a stone. */
+  onSlip?: (x: number, y: number, z: number) => void;
+  /** Chance of a slip where the pad stands badly; replaced by the checks. */
+  luck = Math.random;
 
   constructor(private ground: Surface, x: number, z: number, yaw: number) {
     for (let i = 0; i < N; i++) {
@@ -139,7 +156,7 @@ export class Walker {
       const az = side * THREE.MathUtils.degToRad([32, 70, 110, 148][i % 4]);
       this.legs.push({
         hx: Math.sin(az) * HIP_R, hz: Math.cos(az) * HIP_R * 1.15, az, x: 0, y: 0, z: 0, load: 1, swing: false, t: 0, dur: 0.4,
-        fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, top: 0, q: [az, 0.7, 1.5], w: [0, 0, 0], goal: [az, 0.7, 1.5], touch: false, rock: false, hangs: false, sink: 0, px: 0, py: 0, pz: 0,
+        fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, top: 0, q: [az, 0.7, 1.5], w: [0, 0, 0], goal: [az, 0.7, 1.5], touch: false, rock: false, hangs: false, sink: 0, slip: 0, sv: 0, taps: 0, tap: -1, tries: 0, px: 0, py: 0, pz: 0,
       });
     }
     const point = (at: Point['at'], leg: number, part: number, r: number): Point => ({ at, leg, part, r, qx: 1e9, qy: 0, qz: 0, free: 0, sx: 0, sy: 0, sz: 0, nx: 0, ny: 1, nz: 0, mu: 0.6, x: 0, y: 0, z: 0, deep: 0, J: new Float64Array(9), aim: 0, push: 0, tx: 0, ty: 0, tz: 0, shift: 0 });
@@ -177,7 +194,7 @@ export class Walker {
     this.fall = null;
     this.wreck.reset();
     this.wrecked = this.still = this.rising = false;
-    this.dare = this.unheld = 0;
+    this.dare = this.unheld = this.care = this.shaken = 0;
     for (const c of this.points) c.qx = 1e9;
     if (this.ground.level !== undefined) this.ground.level = 1e9;
     this.quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
@@ -188,7 +205,7 @@ export class Walker {
       const [hx, hz] = this.home(l, x, z);
       this.footTarget(l, hx, hz);
       l.x = l.tx; l.y = l.ty; l.z = l.tz;
-      l.load = 1; l.swing = false; l.sink = 0; l.hangs = false;
+      l.load = 1; l.swing = false; l.sink = 0; l.hangs = false; l.slip = 0; l.taps = 0; l.tap = -1;
       sum += l.y;
     }
     this.pos.set(x, sum / N + STAND, z);
@@ -262,14 +279,15 @@ export class Walker {
     // (A step it can climb down is no brink: there it keeps its balance whatever it is told.)
     const go = Math.hypot(c.fwd, c.side), ax = (sy * c.fwd + cy * c.side) / (go || 1), az = (cy * c.fwd - sy * c.side) / (go || 1);
     this.dare = brink && go > 0.2 && this.legs.some((l) => l.hangs && [0, 0.7, 1.4].some((k) => this.abyss(l.x + ax * k, l.z + az * k))) ? this.dare + STEP : Math.max(0, this.dare - STEP * 2);
-    const slow = Math.max(this.dare > 1.1 ? 0.9 : 0, 1 - THREE.MathUtils.smoothstep(strain, 0.92, 1.1)) * (this.rising ? 0.15 : 1) * (brink ? 0.45 : 1);
-    w.fwd = ease(w.fwd, c.fwd * slow, 1.1);
+    const slow = Math.max(this.dare > 1.1 ? 0.9 : 0, 1 - THREE.MathUtils.smoothstep(strain, 0.92, 1.1)) * (this.rising ? 0.15 : 1) * (brink ? 0.45 : 1) * (1 - 0.45 * this.care);
+    w.fwd = ease(w.fwd, c.fwd * slow, 1.1 + 0.6 * Math.max(0, go - 1.3));
     w.side = ease(w.side, c.side * slow, 1.1);
     w.turn = ease(w.turn, c.turn * slow, 1.6);
     const safe = this.balance(sy * w.fwd + cy * w.side, cy * w.fwd - sy * w.side), vx = safe.x, vz = safe.y;
     const speed = Math.hypot(vx, vz) + Math.abs(w.turn) * 1.1;
 
-    const stanceT = 0.62 - 0.12 * Math.min(1, speed);
+    const fast = Math.min(1, Math.max(0, speed - 1.4) / 1.2), stanceT = 0.62 - 0.12 * Math.min(1, speed) - 0.16 * fast;
+    this.calm -= STEP;
     let pick: Leg | null = null, urge = 0;
     for (let i = 0; i < N; i++) {
       const l = this.legs[i];
@@ -291,7 +309,11 @@ export class Walker {
         l.hangs = true;
         continue;
       }
-      l.load = Math.min(1, l.load + STEP / 0.09);
+      if (l.slip > 0) {
+        this.slide(l);
+        continue;
+      }
+      l.load = Math.min(1, l.load + STEP / (0.09 + 0.2 * this.care - 0.04 * fast));
       const e = Math.hypot(l.x - hx - fx * stanceT * 0.5, l.z - hz - fz * stanceT * 0.5) / (speed < 0.03 ? 0.3 : 0.1 + 0.34 * Math.min(1.2, speed)); // (at rest it does not shuffle)
       if (e > 1 && e > urge && this.mayLift(i)) {
         urge = e;
@@ -301,10 +323,15 @@ export class Walker {
     if (pick) {
       pick.swing = true;
       pick.t = 0;
-      pick.dur = 0.5 - 0.16 * Math.min(1, speed);
+      pick.dur = (0.5 - 0.16 * Math.min(1, speed) - 0.1 * fast) * (1 + 0.35 * this.care);
+      pick.tries = 0;
+      pick.tap = -1;
       pick.fx = pick.x; pick.fy = pick.y; pick.fz = pick.z;
       pick.top = -1e9;
       const [hx, hz] = this.home(pick, p.x, p.z);
+      // The feet that go first feel the ground.
+      const lead = ((hx - p.x) * vx + (hz - p.z) * vz) / (Math.hypot(vx, vz) || 1);
+      pick.taps = this.care > 0.35 && lead > 0.45 ? (this.care > 0.7 ? 2 : 1) : 0;
       this.footTarget(pick, hx + vx * (pick.dur + stanceT / 2), hz + vz * (pick.dur + stanceT / 2));
       this.shallow(pick);
       this.setTop(pick);
@@ -324,6 +351,14 @@ export class Walker {
       sxx += x * x; szz += z * z; sxz += x * z; sxh += x * h; szh += z * h;
     }
     const det = sxx * szz - sxz * sxz, gx = (sxh * szz - szh * sxz) / det, gz = (szh * sxx - sxh * sxz) / det;
+    if ((this.tick & 15) === 0) {
+      // Uneven footholds, a brink, a slip a moment ago: with care.
+      let rough = 0;
+      for (const l of this.legs) if (!l.hangs) rough += ((l.swing ? l.ty : l.y) - my - gx * (l.x - p.x) - gz * (l.z - p.z)) ** 2;
+      const want = Math.max(this.shaken, 0.8 * THREE.MathUtils.smoothstep(Math.sqrt(rough / Math.max(1, mw)), 0.07, 0.2), brink ? 0.7 : 0);
+      this.shaken = Math.max(0, this.shaken - (STEP * 16) / 7);
+      this.care += Math.min(STEP * 16 * 1.6, Math.max(-STEP * 16 * 0.3, want - this.care));
+    }
     // The hull leans with the slope, but less than the slope itself.
     const tilt = Math.hypot(gx, gz), held = tilt > 1e-6 ? Math.min(tilt * 0.65, 0.5) / tilt : 0;
     const n = this.refUp, turnBy = n.angleTo(T1.set(-gx * held, 1, -gz * held).normalize());
@@ -850,19 +885,111 @@ export class Walker {
     l.x += (l.fx + (l.tx - l.fx) * s - l.x) * 0.35;
     l.z += (l.fz + (l.tz - l.fz) * s - l.z) * 0.35;
     const rise = THREE.MathUtils.smootherstep(t, 0, 0.45), fall = THREE.MathUtils.smootherstep(t, 0.5, 1);
-    l.y = t < 0.48 ? l.fy + (l.top - l.fy) * rise : l.top + (l.ty - l.top) * fall;
-    if (t >= 1) {
+    // (No faster than a leg moves, should the goal change under way.)
+    const to = t < 0.48 ? l.fy + (l.top - l.fy) * rise : l.top + (l.ty - l.top) * fall, most = 6 * STEP;
+    if (l.tap < 0) l.y += Math.min(most, Math.max(-most, to - l.y));
+    if (t >= 1 && Math.abs(l.y - l.ty) < 0.07) {
       l.x = l.tx; l.y = l.ty; l.z = l.tz;
+      const drop = this.beyond(this.ground.surface(l.x, l.z));
+      if (l.taps > 0 && !drop && this.feel(l)) return;
+      l.tap = -1;
       l.swing = false;
-      if (this.beyond(this.ground.surface(l.x, l.z))) {
+      if (drop) {
         l.hangs = true;
         l.y = this.pos.y - STAND;
         return;
       }
       l.load = 0.05;
       l.sink = 0;
-      this.onStep?.(l.x, l.y, l.z, l.rock);
+      this.onStep?.(l.x, l.y, l.z, l.rock, 1);
+      // Set down badly on a stone, the pad may not hold (never where a fall would follow).
+      const bad = this.unsure(l), hurry = 0.5 + 0.5 * Math.min(1.6, Math.hypot(this.vel.x, this.vel.z));
+      if (bad > 0 && this.calm < 0 && !this.legs.some((q) => q.hangs || q.slip > 0) && this.luck() < 0.5 * bad * hurry * (1 - 0.75 * this.care)) {
+        l.slip = 0.4;
+        l.sv = 0.15;
+        this.calm = 2.5;
+        this.shaken = 1;
+        // The weight it was to carry is not held: the hull dips to that side.
+        this.omega.x += 0.3 * (l.z - this.pos.z);
+        this.omega.z -= 0.3 * (l.x - this.pos.x);
+        this.vel.y -= 0.12;
+        this.onSlip?.(l.x, l.y, l.z);
+      }
     }
+  }
+
+  /** Way down at a foot (into SLOPE), and how steep, as the pad feels it. */
+  private slope(l: Leg): number {
+    const e = 0.05, at = (x: number, z: number) => this.ground.surface(l.x + x, l.z + z), cap = (v: number) => Math.min(1.5, Math.max(-1.5, v));
+    SLOPE.set(cap((at(-e, 0) - at(e, 0)) / (2 * e)), cap((at(0, -e) - at(0, e)) / (2 * e)));
+    return SLOPE.length();
+  }
+
+  /** How badly a pad stands on a stone: 0 firmly .. 1 on a slant or an edge. */
+  private unsure(l: Leg): number {
+    const s = this.slope(l);
+    return l.rock ? THREE.MathUtils.smoothstep(s, 0.28, 0.85) : 0;
+  }
+
+  /** A careful foot touches, lifts a little, touches again; from a bad spot it moves on. False: it may stand. */
+  private feel(l: Leg): boolean {
+    const T = 0.3;
+    if (l.tap < 0) {
+      l.tap = 0;
+      this.onStep?.(l.x, l.y, l.z, l.rock, 0.15);
+      if (l.tries < 2 && this.unsure(l) > 0.25) {
+        // Not here: the pad gives. Another place a hand's breadth away.
+        l.tries++;
+        l.tap = -1;
+        const a = Math.atan2(SLOPE.x, SLOPE.y) + (l.tries - 1.5) * 1.6;
+        l.fx = l.x; l.fy = l.y; l.fz = l.z;
+        l.t = 0.12;
+        l.dur = 0.42;
+        l.top = -1e9;
+        this.footTarget(l, l.x + Math.sin(a) * 0.17, l.z + Math.cos(a) * 0.17);
+        this.shallow(l);
+        this.setTop(l);
+        return true;
+      }
+    }
+    l.tap += STEP;
+    // (Pressed for a moment, then lifted some centimetres and put back.)
+    const k = l.tap / T;
+    if (k >= 1) {
+      l.tap = 0;
+      l.taps--;
+      if (l.taps > 0) this.onStep?.(l.x, l.y, l.z, l.rock, 0.2);
+      return l.taps > 0;
+    }
+    l.y = l.ty + 0.055 * Math.sin(Math.PI * THREE.MathUtils.smoothstep(k, 0.3, 1)) ** 2;
+    return true;
+  }
+
+  /** The pad slides down the side of the stone until the ground stops it. */
+  private slide(l: Leg): void {
+    const s = this.slope(l), k = 1 / (s || 1);
+    l.slip -= STEP;
+    l.load = 0.12;
+    l.sv = Math.min(1.3, Math.max(0, l.sv + (s > 0.3 ? 5 * Math.min(1, s) : -4) * STEP));
+    l.x += SLOPE.x * k * l.sv * STEP;
+    l.z += SLOPE.y * k * l.sv * STEP;
+    let h = this.ground.surface(l.x, l.z);
+    if (h > l.y + 0.08) {
+      // (Against the next stone.)
+      l.x -= SLOPE.x * k * l.sv * STEP;
+      l.z -= SLOPE.y * k * l.sv * STEP;
+      h = this.ground.surface(l.x, l.z);
+      l.sv = l.slip = 0;
+    }
+    l.y = Math.min(Math.max(h, l.y - 2.2 * STEP), l.y + 0.02);
+    if (l.y - h > 0.01 && !this.beyond(h)) l.slip = Math.max(l.slip, STEP); // (still coming down)
+    else if (l.sv <= 0) l.slip = 0;
+    if (l.slip > 0) return;
+    l.slip = 0;
+    l.rock = this.ground.onRock;
+    l.load = 0.05;
+    if (this.beyond(h)) l.hangs = true;
+    else this.onStep?.(l.x, l.y, l.z, l.rock, 0.6);
   }
 
   /**
@@ -965,7 +1092,7 @@ const T1 = new THREE.Vector3(), T2 = new THREE.Vector3(), T3 = new THREE.Vector3
 const B1 = new THREE.Vector3(), B2 = new THREE.Vector3(), B3 = new THREE.Vector3();
 const Q1 = new THREE.Quaternion(), X1 = new THREE.Matrix4(), X2 = new THREE.Matrix4();
 const OWN = new THREE.Vector3();
-const HELD = new THREE.Vector2();
+const HELD = new THREE.Vector2(), SLOPE = new THREE.Vector2();
 /** How freely each joint turns under a push: 1 / inertia, 0 at its stop. */
 const FREE = new Float64Array(N * 3);
 const WANT = new Float64Array(N * 3), SPEED = new Float64Array(6 + N * 3), SHIFT = new Float64Array(6 + N * 3), ON: Point[] = [];
