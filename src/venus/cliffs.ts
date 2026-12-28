@@ -57,6 +57,9 @@ function relief(s: number, y: number, up: number, top: number): Skin {
   return { o, bed: w, tint: [t * (c[0] + (b.tint[0] - c[0]) * m), t * (c[1] + (b.tint[1] - c[1]) * m), t * (c[2] + (b.tint[2] - c[2]) * m)] };
 }
 
+/** Map of the rock's top seen from above: cell, corner, size. */
+const TOP = 0.12, TOP_X = -104, TOP_Z = 72, TOP_NX = 968, TOP_NZ = 926;
+
 type Vert = [number, number, number, number, number, number, number, number]; // x y z, above foot, r g b, bed
 
 export class Cliffs {
@@ -105,14 +108,43 @@ export class Cliffs {
     return best;
   }
 
-  /** The rim as it is drawn, over the relief map that only rises behind it; null away from it. */
+  /** Top of the rock as it is drawn, bulges and all, from above; null where there is none. */
   cap(x: number, z: number): number | null {
-    const d = cliffDist(x, z);
-    if (d < -0.1 || d > 2.8) return null;
-    const l = this.line[this.nearest(x, z)], g = this.height(x, z);
-    if (l.top < 0.25) return null;
-    const y = Math.max(g + 0.03, l.foot + l.top + 0.3 * (noise2(x * 1.3, z * 1.3, 653) - 0.5) * Math.min(1, Math.max(0, d / 0.75)));
-    return d < 2 ? y : y + (g - y) * ((d - 2) / 0.8);
+    const u = (x - TOP_X) / TOP, v = (z - TOP_Z) / TOP, i = Math.floor(u), j = Math.floor(v);
+    if (i < 0 || j < 0 || i >= TOP_NX - 1 || j >= TOP_NZ - 1) return null;
+    let sum = 0, w = 0;
+    for (let b = 0; b < 2; b++)
+      for (let a = 0; a < 2; a++) {
+        const h = this.tops[(j + b) * TOP_NX + i + a], k = (a ? u - i : 1 - u + i) * (b ? v - j : 1 - v + j);
+        if (h > -1e8) { sum += h * k; w += k; }
+      }
+    return w > 0.25 ? sum / w : null;
+  }
+  private tops = new Float32Array(TOP_NX * TOP_NZ).fill(-1e9);
+  /** Draws the triangles of a part into the map of tops. */
+  private stamp(pos: number[], index: number[]): void {
+    for (let k = 0; k < index.length; k += 3) {
+      const a = index[k] * 3, b = index[k + 1] * 3, c = index[k + 2] * 3;
+      const ax = (pos[a] - TOP_X) / TOP, az = (pos[a + 2] - TOP_Z) / TOP, bx = (pos[b] - TOP_X) / TOP, bz = (pos[b + 2] - TOP_Z) / TOP, cx = (pos[c] - TOP_X) / TOP, cz = (pos[c + 2] - TOP_Z) / TOP;
+      const D = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+      if (Math.abs(D) < 1e-9) continue;
+      for (let j = Math.max(0, Math.ceil(Math.min(az, bz, cz))); j <= Math.min(TOP_NZ - 1, Math.max(az, bz, cz)); j++)
+        for (let i = Math.max(0, Math.ceil(Math.min(ax, bx, cx))); i <= Math.min(TOP_NX - 1, Math.max(ax, bx, cx)); i++) {
+          const u = ((bz - cz) * (i - cx) + (cx - bx) * (j - cz)) / D, v = ((cz - az) * (i - cx) + (ax - cx) * (j - cz)) / D;
+          if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue;
+          const h = u * pos[a + 1] + v * pos[b + 1] + (1 - u - v) * pos[c + 1], q = j * TOP_NX + i;
+          if (h > this.tops[q]) this.tops[q] = h;
+        }
+    }
+  }
+
+  /** Inside the rock of the face: how deep, and the way out; null outside it. */
+  inside(p: { x: number; y: number; z: number }): { deep: number; nx: number; nz: number } | null {
+    if (cliffDist(p.x, p.z) < -1.6) return null;
+    const i = this.nearest(p.x, p.z), l = this.line[i];
+    if (l.top < 0.25 || p.y > l.foot + l.top - 0.15) return null;
+    const f = this.face(i, p.y), deep = (f.x - p.x) * l.nx + (f.z - p.z) * l.nz;
+    return deep > 0 ? { deep, nx: l.nx, nz: l.nz } : null;
   }
 
   /** Point of the face at arc index i, height y of the map. */
@@ -175,6 +207,7 @@ export class Cliffs {
       }
     }
     if (!index.length) return null;
+    this.stamp(pos, index);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));

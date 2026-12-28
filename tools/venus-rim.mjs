@@ -37,6 +37,7 @@ try {
       const l = L[i];
       if (l.top < 2.5) continue;
       w.pos.y = l.foot + l.top + 0.8; // (as if it stood up there)
+      V.stones.level = w.pos.y + 0.6;
       let gap = 0;
       for (let d = -1.4; d < 3.4; d += 0.1) {
         const x = l.x - l.nx * d, z = l.z - l.nz * d, s = seenTop(x, z), h = V.stones.surface(x, z);
@@ -64,13 +65,14 @@ try {
       const deep = () => { let up = window.seenTop(w.pos.x, w.pos.z) - w.pos.y; if (up <= 0) return 0; const f = w.wall(w.pos); return f ? Math.min(up, f.full ?? f.deep) : 0; };
       setTimeout(() => V.keys.add('KeyW'), 800);
       const f = () => {
-        if (w.falling && at === null) { let d = 0; const s = w.yaw; const y0 = window.seenTop(w.pos.x, w.pos.z); while (d < 3 && window.seenTop(w.pos.x + Math.sin(s) * d, w.pos.z + Math.cos(s) * d) > y0 - 1.5) d += 0.05; at = d; }
+        if (w.falling && at === null) { window.fellAt = { up: +w.upright.toFixed(2), under: +(w.pos.y - V.stones.surface(w.pos.x, w.pos.z)).toFixed(2), hang: w.legs.filter((l) => l.hangs).length, slide: +w.vel.length().toFixed(2) }; let d = 0; const s = w.yaw; const y0 = window.seenTop(w.pos.x, w.pos.z); while (d < 3 && window.seenTop(w.pos.x + Math.sin(s) * d, w.pos.z + Math.cos(s) * d) > y0 - 1.5) d += 0.05; at = d; }
         if (w.falling) { frames++; inside = Math.max(inside, deep()); }
-        if ((w.wrecked && w.still) || performance.now() - t0 > 28000) { V.keys.clear(); res({ k, fell: at !== null, toEdge: at === null ? null : +at.toFixed(2), inside: +inside.toFixed(2), wrecked: w.wrecked, drop: +(l.foot + l.top - w.pos.y).toFixed(1), d: +V.cliffDist(w.pos.x, w.pos.z).toFixed(1) }); } else requestAnimationFrame(f);
+        if ((w.wrecked && w.still) || performance.now() - t0 > 28000) { V.keys.clear(); res({ k, ...window.fellAt, fell: at !== null, toEdge: at === null ? null : +at.toFixed(2), inside: +inside.toFixed(2), wrecked: w.wrecked, drop: +(l.foot + l.top - w.pos.y).toFixed(1), d: +V.cliffDist(w.pos.x, w.pos.z).toFixed(1) }); } else requestAnimationFrame(f);
       };
       requestAnimationFrame(f);
     }), k);
-    const ok = q.fell && q.toEdge < 0.7 && q.inside < 0.35;
+    // (The rim is broken: over a deep notch in it, short of the edge, a fall is right too.)
+    const ok = q.fell && (q.toEdge < 0.7 || q.under > 1.5) && q.inside < 0.35;
     if (!ok) bad++;
     console.log(ok ? 'ok  ' : 'FAIL', JSON.stringify(q));
   }

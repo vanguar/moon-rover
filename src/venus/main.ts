@@ -116,14 +116,7 @@ const mission: Mission = new Mission(walker, ground, falls, (text, seconds) => {
   factFor = seconds;
 });
 scene.add(falls.group, mission.drill);
-walker.wall = (p) => {
-  const d = cliffDist(p.x, p.z);
-  if (d < -1.6) return null;
-  const i = cliffs.nearest(p.x, p.z), l = cliffs.line[i];
-  if (p.y > l.foot + l.top - 0.15) return null;
-  const f = cliffs.face(i, p.y), deep = (f.x - p.x) * l.nx + (f.z - p.z) * l.nz;
-  return deep > 0 ? { deep: Math.min(deep, 0.15), nx: l.nx, nz: l.nz } : null;
-};
+walker.wall = (p) => cliffs.inside(p);
 walker.onKnock = (p, speed) => {
   sound.rock(Math.min(1, speed / 8), ...heard(p));
   for (let k = 0; k < Math.min(5, speed); k++) {
@@ -447,7 +440,8 @@ const eye = new THREE.Vector3(), aimAt = new THREE.Vector3();
 let camYaw = walker.yaw, reach = orbit.dist, dodge = 0;
 function chase(dt: number): void {
   const k = 1 - Math.exp(-dt * 3);
-  camYaw += Math.atan2(Math.sin(walker.yaw - camYaw), Math.cos(walker.yaw - camYaw)) * k;
+  // (While it tumbles the camera only follows, it does not whirl with the hull.)
+  if (!walker.falling) camYaw += Math.atan2(Math.sin(walker.yaw - camYaw), Math.cos(walker.yaw - camYaw)) * k;
   const a = camYaw + Math.PI + orbit.yaw;
   aimAt.lerp(goal.set(walker.pos.x, walker.pos.y + 0.1, walker.pos.z), aimAt.lengthSq() ? 1 - Math.exp(-dt * 10) : 1);
   // The camera stays on this side of the rock: where a wall leaves it no room it swings round the walker.
@@ -479,7 +473,8 @@ function chase(dt: number): void {
   reach += (free1 - reach) * (free1 < reach ? 1 - Math.exp(-dt * 14) : k * 0.7);
   if (Math.abs(free1 - orbit.dist) < 0.01 && reach > orbit.dist) reach = orbit.dist;
   eye.set(aimAt.x + ux * reach, aimAt.y + uy * reach, aimAt.z + uz * reach);
-  eye.y = Math.max(eye.y, (cliffs.cap(eye.x, eye.z) ?? ground.height(eye.x, eye.z)) + 0.25);
+  const rim = cliffs.cap(eye.x, eye.z);
+  eye.y = Math.max(eye.y, ground.height(eye.x, eye.z) + 0.25, rim !== null && rim < eye.y + 0.8 ? rim + 0.25 : -1e9); // (a rim far overhead is a roof)
   camera.position.copy(eye);
   camera.lookAt(aimAt);
 }

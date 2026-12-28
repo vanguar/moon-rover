@@ -30,8 +30,10 @@ try {
     await page.screenshot({ path: `${out}/${name}3.jpg`, type: 'jpeg', quality: 88 });
     const r = await page.evaluate(() => { const w = window.venus.walker, k = track.findIndex((q) => q[5]); const s = track; track = []; return { at: k < 0 ? null : s[k].join(' '), end: s.at(-1).join(' '), worst: Math.max(...s.map((q) => +q[3])), wrecked: w.wrecked, up: w.legs.length, over: window.venus.stones.surface(w.pos.x, w.pos.z), y: w.pos.y, nan: Number.isNaN(w.pos.x) }; });
     console.log(name, JSON.stringify(r));
-    if (!fell || r.wrecked !== broken || r.nan || r.y < r.over - 0.3) { bad++; console.log('FAIL', name); }
-    if (r.wrecked) {
+    if (!fell || (!broken && r.wrecked) || r.nan || r.y < r.over - 0.3) { bad++; console.log('FAIL', name); }
+    // (It may come through whole; then it gets up by itself.)
+    if (!r.wrecked && !(await page.waitForFunction(() => window.venus.walker.wrecked || (!window.venus.walker.falling && window.venus.walker.upright > 0.8), null, { timeout: 45000 }).then(() => true, () => false))) { bad++; console.log('FAIL stays down', name); }
+    if (await page.evaluate(() => window.venus.walker.wrecked)) {
       await page.waitForSelector('#story.on', { timeout: 12000 });
       console.log(await page.locator('#story-title').textContent());
       await page.click('#stroll');
@@ -45,6 +47,8 @@ try {
       // (How it lands is chance: the wreck is laid as the case needs it.)
       const fell = V.walker.onFallen; V.walker.onFallen = (w, k) => { V.walker.onFallen = fell; if (roll) V.walker.quat.set(1, 0, 0, 0); else V.walker.quat.set(0, 0, 0, 1); fell(w, k); };
       Object.assign(V.orbit, { yaw: 0.6, pitch: 0.25, dist: 6 }); V.keys.add('KeyW'); }, [got, roll]);
+    await page.waitForFunction(() => window.venus.walker.falling, null, { timeout: 40000 });
+    await page.evaluate(() => { const f = window.venus.walker.fall; if (f) f.worst = 9; }); // (broken for certain)
     await page.waitForFunction(() => window.venus.walker.wrecked && window.venus.mission.state === 'dying', null, { timeout: 40000 });
     await page.evaluate(() => window.venus.keys.clear());
     await page.waitForTimeout(3600);
