@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Ground } from './ground';
 import { TOUCH } from './device';
 import { hash2, len, noise2, rng, smooth } from './noise';
+import { cliffDist } from './cliffplan';
 import { zone } from './places';
 import { stoneMaterial } from './shaders';
 
@@ -129,6 +130,7 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
   const x0 = (ix + r()) * cell, z0 = (iz + r()) * cell;
   const keep = r();
   const o = zone(x0, z0);
+  if (cliffDist(x0, z0) > -1.5 && cliffDist(x0, z0) < 6) return; // (an outcrop is up to 4.5 m wide)
   if (keep > 0.12 * (1 - o.dune) + 0.95 * g.bedrock(x0, z0)) return;
   const size = 0.5 + 1.0 * r() ** 1.6, R = 1.1 + 3.4 * r() ** 1.5;
   const turn = r() * 6.28, ca = Math.cos(turn), sa = Math.sin(turn), stretch = 1 + 0.7 * r();
@@ -171,7 +173,7 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
 }
 
 /** Angular fragment, unit size, flattened; its lower part sits in the soil. */
-function chip(seed: number, detail: number, flat: number, sharp = false): THREE.BufferGeometry {
+export function chip(seed: number, detail: number, flat: number, sharp = false): THREE.BufferGeometry {
   const r = rng(seed, 7, 303);
   const src = new THREE.IcosahedronGeometry(1, detail);
   const cuts = Array.from({ length: sharp ? 17 : 9 }, () => {
@@ -196,7 +198,7 @@ function chip(seed: number, detail: number, flat: number, sharp = false): THREE.
   return src;
 }
 
-interface Block { x: number; y: number; z: number; /** Size (half width), m. */ s: number }
+export interface Block { x: number; y: number; z: number; /** Size (half width), m. */ s: number }
 
 /** Loose stones of one size class around the camera, sown cell by cell. */
 const KINDS = 8;
@@ -234,9 +236,11 @@ class Scatter {
       const keep = r(), s0 = r(), yaw = r() * 6.28, a = r(), b = r(), c = r(), v = Math.floor(r() * KINDS);
       const patch = smooth(0.25, 0.72, 0.6 * noise2(x / 1.7, z / 1.7, 401) + 0.4 * noise2(x / 6, z / 6, 402));
       const o = zone(x, z);
+      if (o.wall) continue;
       if (keep > (this.blocks ? (x * x + z * z < 1400 ? -1 : 0.015) + o.talus * (0.35 + 0.75 * patch) : (0.12 + 0.6 * patch + 0.28 * this.g.bedrock(x, z)) * (1 - 0.88 * o.dune) + 0.3 * o.talus) || len(x, z) < CLEAR) continue;
       // Many small, few large.
       const s = Math.min(this.rMax, this.rMin * (1 - s0 * 0.995) ** -0.62);
+      if (this.blocks && s > 0.36 && cliffDist(x, z) > -4.2) continue; // (the way along the foot and through the cleft stays open)
       e.set((a - 0.5) * 0.7, yaw, (b - 0.5) * 0.7);
       q.setFromEuler(e);
       // Where a slab lies the stone is on it, or (mostly) not there at all.
@@ -326,6 +330,11 @@ export class Stones {
   /** Blocks near the walker. */
   blocks: Block[] = [];
   private blocksAt = [1e9, 0];
+  /** Fallen from the cliff since (rockfall.ts). */
+  extra: Block[] = [];
+  refocus(): void {
+    this.blocksAt[0] = 1e9;
+  }
   private settled = false;
   /** Everything around `at` is built. */
   private full = false;
@@ -335,7 +344,7 @@ export class Stones {
   focus(x: number, z: number): void {
     if (Math.hypot(x - this.blocksAt[0], z - this.blocksAt[1]) < 1.5) return;
     this.blocksAt = [x, z];
-    this.blocks = this.scatters[2].around(x, z, 5, 0.1);
+    this.blocks = [...this.scatters[2].around(x, z, 5, 0.1), ...this.extra.filter((b) => len(b.x - x, b.z - z) < 5)];
   }
 
   /** Height of what a foot would stand on: soil, slab or stone (built within REACH). */

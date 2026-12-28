@@ -1,4 +1,5 @@
 import { hash2 } from './noise';
+import fallsUrl from './falls.mp3';
 import stepsUrl from './steps.wav';
 
 /**
@@ -7,7 +8,7 @@ import stepsUrl from './steps.wav';
  * and weighs on whatever rings in it: everything comes dull and soft-edged, as through a wall.
  * The wind at the ground is only 0.3-0.6 m/s (Venera 13/14, Ksanfomaliti et al. 1982): a low
  * breath, no howl. Wind, cooling pump and leg drives are
- * synthesised; the steps are field recordings (CC0, see tools/venus_steps.py).
+ * synthesised; steps and falling rock are field recordings (CC0, see tools/venus_steps.py, venus_falls.py).
  */
 const RATE = 32000;
 type Samples = Float32Array<ArrayBuffer>;
@@ -37,6 +38,8 @@ export class VenusSound {
   private windTone!: BiquadFilterNode;
   private drives: { osc: OscillatorNode; tone: BiquadFilterNode; gain: GainNode }[] = [];
   private steps: AudioBuffer | null = null;
+  private falls: AudioBuffer | null = null;
+  private hitAt = 0;
   /** Steps keep more of their character than the machine's hum: their own, milder loss of high notes. */
   private feet!: BiquadFilterNode;
   private feetNear!: GainNode;
@@ -144,11 +147,38 @@ export class VenusSound {
       osc.start();
       this.drives.push({ osc, tone, gain: g });
     }
-    void fetch(stepsUrl)
-      .then((q) => q.arrayBuffer())
-      .then((q) => ctx.decodeAudioData(q))
-      .then((q) => (this.steps = q))
-      .catch((e: unknown) => console.warn('steps', e));
+    const load = (url: string) => fetch(url).then((q) => q.arrayBuffer()).then((q) => ctx.decodeAudioData(q));
+    load(stepsUrl).then((q) => (this.steps = q)).catch((e: unknown) => console.warn('steps', e));
+    load(fallsUrl).then((q) => (this.falls = q)).catch((e: unknown) => console.warn('falls', e));
+  }
+
+  /** One of the recorded falls (tools/venus_falls.py), dist m from the ear. */
+  private fall(from: number, length: number, rate: number, loud: number, pan: number, dist: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.falls || ctx.state !== 'running') return;
+    const s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner(), f = ctx.createBiquadFilter();
+    s.buffer = this.falls;
+    s.playbackRate.value = rate;
+    f.type = 'lowpass';
+    f.frequency.value = 1500 / (1 + 0.05 * dist);
+    f.Q.value = 0.5;
+    g.gain.value = loud / (1 + dist / 9);
+    p.pan.value = Math.max(-0.8, Math.min(0.8, pan));
+    s.connect(f).connect(g).connect(p).connect(this.master);
+    s.start(0, from, length);
+  }
+  /** A stone strikes, hard 0..1. */
+  rock(hard: number, pan: number, dist: number): void {
+    const t = this.ctx?.currentTime ?? 0;
+    if (hard < 0.04 || t - this.hitAt < 0.07) return;
+    this.hitAt = t;
+    this.fall(1.2 * Math.floor(Math.random() * 5) + 0.03, 1.15, 1.25 - 0.55 * hard + 0.2 * Math.random(), 0.12 + 0.7 * hard, pan, dist);
+  }
+  slide(size: number, pan: number, dist: number): void {
+    this.fall(6.05, 3 + 5 * size, 0.8, 0.3 + 0.5 * size, pan, dist);
+  }
+  rumble(size: number): void {
+    this.fall(14.1, 8.8, 0.9, 0.9 * size, 0, 0);
   }
 
   /** A pad touches down; pan -1..1 as seen by the camera, strength 0..1. */

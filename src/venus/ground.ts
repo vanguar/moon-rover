@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { len, noise2, smooth } from './noise';
+import { shade } from './cliffplan';
 import { horizon, zone, type Zone } from './places';
 
 /**
@@ -37,7 +38,7 @@ function bedrock(x: number, z: number, o: Zone): number {
 export class Ground {
   readonly nearTex: THREE.DataTexture;
   readonly farTex: THREE.DataTexture;
-  /** 512 m at 1 m: R sand, G broken blocks. */
+  /** 512 m at 1 m: R sand, G broken blocks, B sky hidden by the cliff. */
   readonly zoneTex: THREE.DataTexture;
   private near = new Float32Array(NEAR_N * NEAR_N * 2);
 
@@ -52,7 +53,7 @@ export class Ground {
           const o = zone(x, z);
           d[k] = octaves(x, z, BIG, 11) + horizon(x, z) + (fine ? o.h : 0) + (fine ? octaves(x, z, FINE, 31) * flat : 0);
           d[k + 1] = bedrock(x, z, o);
-          if (fine && !(i & 1) && !(j & 1)) zones.set([o.dune * 255, o.talus * 255, 0, 255], ((j >> 1) * (n >> 1) + (i >> 1)) * 4);
+          if (fine && !(i & 1) && !(j & 1)) zones.set([o.dune * 255, o.talus * 255, shade(x, z) * 255, 255], ((j >> 1) * (n >> 1) + (i >> 1)) * 4);
         }
     };
     fill(this.near, NEAR_N, NEAR_CELL, true);
