@@ -7,6 +7,8 @@ export interface SiteConfig {
   id: SiteId;
   /** Data directory under public/ (terrain.json, heightmap.bin, ortho*.jpg, ...). */
   dataDir: string;
+  /** The site has a photo of its horizon (pano.webp). */
+  panorama?: boolean;
 }
 
 export interface WorldConfig {
@@ -45,7 +47,7 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     id: 'mars', gravity: 3.721, radius: 3389500, commonDir: 'data/mars/', atmosphere: true, airDensity: 0.017,
     solarFactor: 0.38, rockDensity: 1.5,
     sites: [
-      { id: 'jezero', dataDir: 'data/mars/' },
+      { id: 'jezero', dataDir: 'data/mars/', panorama: true },
       { id: 'pavonis', dataDir: 'data/pavonis/' },
       { id: 'gale', dataDir: 'data/gale/' },
     ],

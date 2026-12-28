@@ -947,7 +947,22 @@ export class Cave {
           float crustN = abs(hn(vW * 0.25 + 2.0) - 0.5) + 0.25 * (hn(vW * 1.3 + 6.0) - 0.5);
           float crust = uKind < 1.5 ? (1.0 - smoothstep(0.015, 0.05, crustN)) * smoothstep(0.2, 0.7, n0.y * -1.0 + 0.3) * 0.35 * smoothstep(0.62, 0.75, hn(vW * 0.04 + 9.0)) : 0.0;
           float alb = mix(uAlbedo, 0.2, up * 0.6) * (0.88 + 0.24 * var) * (1.0 + 0.35 * fine) * (1.0 - 0.6 * pits);
-          vec3 tint = mix(vec3(1.0, 0.82, 0.68), vec3(1.0, 0.95, 0.82), crust);
+          // What lies where: bare basalt, dark and faintly blue; rusty films where water vapour
+          // got at it; and ochre dust, which only falls in through the opening - drifts on the
+          // pile and the floor beneath, thinning to bare rock along the tube.
+          float d0 = length(vW.xz - hc);
+          float drift = hn(vW * vec3(0.11, 0.3, 0.11) + 21.0) * 0.55 + hn(vW * vec3(0.45, 0.8, 0.45) + 8.0) * 0.3 + hn(vW * 1.9 + 13.0) * 0.15;
+          float dust = up * smoothstep(0.34, 0.56, drift + 0.3 * exp(-d0 / 45.0) - 0.08);
+          float rust = smoothstep(0.52, 0.68, hn(vW * 0.17 + 33.0) * 0.6 + hn(vW * 0.9 + 3.0) * 0.4) * (1.0 - dust);
+          alb *= mix(mix(0.72, 1.0, uKind > 1.5 && uKind < 3.5 ? 1.0 : 1.0 - up * 0.6), 1.22, dust);
+          // Shelf lines on the walls: levels at which the lava river stood, never quite even.
+          if (uKind < 1.5) {
+            float ly = vW.y * 0.9 + (hn(vW * 0.06 + 5.0) - 0.5) * 5.0 + (hn(vW * 0.5) - 0.5) * 0.8;
+            float band = hn(vec3(ly, 3.0, 7.0)) * 0.6 + hn(vec3(ly * 2.7, 11.0, 2.0)) * 0.4;
+            alb *= 1.0 + (band - 0.5) * 0.7 * (1.0 - up) * (1.0 - smoothstep(0.3, 1.0, px)) * smoothstep(0.3, 0.6, hn(vW * 0.09 + 15.0));
+          }
+          vec3 tint = mix(vec3(0.93, 0.93, 0.95), vec3(1.14, 0.8, 0.6), rust * 0.7);
+          tint = mix(mix(tint, vec3(1.12, 0.86, 0.66), dust), vec3(1.0, 0.95, 0.82), crust);
           alb = mix(alb, 0.22 * (0.8 + 0.4 * hn(vW * 6.0)), crust * 0.6);
           vec3 col = vec3(alb) * tint / 3.14159 * E;
           // Local adaptation (as the eye does between a sunlit patch and the dark around):

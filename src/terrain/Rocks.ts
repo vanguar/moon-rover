@@ -1114,9 +1114,9 @@ float rockH(vec3 p, vec3 w) {
     const field = 0.5 + 0.28 * Math.sin(r.x * 0.031 + 1.3 * Math.sin(r.z * 0.017)) + 0.22 * Math.sin(r.z * 0.043 + 2.1 * Math.sin(r.x * 0.011 + 2));
     const pick = hash2(ix, iz, 5151) * 0.75 + field * 0.5 - (r.outcrop ? 0.25 : 0);
     const a = r.albedo;
-    if (pick > 0.74) {
+    if (pick > 0.66) {
       const k = 0.62 + 0.2 * hash2(ix, iz, 77);
-      return out.setRGB(a * k * 0.93, a * k * 1.04, a * k * 1.2);
+      return out.setRGB(a * k * 0.86, a * k * 1.08, a * k * 1.42);
     }
     if (pick < 0.22) return out.setRGB(a * 1.12, a * 1.08, a * 1.02);
     return out.setScalar(a);

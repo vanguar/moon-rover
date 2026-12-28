@@ -55,15 +55,16 @@ float lhash12( vec2 p ) {
 }
 // Value noise with analytic derivatives: (value, d/dx, d/dy).
 vec3 lnoised( vec2 x ) {
+	// (The lattice wraps too: without it a straight seam ran along every zero coordinate.)
 	x = mod( x, 4096.0 );
 	vec2 i = floor( x );
 	vec2 f = fract( x );
 	vec2 u = f * f * f * ( f * ( f * 6.0 - 15.0 ) + 10.0 );
 	vec2 du = 30.0 * f * f * ( f * ( f - 2.0 ) + 1.0 );
 	float a = lhash12( i );
-	float b = lhash12( i + vec2( 1.0, 0.0 ) );
-	float c = lhash12( i + vec2( 0.0, 1.0 ) );
-	float d = lhash12( i + vec2( 1.0, 1.0 ) );
+	float b = lhash12( mod( i + vec2( 1.0, 0.0 ), 4096.0 ) );
+	float c = lhash12( mod( i + vec2( 0.0, 1.0 ), 4096.0 ) );
+	float d = lhash12( mod( i + vec2( 1.0, 1.0 ), 4096.0 ) );
 	float k1 = b - a, k2 = c - a, k4 = a - b - c + d;
 	return vec3( a + k1 * u.x + k2 * u.y + k4 * u.x * u.y, du * vec2( k1 + k4 * u.y, k2 + k4 * u.x ) );
 }
