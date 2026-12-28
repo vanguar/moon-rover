@@ -71,6 +71,7 @@ try {
   check(Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.1, 'it stops when the stick is let go');
   const still = await loud();
   check(still[0] > 0.002 && walking[0] > still[0] * 1.3 && walking[1] < 0.95, `sound: standing ${still[0].toFixed(3)}, walking ${walking[0].toFixed(3)}, peak ${walking[1].toFixed(2)}`);
+  check(await page.evaluate(() => window.venus.sound.steps?.duration > 9), 'the recorded steps are loaded');
   await page.tap('#mute');
   await page.waitForTimeout(900);
   check((await loud())[0] < 0.0005, 'the sound button silences it');
