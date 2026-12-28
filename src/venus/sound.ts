@@ -35,27 +35,25 @@ function band(seed: number, top: number, bottom: number): (i: number) => number 
 /** Rock under the pad: hard and short, "tok", the toes a moment after the heel. Stone on stone, nothing rings on. */
 function slabStep(seed: number): Samples {
   const f0 = 205 + 50 * hash2(seed, 2), gap = 0.026 + 0.022 * hash2(seed, 3), click = band(seed, 0.3, 0.05);
-  const knock = (t: number, f: number) => (t < 0 ? 0 : Math.min(1, t * 1400) * (Math.sin(6.283 * f * t) * Math.exp(-t * 75) + 0.55 * Math.sin(6.283 * f * 2.63 * t) * Math.exp(-t * 130)));
-  return render(0.16, (t, i) => knock(t, f0) + 0.55 * knock(t - gap, f0 * 1.17) + 2.4 * click(i) * (Math.exp(-t * 170) + (t > gap ? 0.5 * Math.exp(-(t - gap) * 170) : 0)));
+  const knock = (t: number, f: number) => (t < 0 ? 0 : Math.min(1, t * 500) * (Math.sin(6.283 * f * t) * Math.exp(-t * 75) + 0.55 * Math.sin(6.283 * f * 2.63 * t) * Math.exp(-t * 130)));
+  return render(0.16, (t, i) => knock(t, f0) + 0.55 * knock(t - gap, f0 * 1.17) + 1.2 * click(i) * (Math.exp(-t * 170) + (t > gap ? 0.5 * Math.exp(-(t - gap) * 170) : 0)));
 }
 
-/** Soil with pebbles: a dull push, and grit crunching while the pad settles. */
+/** Packed soil: a dull, heavy push. No crunch: a row of cracking grains sounds like snow. */
 function soilStep(seed: number): Samples {
-  const f0 = 78 + 24 * hash2(seed, 1), low = band(seed, 0.09, 0.012), grit = band(seed + 40, 0.24, 0.05);
-  const grains = Array.from({ length: 17 }, (_, k) => ({ t: 0.012 + 0.23 * hash2(seed, k, 7) ** 1.4, a: 0.35 + 0.65 * hash2(seed, k, 8), d: 90 + 160 * hash2(seed, k, 9) }));
-  return render(0.36, (t, i) => {
-    let g = 0;
-    for (const q of grains) if (t > q.t) g += q.a * Math.exp(-(t - q.t) * q.d);
-    return Math.min(1, t * 140) * (0.75 * Math.sin(6.283 * f0 * t * (1 - 0.7 * t)) * Math.exp(-t * 26) + 1.8 * low(i) * Math.exp(-t * 17)) + 4.8 * grit(i) * g * Math.exp(-t * 4);
+  const f0 = 92 + 22 * hash2(seed, 1), low = band(seed, 0.055, 0.03);
+  return render(0.3, (t, i) => {
+    const on = Math.min(1, t * 110) ** 2;
+    return on * (Math.sin(6.283 * f0 * t * (1 - 0.9 * t)) * Math.exp(-t * 27) + 9 * low(i) * Math.exp(-t * 17));
   });
 }
 
-/** Loose sand: no blow at all, a soft hiss that swells and dies as the pad sinks in and pushes it aside. */
+/** Loose sand: the pad sinks in softly; a low, even "fff" under a push without an edge. Smooth, never grainy. */
 function sandStep(seed: number): Samples {
-  const flow = band(seed + 80, 0.16, 0.04), slow = band(seed + 120, 0.012, 0.0008), len = 0.3 + 0.09 * hash2(seed, 5);
-  return render(0.5, (t, i) => {
-    const x = Math.min(1, t / len), swell = Math.sin(Math.PI * x ** 0.6) ** 1.5;
-    return flow(i) * swell * (1 + 9 * Math.abs(slow(i)));
+  const flow = band(seed + 80, 0.055, 0.035), f0 = 66 + 14 * hash2(seed, 6), len = 0.24 + 0.06 * hash2(seed, 5);
+  return render(0.36, (t, i) => {
+    const swell = Math.sin(Math.PI * Math.min(1, t / len) ** 0.55) ** 2;
+    return swell * (7 * flow(i) + 0.16 * Math.sin(6.283 * f0 * t));
   });
 }
 
@@ -128,7 +126,7 @@ export class VenusSound {
     }), ctx.sampleRate);
     tail.connect(gain(0.5, first));
     this.near.connect(tail);
-    this.feet = filter('lowpass', 900, 0.6, this.master);
+    this.feet = filter('lowpass', 540, 0.6, this.master);
     this.feetNear = gain(1, this.feet);
     this.feetNear.connect(gain(0.35, tail));
 
@@ -189,7 +187,7 @@ export class VenusSound {
     const k = this.n++, s = ctx.createBufferSource(), g = ctx.createGain(), p = ctx.createStereoPanner();
     s.buffer = this.steps[on][Math.floor(hash2(k, 3, 6) * 6)];
     s.playbackRate.value = 0.86 + 0.2 * hash2(k, 4, 6);
-    g.gain.value = { slab: 0.66, soil: 0.62, sand: 0.4 }[on] * (0.55 + 0.45 * strength) * (0.75 + 0.5 * hash2(k, 5, 6));
+    g.gain.value = { slab: 0.46, soil: 0.5, sand: 0.3 }[on] * (0.55 + 0.45 * strength) * (0.75 + 0.5 * hash2(k, 5, 6));
     p.pan.value = Math.max(-0.8, Math.min(0.8, pan));
     s.connect(g).connect(p).connect(this.feetNear);
     s.start();
@@ -204,13 +202,13 @@ export class VenusSound {
       const w = work[i];
       d.osc.frequency.setTargetAtTime(64 + 58 * w, t, 0.09);
       d.tone.frequency.setTargetAtTime(220 + 260 * w, t, 0.09);
-      d.gain.gain.setTargetAtTime(0.11 * w, t, 0.07);
+      d.gain.gain.setTargetAtTime(0.08 * w, t, 0.07);
     });
     const near = Math.min(0.95, 3.9 / Math.max(dist, 3));
     this.near.gain.setTargetAtTime(near, t, 0.1);
     this.feetNear.gain.setTargetAtTime(near, t, 0.1);
-    this.feet.frequency.setTargetAtTime(1250 / (1 + 0.09 * dist), t, 0.1);
-    for (const f of this.far) f.frequency.setTargetAtTime(900 / (1 + 0.09 * dist), t, 0.1);
+    this.feet.frequency.setTargetAtTime(760 / (1 + 0.09 * dist), t, 0.1);
+    for (const f of this.far) f.frequency.setTargetAtTime(720 / (1 + 0.09 * dist), t, 0.1);
     this.gustIn -= dt;
     if (this.gustIn < 0) {
       const g = Math.random();

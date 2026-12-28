@@ -11,7 +11,7 @@ const lowpass = (d, f) => { // as the BiquadFilterNode of the game, Q 0.6 dB
 };
 for (const k of ['slab', 'soil', 'sand'])
   for (let s = 1; s <= 6; s++) {
-    const d = lowpass(STEPS[k](s), 1250 / 1.41), e = d.reduce((a, v) => a + v * v, 0);
+    const d = lowpass(STEPS[k](s), 760 / 1.41), e = d.reduce((a, v) => a + v * v, 0);
     let q = 0, t10 = 0, t90 = 0;
     d.forEach((v, i) => { q += v * v; if (q < 0.1 * e) t10 = i; if (q < 0.9 * e) t90 = i; });
     const share = [0, 0, 0], N = 1024;
