@@ -376,6 +376,14 @@ export class Stones {
     return y;
   }
 
+  /** Kind of ground a foot finds here: 0 soil, 1 slab, 2 sand, 3 scree. */
+  kind(x: number, z: number): number {
+    const o = zone(x, z);
+    if (o.dune > 0.5) return 2;
+    if (o.talus > 0.3) return 3;
+    return this.slabTop(x, z) > 0 ? 1 : 0;
+  }
+
   private slabTop(x: number, z: number): number {
     let h = 0;
     this.onRock = false;

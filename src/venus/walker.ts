@@ -15,8 +15,9 @@ import { Wreck, type Blow } from './wreck';
  * Simplification: while it walks the legs have no inertia of their own.
  *
  * A pad set down on the slant or the edge of a stone may slide off it; the walker dips toward that
- * foot and catches itself. On ground that has let it down, or that is rough, it goes with care: slower,
- * its leading feet touch the ground once or twice before they take weight, and move on from a bad spot.
+ * foot and catches itself. On ground that has let it down, or that is rough, it goes slower. A leading foot
+ * touches the ground before it takes weight only where there is a reason to doubt it (doubt): at a brink, up
+ * onto a rise or a big stone, where the kind of ground changes, right after a slip. Never twice at one place.
  *
  * It keeps its feet on anything short of a precipice. Over the brink, once the centre of mass has
  * left the feet that stand, it falls as an articulated body: the hull and the three joints of every
@@ -53,6 +54,8 @@ const PUSH_MAX = 5200;
 export interface Surface {
   surface(x: number, z: number): number;
   onRock: boolean;
+  /** Kind of ground at the point last looked up: 0 soil, 1 slab, 2 sand, 3 scree. */
+  kind?: (x: number, z: number) => number;
   /** Overhanging rock higher than this is a roof, not ground. */
   level?: number;
   /** Top of the cliff at a point, or null. */
@@ -135,6 +138,11 @@ export class Walker {
   /** How carefully it goes, 0..1; what a slip has taught it (fades); time to the next possible slip, s. */
   care = 0;
   private shaken = 0;
+  /** Share of each kind of ground (Surface.kind) in the last steps. */
+  private footing = [0, 0, 0, 0];
+  /** Where a foot last felt the ground; feet still to feel it after a slip. */
+  private felt = { x: 1e9, z: 0 };
+  private wary = 0;
   private calm = 0;
   private points: Point[] = [];
   private acc = 0;
@@ -194,7 +202,9 @@ export class Walker {
     this.fall = null;
     this.wreck.reset();
     this.wrecked = this.still = this.rising = false;
-    this.dare = this.unheld = this.care = this.shaken = 0;
+    this.dare = this.unheld = this.care = this.shaken = this.wary = 0;
+    this.footing.fill(0);
+    this.felt.x = 1e9;
     for (const c of this.points) c.qx = 1e9;
     if (this.ground.level !== undefined) this.ground.level = 1e9;
     this.quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
@@ -329,9 +339,7 @@ export class Walker {
       pick.fx = pick.x; pick.fy = pick.y; pick.fz = pick.z;
       pick.top = -1e9;
       const [hx, hz] = this.home(pick, p.x, p.z);
-      // The feet that go first feel the ground.
-      const lead = ((hx - p.x) * vx + (hz - p.z) * vz) / (Math.hypot(vx, vz) || 1);
-      pick.taps = this.care > 0.35 && lead > 0.45 ? (this.care > 0.7 ? 2 : 1) : 0;
+      pick.taps = 0;
       this.footTarget(pick, hx + vx * (pick.dur + stanceT / 2), hz + vz * (pick.dur + stanceT / 2));
       this.shallow(pick);
       this.setTop(pick);
@@ -355,7 +363,7 @@ export class Walker {
       // Uneven footholds, a brink, a slip a moment ago: with care.
       let rough = 0;
       for (const l of this.legs) if (!l.hangs) rough += ((l.swing ? l.ty : l.y) - my - gx * (l.x - p.x) - gz * (l.z - p.z)) ** 2;
-      const want = Math.max(this.shaken, 0.8 * THREE.MathUtils.smoothstep(Math.sqrt(rough / Math.max(1, mw)), 0.07, 0.2), brink ? 0.7 : 0);
+      const want = Math.max(this.shaken, 0.8 * THREE.MathUtils.smoothstep(Math.sqrt(rough / Math.max(1, mw)), 0.1, 0.24), brink ? 0.7 : 0);
       this.shaken = Math.max(0, this.shaken - (STEP * 16) / 7);
       this.care += Math.min(STEP * 16 * 1.6, Math.max(-STEP * 16 * 0.3, want - this.care));
     }
@@ -891,6 +899,7 @@ export class Walker {
     if (t >= 1 && Math.abs(l.y - l.ty) < 0.07) {
       l.x = l.tx; l.y = l.ty; l.z = l.tz;
       const drop = this.beyond(this.ground.surface(l.x, l.z));
+      if (l.tap < 0 && l.tries === 0 && !drop) l.taps = this.doubt(l);
       if (l.taps > 0 && !drop && this.feel(l)) return;
       l.tap = -1;
       l.swing = false;
@@ -909,6 +918,7 @@ export class Walker {
         l.sv = 0.15;
         this.calm = 2.5;
         this.shaken = 1;
+        this.wary = 2;
         // The weight it was to carry is not held: the hull dips to that side.
         this.omega.x += 0.3 * (l.z - this.pos.z);
         this.omega.z -= 0.3 * (l.x - this.pos.x);
@@ -929,6 +939,32 @@ export class Walker {
   private unsure(l: Leg): number {
     const s = this.slope(l);
     return l.rock ? THREE.MathUtils.smoothstep(s, 0.28, 0.85) : 0;
+  }
+
+  /** Times to touch the ground here before the foot takes weight: 0 unless something about the place asks for it. */
+  private doubt(l: Leg): number {
+    const g = this.ground, kind = g.kind ? g.kind(l.tx, l.tz) : Number(l.rock), was = this.footing[kind], known = Math.max(...this.footing);
+    for (let k = 0; k < 4; k++) this.footing[k] += (Number(k === kind) - this.footing[k]) / 36;
+    // Only the feet that go first, and only while it goes somewhere.
+    const go = Math.hypot(this.vel.x, this.vel.z), dx = this.vel.x / (go || 1), dz = this.vel.z / (go || 1);
+    if (go < 0.1 || (l.x - this.pos.x) * dx + (l.z - this.pos.z) * dz < 0.55) return 0;
+    const since = Math.hypot(l.x - this.felt.x, l.z - this.felt.z), at = (d: number) => g.surface(l.x + dx * d, l.z + dz * d);
+    let n = 0;
+    if (this.wary > 0) {
+      n = 1;
+      this.wary--;
+    } else if (since > 1.6 && l.y - Math.min(at(0.3), at(0.6)) > 0.5) n = 2; // a brink
+    else if (since > 2.8) {
+      // A rise: this place stands above the ground behind it, more than the slope there would have it.
+      const step = l.y - at(-0.35), slope = Math.max(0, at(-0.35) - at(-0.7));
+      if (step - slope > 0.17) n = 1;
+      else if (known > 0.75 && was < 0.08) n = 1; // other ground than it has walked on
+    }
+    if (n) {
+      this.felt.x = l.x;
+      this.felt.z = l.z;
+    }
+    return n;
   }
 
   /** A careful foot touches, lifts a little, touches again; from a bad spot it moves on. False: it may stand. */
