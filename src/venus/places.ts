@@ -1,5 +1,6 @@
 import { cliffDist, rise } from './cliffplan';
 import { ARCH, heap, LAKE, lakeR } from './lakeplan';
+import { caveDist, riverD, rockD } from './riverplan';
 import { len, noise2, smooth } from './noise';
 
 /**
@@ -17,6 +18,9 @@ export const PLACES = [
   { id: 'cliffs', x: -35, z: 103, r: 15 },
   { id: 'arch', x: ARCH.x, z: ARCH.z, r: 13 },
   { id: 'lake', x: LAKE.x, z: LAKE.z, r: 27 },
+  { id: 'river', x: 6, z: -137, r: 14 },
+  { id: 'cave', x: -80, z: -141, r: 9 },
+  { id: 'cave2', x: -43, z: -96, r: 9 },
 ] as const;
 const [HILL, DUNES, BLOCKS] = PLACES;
 /** Collapse pits over a lava tube: centre, radius, depth. */
@@ -33,12 +37,14 @@ export interface Zone {
   ledge: number;
   /** In or right at the cliff: nothing loose is sown here. */
   wall: boolean;
+  /** Inside a passage through the rock: no blocks in the way. */
+  cave: boolean;
   /** Dried-up lake: 1 on its bed, fading out over the old shorelines. */
   lake: number;
 }
 
 export function zone(x: number, z: number): Zone {
-  const o: Zone = { h: 0, dune: 0, talus: 0, ledge: 0, wall: false, lake: 0 };
+  const o: Zone = { h: 0, dune: 0, talus: 0, ledge: 0, wall: false, cave: false, lake: 0 };
   if (x * x + z * z < 1000) return o;
 
   // A hill of bedded rock, worn into steps.
@@ -97,6 +103,23 @@ export function zone(x: number, z: number): Zone {
     o.h += 0.42 * foot * foot;
     o.ledge *= 1 - o.lake;
     o.talus = Math.max(o.talus * (1 - o.lake), 0.35 * foot);
+  }
+  // The dry river: bars of sand down the middle, gravel and broken rock toward the walls.
+  d = riverD(x, z);
+  const c = caveDist(x, z);
+  if (d < 60 || c < 8) {
+    const D = rockD(x, z);
+    if (d < 1) {
+      const up = smooth(20, -10, x);
+      o.dune = Math.max(o.dune, 0.95 * up * smooth(-2.5, -5, d) * smooth(0.45, 0.62, noise2(x / 12, z / 7, 571)));
+      o.talus = Math.max(o.talus * (1 - 0.7 * up), up * (0.55 * smooth(-3.6, -0.6, d) + 0.22));
+      o.ledge *= 1 - up;
+      // Silt where the last pools stood, dried and cracked in the deepest of them.
+      o.lake = Math.max(o.lake, up * smooth(-1.5, -4.5, d) * smooth(0.5, 0.78, noise2(x / 11 + 40, z / 8, 572)) * 0.95 * (1 - o.dune));
+    }
+    o.cave = c < 0.6 && d > -1;
+    if (D > -0.5 && D < 6.2) o.wall = true;
+    if (o.cave) o.talus = o.dune = 0;
   }
   o.talus *= 1 - o.dune;
   // (Fades in, so that nothing starts at a line around the landing spot.)

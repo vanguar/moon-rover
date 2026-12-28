@@ -198,7 +198,8 @@ export class Walker {
     this.place(x, z, yaw);
   }
 
-  place(x: number, z: number, yaw: number): void {
+  /** level = rock higher than this is a roof (to be put into a passage). */
+  place(x: number, z: number, yaw: number, level = 1e9): void {
     this.fall = null;
     this.wreck.reset();
     this.wrecked = this.still = this.rising = false;
@@ -206,7 +207,7 @@ export class Walker {
     this.footing.fill(0);
     this.felt.x = 1e9;
     for (const c of this.points) c.qx = 1e9;
-    if (this.ground.level !== undefined) this.ground.level = 1e9;
+    if (this.ground.level !== undefined) this.ground.level = level;
     this.quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.vel.set(0, 0, 0);
     this.omega.set(0, 0, 0);
