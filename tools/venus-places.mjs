@@ -24,6 +24,7 @@ try {
   await page.goto('http://localhost:5195/venus.html');
   await page.waitForFunction(() => window.venus?.isReady(), null, { timeout: 90000 });
   console.log('ready after', Date.now() - t0, 'ms');
+  await page.click('#stroll');
   await page.evaluate(() => window.venus.setRatio(1));
   const settle = async () => { await page.waitForTimeout(500); await page.waitForFunction(() => window.venus.isReady(), null, { timeout: 60000 }); await page.waitForTimeout(300); };
   if (!only.length || only.includes('horizon'))

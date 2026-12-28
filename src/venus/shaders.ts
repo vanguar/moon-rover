@@ -449,6 +449,94 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
     side: THREE.DoubleSide,
   });
 
+/** The face of the cliff: thin-bedded lava, cracked, varnished, dust on its ledges. aInfo = height above the foot, height in the beds, openness. */
+export const cliffMaterial = (): THREE.ShaderMaterial =>
+  new THREE.ShaderMaterial({
+    uniforms: { ...shared },
+    vertexShader: /* glsl */ `
+      attribute vec3 aInfo; attribute vec3 aTint;
+      varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vP = w.xyz; vN = normal; vI = aInfo; vC = aTint;
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON}
+      ${MATTER}
+      #define OCT ${TOUCH ? 3 : 4}
+      varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC;
+      vec3 grad; vec2 tex; // slope of the fine relief (m/m) and its two levels of height
+      void side(vec2 p, vec3 u, vec3 v, float w, float fp) {
+        if (w <= 0.0) return;
+        const vec2 S = vec2(1.5, 2.6); // (blocks lie flat)
+        vec3 a = fbm(p * S, fp * 2.6, OCT, 0.60), b = fbm(p * 15.0 + 7.0, fp * 15.0, OCT, 0.74);
+        // Folded noise: sharp arrises between broken planes, not soft swells.
+        float ka = a.x > 0.5 ? -1.0 : 1.0, kb = b.x > 0.52 ? -1.0 : 1.0;
+        vec2 g = a.yz * S * (0.06 + 0.15 * ka) + b.yz * 15.0 * (0.005 + 0.011 * kb);
+        a.x = 0.2 + 0.72 * (1.0 - 2.0 * abs(a.x - 0.5)) - 0.2 * step(0.5, a.x) * (a.x - 0.5);
+        b.x = 0.12 + 0.5 * (1.0 - 2.0 * abs(b.x - 0.52)) + 0.25 * (b.x - 0.5);
+        grad += w * (u * g.x + v * g.y);
+        tex += w * vec2(a.x, b.x);
+      }
+      void main() {
+        vec3 toP = vP - cameraPosition, N = normalize(vN);
+        float fp = length(fwidth(vP)) * 0.6;
+        vec3 w = abs(N); w = w * w * w * w; w /= w.x + w.y + w.z;
+        w = max(w - 0.14, 0.0); w /= w.x + w.y + w.z; // (mostly one or two of the three are read)
+        grad = vec3(0.0); tex = vec2(0.0);
+        const vec3 X = vec3(1.0, 0.0, 0.0), Y = vec3(0.0, 1.0, 0.0), Z = vec3(0.0, 0.0, 1.0);
+        side(vP.zy, Z, Y, w.x, fp);
+        side(vP.xy + 31.0, X, Y, w.z, fp);
+        side(vP.xz + 57.0, X, Z, w.y, fp);
+        vec2 q = abs(N.x) > abs(N.z) ? vP.zy : vP.xy + 31.0;
+        float steep = 1.0 - smoothstep(0.55, 0.85, abs(N.y));
+
+        // Laminae: thin beds that weather in and out, broken along their length.
+        float bed = vI.y + 0.10 * (tex.x - 0.5), along = q.x;
+        vec3 l1 = nd(vec2(bed * 4.7, along * 0.33)), l2 = nd(vec2(bed * 15.0 + 40.0, along * 0.8)), l3 = nd(vec2(bed * 47.0 + 90.0, along * 1.7));
+        float k1 = 1.0 - smoothstep(0.05, 0.16, fp), k2 = 1.0 - smoothstep(0.016, 0.05, fp), k3 = 1.0 - smoothstep(0.005, 0.016, fp);
+        float bold = smoothstep(0.3, 0.7, nd(vec2(bed * 0.9, along * 0.12 + 9.0)).x); // (massive beds show few)
+        grad.y += steep * bold * (l1.y * 4.7 * 0.030 * k1 + l2.y * 15.0 * 0.011 * k2 + l3.y * 47.0 * 0.0022 * k3);
+        float lam = mix(1.0, (0.74 + 0.52 * mix(0.5, l1.x, k1)) * (0.82 + 0.36 * mix(0.5, l2.x, k2)) * (0.88 + 0.24 * mix(0.5, l3.x, k3)), (0.35 + 0.65 * bold) * steep);
+
+        // Joints: thin dark cracks that wander, mostly upright, and a finer net here and there.
+        vec3 c1 = fbm(q * vec2(0.62, 0.23) + 3.0, fp * 0.6, 4, 0.5), c2 = fbm(q * vec2(1.9, 1.3) + 71.0, fp * 1.9, 3, 0.5);
+        float e1 = abs(c1.x - 0.5) / max(length(c1.yz * vec2(0.62, 0.23)), 0.05), e2 = abs(c2.x - 0.5) / max(length(c2.yz * vec2(1.9, 1.3)), 0.12);
+        float run = smoothstep(0.42, 0.68, nd(q * 0.55 + 23.0).x), wide = 0.0015 + 0.011 * run * l2.x; // (they open and close, and end)
+        float crack = (1.0 - smoothstep(wide * 0.4, wide + fp * 1.5, e1)) * min(1.0, wide / (fp * 0.8 + 1e-4)) * run;
+        crack = max(crack, 0.55 * (1.0 - smoothstep(0.001, 0.004 + fp * 1.5, e2)) * min(1.0, 0.004 / (fp + 1e-4)) * smoothstep(0.5, 0.7, nd(q * 0.7 + 13.0).x));
+        crack *= steep;
+
+        vec3 n = normalize(N - (grad - N * dot(N, grad)));
+
+        bool close = fp < 0.012;
+        float grain = close ? fbm(q * 120.0, fp * 120.0, 2, 0.7).x : 0.5;
+        float tone = (0.50 + 0.72 * tex.x) * (0.55 + 0.90 * tex.y) * (0.76 + 0.48 * grain) * lam;
+        // Pits left by gas bubbles in some of the beds.
+        float gas = smoothstep(0.56, 0.7, nd(vec2(bed * 1.3 + 60.0, along * 0.1)).x);
+        if (close && gas > 0.0) tone *= 1.0 - 0.5 * gas * smoothstep(0.62, 0.72, fbm(q * 46.0, fp * 46.0, 2, 0.6).x) * (1.0 - smoothstep(0.004, 0.02, fp));
+        vec3 alb = SLAB * vC * tone * 1.12;
+        // Varnish of long exposure, running down from the ledges; paler scars where rock has come away.
+        float old = fbm(q * vec2(0.55, 0.21) + 17.0, fp * 0.5, 3, 0.6).x, scar = fbm(q * vec2(0.42, 0.5) + 91.0, fp * 0.5, 3, 0.55).x;
+        alb *= mix(vec3(1.0), vec3(0.60, 0.54, 0.50), 0.8 * smoothstep(0.42, 0.62, old));
+        alb *= 1.0 + 0.42 * smoothstep(0.585, 0.615, scar) * (1.0 - smoothstep(0.5, 0.6, old));
+        alb *= 1.0 - 0.7 * crack;
+        // Dust lies on every ledge and against the foot.
+        float dust = smoothstep(0.42, 0.72, n.y + 0.30 * (tex.x - 0.5)) + (1.0 - smoothstep(0.02, 0.35, vI.x - 0.5 * (tex.x - 0.4))) * 0.8;
+        alb = mix(alb, soilColor(vP.xz, fp) * 1.25, clamp(dust, 0.0, 0.88));
+
+        vec2 vis = vI.x < 1.2 ? mix(skyView(vP + N * 0.05), vec2(1.0), smoothstep(0.7, 1.2, vI.x)) : vec2(1.0); // (stones lie at the foot only)
+        vis *= blobs(vP, N);
+        vis *= mix(0.42, 1.0, smoothstep(-0.7, 0.55, n.y));
+        vis *= 1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b * (1.0 - smoothstep(0.0, 9.0, vI.x)) * 0.9;
+        // Hollows large (mesh) and small (texture).
+        float deep = vI.z * vI.z * mix(0.62, 1.08, smoothstep(0.35, 0.75, tex.x)) * mix(0.8, 1.05, smoothstep(0.32, 0.55, tex.y));
+        gl_FragColor = finish(haze(alb * lit(n, vis * deep), toP));
+      }`,
+    side: THREE.DoubleSide,
+  });
+
 export const skyMaterial = (): THREE.ShaderMaterial =>
   new THREE.ShaderMaterial({
     uniforms: { ...shared },

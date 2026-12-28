@@ -24,6 +24,8 @@ export interface FallEvents {
   /** A slide begins. */
   slide(p: THREE.Vector3, size: number): void;
   tremor(strength: number): void;
+  /** It struck the walker. */
+  walker(hard: number): void;
 }
 
 /** Stones that come loose from the cliff, and the dust that hangs after them. */
@@ -141,7 +143,7 @@ export class Rockfall {
     Object.assign(s, { r, flat: 0.7 + 0.5 * Math.random(), at, wait, live: true, lies: false, whole: r > 0.24 });
   }
 
-  private puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, dense: number): void {
+  puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, dense: number): void {
     const p: Puff = { x, y, z, vx, vy, vz, size, grow: size * (1.1 + Math.random()), age: 0, life: 14 + 16 * Math.random(), dense, foot: this.ground.height(x, z) - 0.05, seed: Math.random() };
     this.puffs[this.nextPuff] = p;
     this.nextPuff = (this.nextPuff + 1) % PUFFS;
@@ -226,6 +228,7 @@ export class Rockfall {
         v.addScaledVector(this.s.set(dx / d, dy / d, dz / d), j * (1 - share));
         hull.vel.addScaledVector(this.s, -Math.min(0.9, j * share));
         this.on.hit(p, Math.min(1, 0.3 + s.r * speed * 0.2));
+        this.on.walker(Math.min(1, s.r * speed * 0.35));
       }
     }
     // The soil.

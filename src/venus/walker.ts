@@ -20,6 +20,12 @@ const HIP_R = 0.5, COXA = 0.16, FEMUR = 0.86, TIBIA = 1.18, REACH = 1.42;
 const STAND = 0.8;
 const FOOT = 0.03; // pad sole below the ankle
 const STEP = 1 / 240;
+/** Ground farther below the hull than this is out of the legs' reach, m. */
+const DEEP = 1.55;
+/** A harder blow than this breaks the machine, m/s (invented: a fall from about 2 m). */
+const BREAKS = 5.5;
+/** Points of the hull that strike the ground in a fall. */
+const BODY = [[0, -0.4, 0], [0, 0.42, 0], [0.45, 0, 0], [-0.45, 0, 0], [0, 0, 0.5], [0, 0, -0.5]].map(([x, y, z]) => new THREE.Vector3(x, y, z));
 /** Largest vertical push of one leg, N. */
 const PUSH_MAX = 5200;
 
@@ -41,6 +47,8 @@ interface Leg {
   tx: number; ty: number; tz: number;
   top: number;
   rock: boolean;
+  /** Nothing to stand on within reach: it hangs. */
+  hangs: boolean;
   sink: number;
   /** Force on the hull through this leg, N. */
   px: number; py: number; pz: number;
@@ -55,6 +63,18 @@ export class Walker {
   readonly legs: Leg[] = [];
   /** Wanted: forward and sideways speed (m/s, hull frame), turn rate (rad/s). */
   cmd = { fwd: 0, side: 0, turn: 0 };
+  /** Falling free: the legs no longer hold it. rest = seconds it has lain still, up = 0..1 getting up again. */
+  private fall: { pose: THREE.Vector3[]; worst: number; rest: number; time: number; knock: number; up: number; from: THREE.Quaternion } | null = null;
+  /** Broken for good. */
+  wrecked = false;
+  /** The face of the cliff at a point: how deep inside it is, and the way out. */
+  wall?: (p: THREE.Vector3) => { deep: number; nx: number; nz: number } | null;
+  /** A blow while it falls, m/s. */
+  onKnock?: (p: THREE.Vector3, speed: number) => void;
+  /** It lies still after a fall; worst = the hardest blow, m/s. */
+  onFallen?: (worst: number, wrecked: boolean) => void;
+  /** 0 stands, 1 has sunk to the ground. */
+  crouch = 0;
   private want = { fwd: 0, side: 0, turn: 0 };
   private acc = 0;
   private hull: THREE.Mesh;
@@ -67,7 +87,7 @@ export class Walker {
       const az = side * THREE.MathUtils.degToRad([32, 70, 110, 148][i % 4]);
       this.legs.push({
         hx: Math.sin(az) * HIP_R, hz: Math.cos(az) * HIP_R * 1.15, az, x: 0, y: 0, z: 0, load: 1, swing: false, t: 0, dur: 0.4,
-        fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, top: 0, rock: false, sink: 0, px: 0, py: 0, pz: 0,
+        fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, top: 0, rock: false, hangs: false, sink: 0, px: 0, py: 0, pz: 0,
       });
     }
     const mat = stoneMaterial();
@@ -83,6 +103,8 @@ export class Walker {
   }
 
   place(x: number, z: number, yaw: number): void {
+    this.fall = null;
+    this.wrecked = this.told = this.still = this.rising = false;
     this.quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.vel.set(0, 0, 0);
     this.omega.set(0, 0, 0);
@@ -91,7 +113,7 @@ export class Walker {
       const [hx, hz] = this.home(l, x, z);
       this.footTarget(l, hx, hz);
       l.x = l.tx; l.y = l.ty; l.z = l.tz;
-      l.load = 1; l.swing = false; l.sink = 0;
+      l.load = 1; l.swing = false; l.sink = 0; l.hangs = false;
       sum += l.y;
     }
     this.pos.set(x, sum / N + STAND, z);
@@ -129,6 +151,8 @@ export class Walker {
   }
 
   update(dt: number): void {
+    if (this.still) return; // (a wreck)
+    if (this.rising && (this.crouch = Math.max(0, this.crouch - dt / 1.4)) === 0) this.rising = false;
     this.acc = Math.min(this.acc + dt, 0.1);
     while (this.acc >= STEP) {
       this.acc -= STEP;
@@ -138,6 +162,11 @@ export class Walker {
   }
 
   private step(): void {
+    if (this.fall) {
+      this.tumble(this.fall);
+      return;
+    }
+    if (this.loses()) return;
     const w = this.want, c = this.cmd, p = this.pos, v = this.vel, o = this.omega;
     const ease = (a: number, b: number, rate: number) => a + Math.min(rate * STEP, Math.max(-rate * STEP, b - a));
     const yaw = this.yaw, sy = Math.sin(yaw), cy = Math.cos(yaw);
@@ -145,7 +174,7 @@ export class Walker {
     // --- Legs: overstretched ones slow the hull down until they have stepped.
     let strain = 0;
     for (const l of this.legs) {
-      if (l.swing) continue;
+      if (l.swing || l.hangs) continue;
       const hx = p.x + cy * l.hx + sy * l.hz, hz = p.z - sy * l.hx + cy * l.hz;
       strain = Math.max(strain, Math.hypot(l.x - hx, l.z - hz) / REACH);
     }
@@ -163,6 +192,10 @@ export class Walker {
       const [hx, hz] = this.home(l, p.x, p.z);
       // Speed of the hull over this foot's place (turning included).
       const fx = vx + w.turn * (hz - p.z), fz = vz - w.turn * (hx - p.x);
+      if (l.hangs) {
+        this.dangle(l, hx + fx * 0.25, hz + fz * 0.25);
+        continue;
+      }
       if (l.swing) {
         const left = l.dur * (1 - l.t);
         if (l.t < 0.55) this.aim(l, hx + fx * (left + stanceT * 0.5), hz + fz * (left + stanceT * 0.5));
@@ -184,17 +217,20 @@ export class Walker {
       pick.top = -1e9;
       const [hx, hz] = this.home(pick, p.x, p.z);
       this.footTarget(pick, hx + vx * (pick.dur + stanceT / 2), hz + vz * (pick.dur + stanceT / 2));
+      this.shallow(pick);
       this.setTop(pick);
     }
 
     // --- What the hull needs: hold the height and lean of the ground under the feet, follow the wanted speed.
     let my = 0, mw = 0, sxx = 1e-3, szz = 1e-3, sxz = 0, sxh = 0, szh = 0;
     for (const l of this.legs) {
+      if (l.hangs) continue;
       const h = l.swing ? l.ty : l.y;
       my += h; mw++;
     }
-    my /= mw;
+    my /= Math.max(1, mw);
     for (const l of this.legs) {
+      if (l.hangs) continue;
       const h = (l.swing ? l.ty : l.y) - my, x = l.x - p.x, z = l.z - p.z;
       sxx += x * x; szz += z * z; sxz += x * z; sxh += x * h; szh += z * h;
     }
@@ -209,7 +245,7 @@ export class Walker {
     const W = WR;
     const cap = (a: number, m: number) => Math.min(m, Math.max(-m, a));
     W[0] = MASS * cap(7 * (vx - v.x), 3.2) - drag * v.x;
-    W[1] = weight + MASS * cap(46 * (my + STAND - p.y) - 11 * v.y, 5) - drag * v.y;
+    W[1] = weight + MASS * cap(46 * (my + (STAND - 0.42 * this.crouch) - p.y) - 11 * v.y, 5) - drag * v.y;
     W[2] = MASS * cap(7 * (vz - v.z), 3.2) - drag * v.z;
     W[3] = INERTIA[0] * cap(75 * lean.x - 14 * o.x, 30);
     W[4] = INERTIA[1] * cap(9 * (w.turn - o.y), 12);
@@ -219,7 +255,7 @@ export class Walker {
     // --- The hull moves by the forces it really gets.
     let Fx = drag * v.x, Fy = -weight + drag * v.y, Fz = drag * v.z, Tx = 0, Ty = 0, Tz = 0;
     for (const l of this.legs) {
-      if (l.swing) continue;
+      if (l.swing || l.hangs) continue;
       const rx = l.x - p.x, ry = l.y - p.y, rz = l.z - p.z;
       Fx += l.px; Fy += l.py; Fz += l.pz;
       Tx += ry * l.pz - rz * l.py; Ty += rz * l.px - rx * l.pz; Tz += rx * l.py - ry * l.px;
@@ -241,13 +277,14 @@ export class Walker {
   private mayLift(i: number): boolean {
     const L = this.legs, k = i % 4, own = i - k, other = own ? 0 : 4;
     if (L[i].load < 1) return false;
-    const firm = (l: Leg) => !l.swing && l.load > 0.6;
+    const firm = (l: Leg) => l.hangs || (!l.swing && l.load > 0.6);
     if (k > 0 && !firm(L[own + k - 1])) return false;
     if (k < 3 && !firm(L[own + k + 1])) return false;
     if (!firm(L[other + k])) return false;
     // Centre of mass inside the support of the others, seen as angles between the feet.
     const a: number[] = [];
-    for (let j = 0; j < N; j++) if (j !== i && !L[j].swing) a.push(Math.atan2(L[j].x - this.pos.x, L[j].z - this.pos.z));
+    for (let j = 0; j < N; j++) if (j !== i && !L[j].swing && !L[j].hangs) a.push(Math.atan2(L[j].x - this.pos.x, L[j].z - this.pos.z));
+    if (L.some((l) => l.hangs)) return a.length > 2; // (at a brink it gropes on, and may lose its balance)
     if (a.length < 4) return false;
     a.sort((x, y) => x - y);
     let gap = a[0] + Math.PI * 2 - a[a.length - 1];
@@ -255,9 +292,140 @@ export class Walker {
     return gap < 2.75;
   }
 
+  /** No foot reaches the bottom of a precipice: it stops at arm's length. */
+  private shallow(l: Leg): void {
+    if (this.pos.y - l.ty > DEEP) l.ty = this.pos.y - STAND - 0.15;
+  }
+
+  /** Over the brink a leg hangs, feeling for ground. */
+  private dangle(l: Leg, x: number, z: number): void {
+    const k = 1 - Math.exp(-STEP * 6);
+    l.load = 0;
+    l.px = l.py = l.pz = 0;
+    l.x += (x - l.x) * k;
+    l.z += (z - l.z) * k;
+    l.y += (this.pos.y - STAND * 0.9 - l.y) * k;
+    const h = this.ground.surface(l.x, l.z);
+    if (this.pos.y - h > DEEP) return;
+    l.hangs = false;
+    l.rock = this.ground.onRock;
+    l.y = h;
+    l.load = 0.05;
+  }
+
+  /** The ground is gone from under it, or it has tipped too far: it falls. */
+  private loses(): boolean {
+    const p = this.pos, up = T1.set(0, 1, 0).applyQuaternion(this.quat).y;
+    const hanging = this.legs.filter((l) => l.hangs).length;
+    if (!(up < 0.72 || (hanging && p.y - this.ground.surface(p.x, p.z) > DEEP) || hanging > 4)) return false;
+    const inv = this.quat.clone().invert();
+    this.fall = { pose: this.legs.map((l) => new THREE.Vector3(l.x, l.y, l.z).sub(p).applyQuaternion(inv)), worst: 0, rest: 0, time: 0, knock: 0, up: 0, from: new THREE.Quaternion() };
+    Object.assign(this.want, { fwd: 0, side: 0, turn: 0 });
+    return true;
+  }
+
+  /** A free body with its legs drawn in; it strikes the rock with its feet, belly, sides and top. */
+  private tumble(f: NonNullable<Walker['fall']>): void {
+    const p = this.pos, v = this.vel, o = this.omega, q = this.quat;
+    f.time += STEP;
+    f.knock -= STEP;
+    if (f.up > 0) {
+      // Not much harmed: it draws its feet under itself and rises.
+      f.up = Math.min(1, f.up + STEP / 1.6);
+      const k = THREE.MathUtils.smootherstep(f.up, 0, 1), y = Math.atan2(T1.set(0, 0, 1).applyQuaternion(f.from).x, T1.z);
+      q.copy(f.from).slerp(Q2.setFromAxisAngle(T2.set(0, 1, 0), y), k);
+      p.y += (this.ground.surface(p.x, p.z) + 0.45 - p.y) * STEP * 4;
+      this.pin(f.pose);
+      if (f.up >= 1) {
+        const at = p.y;
+        this.place(p.x, p.z, y);
+        p.y = at;
+        this.crouch = 1;
+        this.rising = true;
+      }
+      return;
+    }
+    const k = 1 - Math.exp(-STEP * 5);
+    this.legs.forEach((l, i) => f.pose[i].lerp(T1.set(l.hx + Math.sin(l.az) * 0.72, -0.28, l.hz + Math.cos(l.az) * 0.72), this.wrecked ? 0 : k));
+    let Fx = 0, Fy = -(MASS - AIR * VOLUME) * G, Fz = 0, Tx = 0, Ty = 0, Tz = 0;
+    const drag = -0.5 * AIR * DRAG_AREA * v.length();
+    Fx += drag * v.x; Fy += drag * v.y; Fz += drag * v.z;
+    let touch = false;
+    const strike = (r: THREE.Vector3, nx: number, ny: number, nz: number, deep: number) => {
+      const vx = v.x + o.y * r.z - o.z * r.y, vy = v.y + o.z * r.x - o.x * r.z, vz = v.z + o.x * r.y - o.y * r.x;
+      const vn = vx * nx + vy * ny + vz * nz, n = Math.max(0, Math.min(90000, 42000 * Math.min(deep, 0.3) - 2600 * vn));
+      const tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz, t = Math.sqrt(tx * tx + ty * ty + tz * tz), m = t > 1e-4 ? Math.min(0.6 * n, 1500 * t) / t : 0;
+      const fx = nx * n - tx * m, fy = ny * n - ty * m, fz = nz * n - tz * m;
+      Fx += fx; Fy += fy; Fz += fz;
+      Tx += r.y * fz - r.z * fy; Ty += r.z * fx - r.x * fz; Tz += r.x * fy - r.y * fx;
+      touch = true;
+      if (-vn > 1.2 && f.knock <= 0) {
+        f.knock = 0.12;
+        this.onKnock?.(T3.copy(p).add(r), -vn);
+      }
+      f.worst = Math.max(f.worst, -(v.x * nx + v.y * ny + v.z * nz)); // (the hull's own speed, not a whirling foot's)
+    };
+    for (let i = 0; i < N + BODY.length; i++) {
+      const r = T2.copy(i < N ? f.pose[i] : BODY[i - N]).applyQuaternion(q), at = T1.copy(p).add(r);
+      const w = this.wall?.(at);
+      if (w) strike(r, w.nx, 0, w.nz, w.deep);
+      const deep = this.ground.surface(at.x, at.z) - at.y;
+      // (Beside the wall the rim is far above: that is the wall's business.)
+      if (deep > 0 && deep < (w ? 0.2 : 0.35)) strike(r, 0, 1, 0, deep);
+    }
+    v.x += (Fx / MASS) * STEP; v.y += (Fy / MASS) * STEP; v.z += (Fz / MASS) * STEP;
+    p.addScaledVector(v, STEP);
+    o.x += (Tx / INERTIA[0]) * STEP; o.y += (Ty / INERTIA[1]) * STEP; o.z += (Tz / INERTIA[2]) * STEP;
+    o.multiplyScalar(1 - (touch ? 1.5 : 0.25) * STEP);
+    const h = STEP / 2, { x: ox, y: oy, z: oz } = o;
+    q.set(q.x + h * (ox * q.w + oy * q.z - oz * q.y), q.y + h * (oy * q.w + oz * q.x - ox * q.z), q.z + h * (oz * q.w + ox * q.y - oy * q.x), q.w - h * (ox * q.x + oy * q.y + oz * q.z)).normalize();
+    this.pin(f.pose);
+    f.rest = touch && v.length() < 0.25 && o.length() < 0.5 ? f.rest + STEP : 0;
+    if (!this.wrecked && f.worst > BREAKS && touch) {
+      // Some of the legs give way at odd angles.
+      this.wrecked = true;
+      f.pose.forEach((a, i) => i % 3 !== 1 && a.add(T1.set(0.3 * Math.sin(i * 2.4), 0.16 + 0.2 * Math.sin(i * 1.7), 0.3 * Math.cos(i * 3.1))));
+    }
+    if (!f.up && f.rest >= 0 && (f.rest > 0.7 || f.time > 14)) {
+      if (!this.told) this.onFallen?.(f.worst, this.wrecked);
+      this.told = this.wrecked;
+      if (this.wrecked) {
+        v.set(0, 0, 0);
+        o.set(0, 0, 0);
+        f.rest = -1e9;
+        this.still = true;
+      } else {
+        f.up = 1e-4;
+        f.from.copy(q);
+        v.set(0, 0, 0);
+        o.set(0, 0, 0);
+      }
+    }
+  }
+  private told = false;
+  private still = false;
+  private rising = false;
+  /** How far the antenna on its back points up: 1 upright, -1 upside down. */
+  get upright(): number {
+    return 1 - 2 * (this.quat.x ** 2 + this.quat.z ** 2);
+  }
+  get falling(): boolean {
+    return !!this.fall;
+  }
+
+  private pin(pose: THREE.Vector3[]): void {
+    this.legs.forEach((l, i) => {
+      const a = T1.copy(pose[i]).applyQuaternion(this.quat).add(this.pos);
+      l.x = a.x; l.y = a.y; l.z = a.z;
+      l.sink = 0;
+      l.swing = l.hangs = false;
+    });
+  }
+
   private aim(l: Leg, x: number, z: number): void {
     if (Math.hypot(x - l.tx, z - l.tz) > 0.24) {
       this.footTarget(l, x, z);
+      this.shallow(l);
       this.setTop(l);
     }
   }
@@ -283,6 +451,11 @@ export class Walker {
     if (t >= 1) {
       l.x = l.tx; l.y = l.ty; l.z = l.tz;
       l.swing = false;
+      if (this.pos.y - this.ground.surface(l.x, l.z) > DEEP) {
+        l.hangs = true;
+        l.y = this.pos.y - STAND;
+        return;
+      }
       l.load = 0.05;
       l.sink = 0;
       this.onStep?.(l.x, l.y, l.z, l.rock);
@@ -297,7 +470,7 @@ export class Walker {
     for (let it = 0; it < 3; it++) {
       M.fill(0);
       for (const l of this.legs) {
-        if (l.swing) continue;
+        if (l.swing || l.hangs) continue;
         const x = l.x - p.x, y = l.y - p.y, z = l.z - p.z, k = l.load;
         // A = [I; [r]x], M = sum k A At
         const c = [[0, -z, y], [z, 0, -x], [-y, x, 0]];
@@ -313,7 +486,7 @@ export class Walker {
       for (let a = 0; a < 6; a++) M[a * 6 + a] += 0.02;
       if (!solve6(M, r, Y)) return;
       for (const l of this.legs) {
-        if (l.swing) continue;
+        if (l.swing || l.hangs) continue;
         const x = l.x - p.x, y = l.y - p.y, z = l.z - p.z;
         l.px += l.load * (Y[0] + Y[4] * z - Y[5] * y);
         l.py += l.load * (Y[1] + Y[5] * x - Y[3] * z);
@@ -336,7 +509,7 @@ export class Walker {
       if (it === 2) return;
       r.set(w);
       for (const l of this.legs) {
-        if (l.swing) continue;
+        if (l.swing || l.hangs) continue;
         const x = l.x - p.x, y = l.y - p.y, z = l.z - p.z;
         r[0] -= l.px; r[1] -= l.py; r[2] -= l.pz;
         r[3] -= y * l.pz - z * l.py; r[4] -= z * l.px - x * l.pz; r[5] -= x * l.py - y * l.px;
@@ -377,6 +550,7 @@ export class Walker {
 
 const T1 = new THREE.Vector3(), T2 = new THREE.Vector3(), T3 = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
 const B1 = new THREE.Vector3(), B2 = new THREE.Vector3(), B3 = new THREE.Vector3();
+const Q2 = new THREE.Quaternion();
 const Q1 = new THREE.Quaternion(), X1 = new THREE.Matrix4(), X2 = new THREE.Matrix4();
 const M = new Float64Array(36), WR = new Float64Array(6), RS = new Float64Array(6), Y = new Float64Array(6), E = new Float64Array(42);
 

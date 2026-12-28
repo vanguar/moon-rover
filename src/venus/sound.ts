@@ -46,6 +46,8 @@ export class VenusSound {
   private n = 0;
   private last = 0;
   private gustIn = 0;
+  /** 1 while the machine lives; its pump runs down with it. */
+  power = 1;
   private quiet = false;
   /** For the check in tools/venus-phone.mjs. */
   meter: AnalyserNode | null = null;
@@ -209,7 +211,7 @@ export class VenusSound {
       d.gain.gain.setTargetAtTime(0.08 * w, t, 0.07);
     });
     const near = Math.min(0.95, 3.9 / Math.max(dist, 3));
-    this.near.gain.setTargetAtTime(near, t, 0.1);
+    this.near.gain.setTargetAtTime(near * this.power, t, 0.1);
     this.feetNear.gain.setTargetAtTime(near, t, 0.1);
     this.feet.frequency.setTargetAtTime(1600 / (1 + 0.09 * dist), t, 0.1);
     for (const f of this.far) f.frequency.setTargetAtTime(720 / (1 + 0.09 * dist), t, 0.1);

@@ -90,3 +90,5 @@ export function outward(x: number, z: number): P2 {
 }
 /** A point of the cleft or the foot of the scarp given in the cliff's own frame. */
 export const cliffPoint = (a: number, b: number): P2 => world([a, b]);
+/** The other way round: a point of the map in the cliff's frame. */
+export const cliffFrame = (x: number, z: number): P2 => [(x - CX) * TX + (z - CZ) * TZ, (z - CZ) * TX - (x - CX) * TZ];

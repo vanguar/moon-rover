@@ -40,6 +40,10 @@ try {
   check(page.url().includes('/venus.html#tgWebAppData='), 'the bot link leads to Venus with its launch data');
   check(!urls.some((u) => /\/data\/|\/models\//.test(u)), 'no data of the game downloaded');
   console.log(urls.length, 'requests');
+  check(await page.locator('#story').isVisible(), 'the mission is offered');
+  await page.screenshot({ path: `${out}/story.jpg`, type: 'jpeg', quality: 85 });
+  await page.tap('#go');
+  check(await page.evaluate(() => window.venus.mission.state === 'run'), 'and begins');
   const cdp = await ctx.newCDPSession(page);
   const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
   const box = await page.locator('#stick').boundingBox(), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
@@ -108,7 +112,7 @@ try {
   await page.waitForTimeout(3500);
   const wall = () => page.evaluate(() => document.getElementById('paywall').classList.contains('on'));
   check(!(await wall()), 'time does not run before the first touch');
-  await page.tap('[data-tap=run]');
+  await page.tap('#stroll');
   await page.waitForTimeout(3500);
   check(await wall(), 'the wall comes when the two minutes are up');
   await page.screenshot({ path: `${out}/paywall.jpg`, type: 'jpeg', quality: 85 });

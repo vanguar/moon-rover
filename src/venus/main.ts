@@ -8,6 +8,7 @@ import { buildLander } from './lander';
 import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyMaterial } from './shaders';
 import { Footprints } from './footprints';
 import { Stones } from './stones';
+import { Mission } from './mission';
 import { setupPaywall } from './paywall';
 import { PLACES, zone } from './places';
 import { Rockfall } from './rockfall';
@@ -77,12 +78,15 @@ const stones = new Stones(ground);
 scene.add(stones.group, buildLander(ground));
 const cliffs = new Cliffs((x, z) => ground.height(x, z));
 scene.add(cliffs.group);
+stones.cap = (x, z) => cliffs.cap(x, z);
 cliffs.group.traverse((o) => (o.renderOrder = -1));
 stones.group.traverse((o) => (o.renderOrder = -1)); // before the ground they hide
 camera.layers.enable(1);
 while (!stones.update(3, 4, 1000).done);
 const walker = new Walker(stones, 3.6, 5.2, 0.5);
 const prints = new Footprints(ground);
+let guideIn = 0, factFor = 0;
+const fact = document.getElementById('fact')!;
 let volume = 0.8;
 try {
   volume = (JSON.parse(localStorage.getItem('moon-rover-settings') ?? '{}') as { volume?: number }).volume ?? volume; // as set in the game
@@ -104,9 +108,30 @@ const falls = new Rockfall(cliffs, ground, {
   hit: (p, hard) => sound.rock(hard, ...heard(p)),
   slide: (p, size) => sound.slide(size, ...heard(p)),
   tremor: (s) => sound.rumble(s),
+  walker: (hard) => mission.struck(hard),
 });
 stones.extra = falls.fallen;
-scene.add(falls.group);
+const mission: Mission = new Mission(walker, ground, falls, (text, seconds) => {
+  fact.textContent = text;
+  factFor = seconds;
+});
+scene.add(falls.group, mission.drill);
+walker.wall = (p) => {
+  const d = cliffDist(p.x, p.z);
+  if (d < -1.6) return null;
+  const i = cliffs.nearest(p.x, p.z), l = cliffs.line[i];
+  if (p.y > l.foot + l.top - 0.15) return null;
+  const f = cliffs.face(i, p.y), deep = (f.x - p.x) * l.nx + (f.z - p.z) * l.nz;
+  return deep > 0 ? { deep: Math.min(deep, 0.15), nx: l.nx, nz: l.nz } : null;
+};
+walker.onKnock = (p, speed) => {
+  sound.rock(Math.min(1, speed / 8), ...heard(p));
+  for (let k = 0; k < Math.min(5, speed); k++) {
+    const a = Math.random() * 6.28;
+    falls.puff(p.x + Math.cos(a) * 0.3, p.y + 0.1, p.z + Math.sin(a) * 0.3, Math.cos(a) * speed * 0.2, 0.3, Math.sin(a) * speed * 0.2, 0.3 + 0.05 * speed, Math.min(0.6, 0.12 * speed));
+  }
+};
+walker.onFallen = (worst, wrecked) => mission.fell(worst, wrecked);
 /** The player has touched the controls: sound may start, the trial counts from here. */
 let begun = false;
 function begin(): void {
@@ -192,7 +217,7 @@ let panoSide = 1;
 let pano = false, white = false, free = false;
 const info = document.getElementById('info')!;
 function label(): void {
-  info.innerHTML = `<b>${T('title')}</b> · ${T('note')}<br>` + (TOUCH ? '' :
+  info.innerHTML = `<b>${T('title')}</b><span class="note"> · ${T('note')}<br></span>` + (TOUCH ? '' :
     `${pano ? T('scanner') : free ? `${T('free')} ${view.h.toFixed(1)}` : T('walker')} · ${T(white ? 'lamp' : 'real')}<br>${T(free ? 'fly' : 'walk')}, ${T('more')}<br>${T('keys')}<br>`) +
     '<span id="num"></span><br><span id="goal"></span>';
 }
@@ -221,8 +246,8 @@ function setPano(on: boolean, side = 1): void {
   label();
 }
 /** The nearest landform not yet seen, and a word about it on arrival (guide). */
-const seen = new Set<string>(), fact = document.getElementById('fact')!;
-let guideIn = 0, factFor = 0;
+const seen = new Set<string>();
+const mark = document.getElementById('mark')!;
 const keys = new Set<string>();
 window.addEventListener('keydown', (e) => {
   keys.add(e.code);
@@ -363,6 +388,10 @@ function guide(dt: number): void {
     if (seen.has(q.id)) continue;
     if (d < q.r) {
       seen.add(q.id);
+      if (factFor > 0) {
+        seen.delete(q.id); // (the mission speaks first)
+        continue;
+      }
       fact.textContent = T(`${q.id}Fact`);
       factFor = 9;
     } else if (d < bd) {
@@ -372,19 +401,25 @@ function guide(dt: number): void {
   }
   const el = document.getElementById('goal');
   if (!el) return;
-  if (!best) {
+  const to = mission.target;
+  mark.classList.toggle('on', !!to);
+  if (mission.state !== 'off') best = null;
+  const aim = to ?? best;
+  if (!aim) {
     el.textContent = '';
     return;
   }
-  const dx = best.x - p.x, dz = best.z - p.z, right = rightward(dx, dz), ahead = Math.sqrt(Math.max(0, dx * dx + dz * dz - right * right));
+  bd = Math.hypot(aim.x - p.x, aim.z - p.z);
+  const dx = aim.x - p.x, dz = aim.z - p.z, right = rightward(dx, dz), ahead = Math.sqrt(Math.max(0, dx * dx + dz * dz - right * right));
   const v = camera.getWorldDirection(goal), turn = Math.atan2(right, v.x * dx + v.z * dz > 0 ? ahead : -ahead);
-  el.textContent = `${'↑↗→↘↓↙←↖'[(Math.round(turn / (Math.PI / 4)) + 8) % 8]} ${T(best.id)}, ${Math.round(bd / 5) * 5} ${T('m')}`;
+  el.textContent = `${'↑↗→↘↓↙←↖'[(Math.round(turn / (Math.PI / 4)) + 8) % 8]} ${to ? to.name : T(best!.id)}, ${to ? Math.round(bd) : Math.round(bd / 5) * 5} ${T('m')}`;
 }
+const LANDER = { x: 0, z: 0, s: 1.6 };
 /** Blocks too high for the hull are walked around: the part of the command that leads into one is dropped. */
 function avoid(): void {
   const c = walker.cmd, y = walker.yaw, sy = Math.sin(y), cy = Math.cos(y);
   let vx = sy * c.fwd + cy * c.side, vz = cy * c.fwd - sy * c.side, hit = false;
-  for (const b of stones.blocks) {
+  for (const b of [LANDER, ...stones.blocks]) {
     if (b.s < 0.5) continue;
     const dx = b.x - walker.pos.x, dz = b.z - walker.pos.z, d = Math.hypot(dx, dz) || 1e-3, gap = d - b.s * 0.85 - 0.6;
     const into = (vx * dx + vz * dz) / d;
@@ -394,10 +429,10 @@ function avoid(): void {
     vz -= (k * dz) / d;
     hit = true;
   }
-  // Room for the legs before a wall, and a way back from the rim.
+  // Room for the legs before a wall. (From above nothing holds it back from the brink.)
   const d = cliffDist(walker.pos.x, walker.pos.z);
-  if (d > -3 && d < 4) {
-    const [nx, nz] = outward(walker.pos.x, walker.pos.z), side = d < 0 ? 1 : -1, gap = d < 0 ? -d - 1.75 : d - 2.6;
+  if (d > -3 && d < 0 && walker.pos.y < ground.height(walker.pos.x, walker.pos.z) + 1.6) {
+    const [nx, nz] = outward(walker.pos.x, walker.pos.z), side = 1, gap = -d - 1.75;
     const into = -(vx * nx + vz * nz) * side, k = Math.max(0, into) * (1 - THREE.MathUtils.smoothstep(gap, 0, 0.5)) + 0.35 * THREE.MathUtils.smoothstep(-gap, 0, 0.5);
     if (k > 0) {
       vx += k * nx * side;
@@ -409,29 +444,42 @@ function avoid(): void {
 }
 let pay: { readonly open: boolean } = { open: false };
 const eye = new THREE.Vector3(), aimAt = new THREE.Vector3();
-let camYaw = walker.yaw, reach = orbit.dist;
+let camYaw = walker.yaw, reach = orbit.dist, dodge = 0;
 function chase(dt: number): void {
   const k = 1 - Math.exp(-dt * 3);
   camYaw += Math.atan2(Math.sin(walker.yaw - camYaw), Math.cos(walker.yaw - camYaw)) * k;
   const a = camYaw + Math.PI + orbit.yaw;
   aimAt.lerp(goal.set(walker.pos.x, walker.pos.y + 0.1, walker.pos.z), aimAt.lengthSq() ? 1 - Math.exp(-dt * 10) : 1);
-  // The camera stays on this side of the rock.
-  const ux = Math.sin(a) * Math.cos(orbit.pitch), uy = Math.sin(orbit.pitch), uz = Math.cos(a) * Math.cos(orbit.pitch);
-  let free1 = orbit.dist;
-  if (cliffDist(aimAt.x, aimAt.z) > -orbit.dist - 1 && cliffDist(aimAt.x, aimAt.z) < 0) {
-    const foot = ground.height(aimAt.x, aimAt.z);
-    for (let r = 0.6; r < orbit.dist + 0.4; r += 0.3) {
-      const x = aimAt.x + ux * r, z = aimAt.z + uz * r;
-      if (cliffDist(x, z) > -0.75 && aimAt.y + uy * r < foot + rockHeight(x, z) + 0.6) {
-        free1 = Math.max(1.3, r - 0.4);
-        break;
+  // The camera stays on this side of the rock: where a wall leaves it no room it swings round the walker.
+  const cp = Math.cos(orbit.pitch), uy = Math.sin(orbit.pitch), atWall = cliffDist(aimAt.x, aimAt.z);
+  let free1 = orbit.dist, turn = 0;
+  if (atWall > -orbit.dist - 1.5 && atWall < 1 && aimAt.y < ground.height(aimAt.x, aimAt.z) + 2.5) {
+    const foot = ground.height(aimAt.x, aimAt.z), want = Math.min(orbit.dist, 3.2);
+    const room = (yaw: number) => {
+      for (let r = 0.5; r < orbit.dist + 0.4; r += 0.3) {
+        const x = aimAt.x + Math.sin(yaw) * cp * r, z = aimAt.z + Math.cos(yaw) * cp * r;
+        if (cliffDist(x, z) > Math.min(-0.3, Math.max(-1.25, atWall + 0.15)) && aimAt.y + uy * r < foot + rockHeight(x, z) + 0.6) return r - 0.4;
       }
-    }
+      return orbit.dist;
+    };
+    free1 = room(a);
+    for (let k = 1; k <= 10 && free1 < want; k++)
+      for (const side of dodge < 0 ? [-1, 1] : [1, -1]) {
+        const q = room(a + side * k * 0.3);
+        if (q > free1 + 0.2) {
+          free1 = q;
+          turn = side * k * 0.3;
+        }
+        if (free1 >= want) break;
+      }
+    free1 = Math.max(1.2, free1);
   }
+  dodge += (turn - dodge) * (1 - Math.exp(-dt * 3.5));
+  const ux = Math.sin(a + dodge) * cp, uz = Math.cos(a + dodge) * cp;
   reach += (free1 - reach) * (free1 < reach ? 1 - Math.exp(-dt * 14) : k * 0.7);
   if (Math.abs(free1 - orbit.dist) < 0.01 && reach > orbit.dist) reach = orbit.dist;
   eye.set(aimAt.x + ux * reach, aimAt.y + uy * reach, aimAt.z + uz * reach);
-  eye.y = Math.max(eye.y, ground.height(eye.x, eye.z) + 0.25);
+  eye.y = Math.max(eye.y, (cliffs.cap(eye.x, eye.z) ?? ground.height(eye.x, eye.z)) + 0.25);
   camera.position.copy(eye);
   camera.lookAt(aimAt);
 }
@@ -452,12 +500,16 @@ function frame(now: number): void {
   view.z = Math.max(-180, Math.min(180, view.z));
   const dh = Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), pace1 = run || keys.has('ShiftLeft') ? 1.3 : 0.75;
   // (Hull frame: +x is the walker's left.)
-  walker.cmd = free || pano || pay.open ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
+  walker.cmd = free || pano || pay.open || !mission.alive || walker.falling ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
   if (Math.max(Math.abs(walker.pos.x), Math.abs(walker.pos.z)) > 180) walker.place(walker.pos.x * 0.97, walker.pos.z * 0.97, walker.yaw + Math.PI);
   stones.focus(walker.pos.x, walker.pos.z);
   avoid();
   walker.update(dt);
-  if (!pano && !pay.open && begun) falls.update(dt, walker);
+  if (!pano && !pay.open && begun) {
+    falls.update(dt, walker);
+    mission.update(dt);
+    sound.power = walker.wrecked ? 0 : mission.alive ? 1 : Math.max(0, 1 - walker.crouch);
+  }
   if (falls.settled) {
     falls.settled = false;
     stones.refocus();
@@ -486,6 +538,14 @@ function frame(now: number): void {
     camera.position.z += z;
     walker.vel.x += x * 6 * dt * 60 * 0.12;
     walker.vel.z += z * 6 * dt * 60 * 0.12;
+  }
+  const to = mission.target;
+  if (to) {
+    // The place to go, marked on the picture while it is in view.
+    camera.updateMatrixWorld();
+    goal.set(to.x, ground.height(to.x, to.z) + 1.6, to.z).project(camera);
+    const seenNow = goal.z < 1 && Math.abs(goal.x) < 0.95 && Math.abs(goal.y) < 0.9 && !pano && !free && Math.hypot(to.x - walker.pos.x, to.z - walker.pos.z) > to.r;
+    mark.style.transform = seenNow ? `translate(${((goal.x + 1) / 2) * innerWidth}px, ${((1 - goal.y) / 2) * innerHeight}px)` : 'translate(-99px, -99px)';
   }
   const px = camera.position.x, pz = camera.position.z;
   placeRings(px, pz);
@@ -519,4 +579,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

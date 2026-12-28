@@ -330,6 +330,8 @@ export class Stones {
   /** Blocks near the walker. */
   blocks: Block[] = [];
   private blocksAt = [1e9, 0];
+  /** Height of the cliff's rim where it is not the relief map's (cliffs.ts). */
+  cap: (x: number, z: number) => number | null = () => null;
   /** Fallen from the cliff since (rockfall.ts). */
   extra: Block[] = [];
   refocus(): void {
@@ -349,8 +351,12 @@ export class Stones {
 
   /** Height of what a foot would stand on: soil, slab or stone (built within REACH). */
   surface(x: number, z: number): number {
-    const h = this.slabTop(x, z);
+    const h = this.slabTop(x, z), rim = this.cap(x, z);
     let y = this.g.height(x, z) + h;
+    if (rim !== null && rim > y) {
+      y = rim;
+      this.onRock = true;
+    }
     const stone = this.scatters[1].top(x, z);
     if (stone > y) {
       y = stone;
