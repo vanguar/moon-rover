@@ -56,6 +56,7 @@ import { MarsLanding } from './landing/MarsLanding';
 import { site, world } from './world';
 import { Occupancy } from './game/Occupancy';
 import { Rollover } from './game/Rollover';
+import { ChaseSight } from './game/ChaseSight';
 import { FeatureLabels } from './game/Features';
 
 /** Optional data for the scene; the centre orthophoto and the Milky Way map come later (setOrthoHi, setMilkyWay). */
@@ -215,6 +216,16 @@ export class Game {
   private look = { yaw: 0, pitch: -0.12 };
   private orbit = { yaw: 0, pitch: 0.28, dist: 9 };
   private chasePos = new THREE.Vector3();
+  private sight = new ChaseSight((x, z) => Math.max(this.terrain.height(x, z), this.rocks.surfaceAt(x, z, 0.5)));
+  private aim = new THREE.Vector3();
+  /** The chase camera above the relief: out of the ground at once, over a boulder at the pace of a climbing drone. */
+  private aboveGround(dt: number, gap: number): void {
+    const c = this.chasePos, g = this.terrain.height(c.x, c.z) + gap;
+    // As high as it takes to see over whatever lies between, from where the camera is now (it lags behind its place).
+    const dx = c.x - this.aim.x, dz = c.z - this.aim.z, d = Math.max(0.1, Math.hypot(dx, dz)), k = Math.min(1.25, this.sight.need(this.aim, dx / d, dz / d, d, gap / 0.6));
+    const b = Math.max(this.rocks.surfaceAt(c.x, c.z, 0.5) + gap, this.aim.y + Math.tan(k) * d);
+    c.y = Math.max(c.y, g, Math.min(b, c.y + (dt > 0 ? dt * 14 : 1e9)));
+  }
   private cabQ = new THREE.Quaternion(0, 0, 0, 0);
   private cabY = Number.NaN;
   /** Camera shake from wheel and chassis blows (damped spring, felt in the seat). */
@@ -2307,9 +2318,11 @@ export class Game {
         const ec = this.eva && this.evaCam && !top ? this.evaCam.chase(dt, this.eva, Math.abs(dr.throttle) + Math.abs(dr.brake) + Math.abs(dr.steer) > 0.05) : null;
         const yaw = h.yaw + this.orbit.yaw + (ec ? this.evaCam!.idleYaw : 0);
         const d = top ? Math.max(6, this.topHeight * 0.3) : this.orbit.dist;
-        const pitch = top ? 1.45 : this.orbit.pitch;
         // Aim at the helicopter's body, or at an astronaut's chest.
         const aimY = this.eva ? 1.2 : 0.3;
+        if (this.chasePos.lengthSq() === 0) this.sight.reset();
+        const inCave = !!this.cave?.contains(p);
+        const pitch = top ? 1.45 : inCave ? this.orbit.pitch : this.sight.pitch(this.chasePos.lengthSq() ? dt : 0, this.aim.set(p.x, p.y + aimY, p.z), yaw, this.orbit.pitch, d, 0.6);
         const target = new THREE.Vector3(p.x - Math.sin(yaw) * Math.cos(pitch) * d, p.y + aimY + Math.sin(pitch) * d, p.z - Math.cos(yaw) * Math.cos(pitch) * d);
         if (this.chasePos.lengthSq() === 0 || dt === 0) this.chasePos.copy(target);
         else this.chasePos.lerp(target, 1 - Math.exp(-dt * 4));
@@ -2318,8 +2331,7 @@ export class Game {
           // Following into a cave: the camera stays inside it, between floor and roof.
           cave.clampCamera(this.chasePos, p);
         } else {
-          const gy = this.terrain.height(this.chasePos.x, this.chasePos.z) + 0.4;
-          if (this.chasePos.y < gy) this.chasePos.y = gy;
+          this.aboveGround(dt, 0.4);
         }
         // Not through the LM: the camera stops short of its struts, ladder and stages.
         const occ = this.eva ? this.lmSolid() : null;
@@ -2408,15 +2420,16 @@ export class Game {
       const f = rover.forwardVector(new THREE.Vector3());
       const yaw = Math.atan2(f.x, f.z) + this.orbit.yaw;
       const d = this.orbit.dist;
+      if (this.chasePos.lengthSq() === 0) this.sight.reset();
+      const pitch = this.sight.pitch(this.chasePos.lengthSq() ? dt : 0, this.aim.set(p.x, p.y + 1.2 * this.sizeK, p.z), yaw, this.orbit.pitch, d, this.sizeK);
       const target = new THREE.Vector3(
-        p.x - Math.sin(yaw) * Math.cos(this.orbit.pitch) * d,
-        p.y + Math.sin(this.orbit.pitch) * d + 1.2 * this.sizeK,
-        p.z - Math.cos(yaw) * Math.cos(this.orbit.pitch) * d,
+        p.x - Math.sin(yaw) * Math.cos(pitch) * d,
+        p.y + Math.sin(pitch) * d + 1.2 * this.sizeK,
+        p.z - Math.cos(yaw) * Math.cos(pitch) * d,
       );
       if (this.chasePos.lengthSq() === 0 || dt === 0) this.chasePos.copy(target);
       else this.chasePos.lerp(target, 1 - Math.exp(-dt * 5));
-      const gy = this.terrain.height(this.chasePos.x, this.chasePos.z) + 0.6 * this.sizeK;
-      if (this.chasePos.y < gy) this.chasePos.y = gy;
+      this.aboveGround(dt, 0.6 * this.sizeK);
       this.camera.position.copy(this.chasePos);
       this.camera.up.set(0, 1, 0);
       for (const k of rover.knocks) if (k.hard > 0.5 && k.strength > 0.5) this.shake.a = Math.min(0.025, this.shake.a + (k.strength - 0.5) * 0.006);
