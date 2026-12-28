@@ -11,7 +11,11 @@ permissions:
 
 jobs:
   webkit:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
@@ -23,11 +27,12 @@ jobs:
       - run: npx playwright install webkit
       - run: npm run build
       - run: |
+          sudo safaridriver --enable
           npx vite preview --port 4173 &
           sleep 5
           node tools/apple.mjs http://localhost:4173/moon-rover/ apple-shots
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: apple-shots
+          name: apple-shots-${{ matrix.os }}
           path: apple-shots
