@@ -1492,9 +1492,10 @@ float rockH(vec3 p, vec3 w) {
    * taken as the ellipsoid of its drawn shape (boulders and cobbles ~0.85 of their
    * scale across, 0.8 up; slabs and plates 0.9 across, 0.5 up).
    */
-  surfaceAt(x: number, z: number): number {
+  surfaceAt(x: number, z: number, /** Only blocks at least this large, m. */ min = 0): number {
     let top = -Infinity;
     const test = (r: Rock) => {
+      if (r.r < min) return;
       const reach = Math.max(r.sx, r.sz);
       const dx = x - r.x, dz = z - r.z;
       if (dx * dx + dz * dz > reach * reach) return;
@@ -1512,7 +1513,7 @@ float rockH(vec3 p, vec3 w) {
     };
     const c0x = Math.floor((x - 3) / CELL), c1x = Math.floor((x + 3) / CELL);
     const c0z = Math.floor((z - 3) / CELL), c1z = Math.floor((z + 3) / CELL);
-    for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) {
+    if (!min) for (let cz = c0z; cz <= c1z; cz++) for (let cx = c0x; cx <= c1x; cx++) {
       this.cell(cx, cz).cobbles.rocks.forEach(test);
       this.gravelOf(cx, cz).rocks.forEach(test);
     }
