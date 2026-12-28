@@ -341,7 +341,12 @@ export class Stones {
   /** Height of what a foot would stand on: soil, slab or stone (built within REACH). */
   surface(x: number, z: number): number {
     const h = this.slabTop(x, z);
-    let y = Math.max(this.g.height(x, z) + h, this.scatters[1].top(x, z));
+    let y = this.g.height(x, z) + h;
+    const stone = this.scatters[1].top(x, z);
+    if (stone > y) {
+      y = stone;
+      this.onRock = true;
+    }
     for (const b of this.blocks) {
       const q = ((x - b.x) ** 2 + (z - b.z) ** 2) / (b.s * b.s);
       if (q > 0.7) continue;

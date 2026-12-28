@@ -7,7 +7,7 @@ import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyM
 import { Footprints } from './footprints';
 import { Stones } from './stones';
 import { setupPaywall } from './paywall';
-import { PLACES } from './places';
+import { PLACES, zone } from './places';
 import { VenusSound } from './sound';
 import { T } from './texts';
 import { Walker } from './walker';
@@ -88,7 +88,7 @@ const sound = new VenusSound(volume);
 const rightward = (dx: number, dz: number) => dx * camera.matrixWorld.elements[0] + dz * camera.matrixWorld.elements[2];
 walker.onStep = (x, _y, z, rock) => {
   if (!rock) prints.add(x, z);
-  sound.step(rock, rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, Math.min(1, walker.vel.length()));
+  sound.step(rock ? 'slab' : zone(x, z).dune > 0.45 ? 'sand' : 'soil', rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, Math.min(1, walker.vel.length()));
 };
 /** The player has touched the controls: sound may start, the trial counts from here. */
 let begun = false;
@@ -196,6 +196,9 @@ function setPano(on: boolean, side = 1): void {
   panoMat.uniforms.uFwd.value.set(0, side);
   fact.textContent = on ? `${T('scanNote')} ${side > 0 ? 1 : 2} ${T('of')} 2.${camera.aspect < 1 ? ` ${T('rotate')}` : ''}` : '';
   fact.classList.toggle('on', on);
+  document.getElementById('real')!.classList.toggle('on', on);
+  document.body.classList.toggle('pano', on);
+  keys.clear();
   factFor = 0;
   panoDrawn = false;
   label();
