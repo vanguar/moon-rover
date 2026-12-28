@@ -1,0 +1,33 @@
+# The game in WebKit on an Apple processor (Metal, as on an iPhone, an iPad and a Mac): by hand, or on the branch apple-check.
+name: Check on Apple
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [apple-check]
+
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    runs-on: macos-15
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install webkit
+      - run: npm run build
+      - run: |
+          npx vite preview --port 4173 &
+          sleep 5
+          node tools/apple.mjs http://localhost:4173/moon-rover/ apple-shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: apple-shots
+          path: apple-shots
