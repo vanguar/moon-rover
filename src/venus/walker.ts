@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stoneMaterial } from './shaders';
+import { boneGeometry, COXA, coxaGeometry, FEMUR, hullParts, TIBIA, tibiaGeometry } from './walkermodel';
+import { Wreck, type Blow } from './wreck';
 
 /**
  * An eight-legged walker for Venus: our own design, no such machine exists.
@@ -22,7 +23,7 @@ import { stoneMaterial } from './shaders';
 const N = 8;
 const MASS = 720, G = 8.87, AIR = 65, VOLUME = 0.42, DRAG_AREA = 1.1;
 const INERTIA = [85, 120, 85];
-const HIP_R = 0.5, COXA = 0.16, FEMUR = 0.86, TIBIA = 1.18, REACH = 1.42;
+const HIP_R = 0.5, REACH = 1.42;
 const STAND = 0.8;
 const FOOT = 0.03; // pad sole below the ankle
 const STEP = 1 / 240;
@@ -125,7 +126,10 @@ export class Walker {
   private unheld = 0;
   private points: Point[] = [];
   private acc = 0;
-  private hull: THREE.Mesh;
+  /** What the falls have done to it. */
+  readonly wreck: Wreck;
+  private blows: Blow[] = [];
+  private before = new THREE.Vector3();
   private parts: THREE.InstancedMesh[];
   onStep?: (x: number, y: number, z: number, rock: boolean) => void;
 
@@ -142,19 +146,36 @@ export class Walker {
     for (const b of BODY) this.points.push(point(b, -1, 0, 0));
     for (let i = 0; i < N; i++) [0.06, 0.062, 0.045, 0.05].forEach((r, part) => this.points.push(point(null, i, part, r)));
     const mat = stoneMaterial();
-    this.hull = new THREE.Mesh(hullGeometry(), mat);
     this.parts = [coxaGeometry(), boneGeometry(FEMUR, 0.052, 0.04), tibiaGeometry()].map((g) => {
       const m = new THREE.InstancedMesh(g, mat, N);
       m.frustumCulled = false;
       return m;
     });
-    this.group.add(this.hull, ...this.parts);
+    const level = (x: number, y: number, z: number) => {
+      const g = this.ground, keep = g.level;
+      if (keep !== undefined) g.level = y + 0.4;
+      const h = g.surface(x, z);
+      if (keep !== undefined) g.level = keep;
+      return h;
+    };
+    this.wreck = new Wreck({ pos: this.pos, quat: this.quat, vel: this.vel, spin: this.omega, members: this.parts, joints: (i) => this.places(i) }, { g: G, air: AIR, ground: level, wall: (p) => this.wall?.(p) ?? null, machine: (p) => {
+      // The hull as an oval, 0.43 x 0.3 x 0.51 m.
+      const q = OWN.set(p.x, p.y, p.z).sub(this.pos);
+      if (q.lengthSq() > 0.27) return null;
+      q.applyQuaternion(Q1.copy(this.quat).invert());
+      const k = Math.sqrt((q.x / 0.43) ** 2 + (q.y / 0.3) ** 2 + (q.z / 0.51) ** 2);
+      if (k >= 1 || k < 1e-3) return null;
+      const deep = q.length() * (1 / k - 1), n = q.set(q.x / 0.185, q.y / 0.09, q.z / 0.26).normalize().applyQuaternion(this.quat);
+      return { deep, nx: n.x, ny: n.y, nz: n.z };
+    } }, hullParts(), mat);
+    this.group.add(...this.parts, this.wreck.group);
     this.group.traverse((o) => o.layers.set(1)); // not part of the stones' height map
     this.place(x, z, yaw);
   }
 
   place(x: number, z: number, yaw: number): void {
     this.fall = null;
+    this.wreck.reset();
     this.wrecked = this.still = this.rising = false;
     this.dare = this.unheld = 0;
     for (const c of this.points) c.qx = 1e9;
@@ -208,13 +229,14 @@ export class Walker {
   }
 
   update(dt: number): void {
-    if (this.still) return; // (a wreck)
+    if (this.still) return this.wreck.update(dt);
     this.acc = Math.min(this.acc + dt, 0.1);
     while (this.acc >= STEP) {
       this.acc -= STEP;
       this.step();
     }
     this.draw();
+    this.wreck.update(dt);
   }
 
   private step(): void {
@@ -494,7 +516,14 @@ export class Walker {
     o.multiplyScalar(1 - (0.25 + 0.25 * o.length()) * STEP);
     this.steer(f);
     if (!this.fall) return; // (on its feet again)
+    this.before.copy(v);
+    this.blows.length = 0;
     this.collide(this.points.length, f);
+    if (this.blows.length) {
+      const fatal = this.wrecked || f.worst > BREAKS;
+      if (fatal) this.draw(); // (what breaks off starts from where it is now)
+      this.wreck.strike(this.blows, this.before, fatal);
+    }
     for (const l of this.legs)
       for (let j = 0; j < 3; j++) {
         l.q[j] += l.w[j] * STEP;
@@ -705,6 +734,7 @@ export class Walker {
       const c = this.points[n];
       let x = 0, y = 0, z = 0;
       c.push = 0;
+      if (this.missing(c, n)) continue;
       if (c.at) { x = c.at[0]; y = c.at[1]; z = c.at[2]; }
       else {
         const l = this.legs[c.leg], s = Math.sin(l.q[0]), k = Math.cos(l.q[0]), t = l.q[1], u = t - l.q[2];
@@ -739,6 +769,7 @@ export class Walker {
       if (!f) continue;
       if (c.part === 0 && c.leg >= 0) this.legs[c.leg].touch = true;
       const blow = -(v.x * c.nx + v.y * c.ny + v.z * c.nz);
+      if (blow > 2 && c.deep > -0.01) this.blows.push({ x: wx, y: wy, z: wz, nx: c.nx, ny: c.ny, nz: c.nz, speed: blow, leg: c.leg, part: c.part });
       f.worst = Math.max(f.worst, c.leg < 0 ? blow : blow * 0.72); // (legs give, and take a part of it)
       if (vn < -1.2 && f.knock <= 0) {
         f.knock = 0.14;
@@ -877,10 +908,21 @@ export class Walker {
     r[3] -= y * fz - z * fy; r[4] -= z * fx - x * fz; r[5] -= x * fy - y * fx;
   }
 
+  /** That part has been torn off. */
+  private missing(c: Point, n: number): boolean {
+    if (c.leg >= 0) return this.wreck.lost[c.leg] === 2 || (this.wreck.lost[c.leg] === 1 && (c.part === 0 || c.part === 2));
+    return this.wrecked && ((n === 2 && this.wreck.gone('cap')) || (n === 3 && this.wreck.gone('drill')) || (n > 3 && n < 8 && this.wreck.gone('cooler')));
+  }
+
+  /** Hip end of the thigh, knee and foot of a leg in the world. */
+  private places(i: number): [THREE.Vector3, THREE.Vector3, THREE.Vector3] {
+    const l = this.legs[i], [a, lift, bend] = l.q, dx = Math.sin(a), dz = Math.cos(a), at = (c: number, y: number) => new THREE.Vector3(l.hx + dx * c, 0.02 + y, l.hz + dz * c).applyQuaternion(this.quat).add(this.pos);
+    const k = COXA + Math.cos(lift) * FEMUR, ky = Math.sin(lift) * FEMUR;
+    return [at(COXA, 0), at(k, ky), at(k + Math.cos(lift - bend) * TIBIA, ky + Math.sin(lift - bend) * TIBIA)];
+  }
+
   /** Hull and the leg joints to the scene. */
   private draw(): void {
-    this.hull.position.copy(this.pos);
-    this.hull.quaternion.copy(this.quat);
     if (!this.fall) this.joints();
     this.legs.forEach((l, i) => {
       const [a, lift, bend] = l.q, dx = Math.sin(a), dz = Math.cos(a), kx = l.hx + dx * COXA, kz = l.hz + dz * COXA, ky = 0.02;
@@ -922,101 +964,9 @@ export class Walker {
 const T1 = new THREE.Vector3(), T2 = new THREE.Vector3(), T3 = new THREE.Vector3(), ONE = new THREE.Vector3(1, 1, 1);
 const B1 = new THREE.Vector3(), B2 = new THREE.Vector3(), B3 = new THREE.Vector3();
 const Q1 = new THREE.Quaternion(), X1 = new THREE.Matrix4(), X2 = new THREE.Matrix4();
+const OWN = new THREE.Vector3();
 const HELD = new THREE.Vector2();
 /** How freely each joint turns under a push: 1 / inertia, 0 at its stop. */
 const FREE = new Float64Array(N * 3);
 const WANT = new Float64Array(N * 3), SPEED = new Float64Array(6 + N * 3), SHIFT = new Float64Array(6 + N * 3), ON: Point[] = [];
 const WR = new Float64Array(6), RS = new Float64Array(6);
-
-// --- Model -----------------------------------------------------------------------------
-const SKIN = 0x9d968a, LIMB = 0x877f74, TI = 0x6f6a63, DARK = 0x3a3632, PALE = 0xcfc6b4, GOLD = 0x7a5426, GLASS = 0x0c0a09, RED = 0x9c3416;
-
-/** Colour and kind (1 metal, 2 paint) as the attributes of the stone material. */
-export function painted(geo: THREE.BufferGeometry, color: number, kind: 1 | 2, m?: THREE.Matrix4): THREE.BufferGeometry {
-  if (m) geo.applyMatrix4(m);
-  const g = geo.index ? geo.toNonIndexed() : geo;
-  g.deleteAttribute('uv');
-  const n = g.getAttribute('position').count, c = new THREE.Color(color);
-  const info = new Float32Array(n * 3), col = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    info.set([1, 0.5, kind], i * 3);
-    col.set([c.r, c.g, c.b], i * 3);
-  }
-  g.setAttribute('aInfo', new THREE.BufferAttribute(info, 3));
-  g.setAttribute('aTint', new THREE.BufferAttribute(col, 3));
-  return g;
-}
-
-const at = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) =>
-  new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz, 'YXZ')).setPosition(x, y, z);
-
-function hullGeometry(): THREE.BufferGeometry {
-  const p: THREE.BufferGeometry[] = [];
-  const add = (g: THREE.BufferGeometry, c: number, k: 1 | 2, m?: THREE.Matrix4) => p.push(painted(g, c, k, m));
-  // Titanium pressure vessel: a sphere is the shape that bears 90 atmospheres.
-  const prof = [[0, -0.31], [0.16, -0.295], [0.3, -0.24], [0.4, -0.15], [0.445, -0.05], [0.45, 0.03], [0.41, 0.15], [0.31, 0.25], [0.17, 0.31], [0, 0.325]].map(([x, y]) => new THREE.Vector2(x, y));
-  add(new THREE.LatheGeometry(new THREE.SplineCurve(prof).getPoints(40), 72), SKIN, 1, new THREE.Matrix4().makeScale(1, 1, 1.18));
-  // Belt that carries the legs, with bolts.
-  add(new THREE.TorusGeometry(0.465, 0.042, 14, 80), TI, 1, at(0, 0.0, 0, Math.PI / 2).multiply(new THREE.Matrix4().makeScale(1, 1.17, 1)));
-  for (let i = 0; i < 40; i++) {
-    const a = (i / 40) * Math.PI * 2;
-    add(new THREE.CylinderGeometry(0.009, 0.009, 0.016, 6), DARK, 1, at(Math.sin(a) * 0.462, 0.045, Math.cos(a) * 0.545));
-  }
-  // Heat exchanger of the cooling machine on the back: fins in the wind.
-  add(new THREE.BoxGeometry(0.3, 0.24, 0.34), TI, 1, at(0, 0.2, -0.28));
-  for (let i = 0; i < 17; i++) add(new THREE.BoxGeometry(0.42 - 0.012 * Math.abs(i - 8), 0.17, 0.006), DARK, 1, at(0, 0.36, -0.5 + i * 0.024));
-  add(new THREE.CylinderGeometry(0.022, 0.022, 0.4, 14), GOLD, 1, at(-0.17, 0.42, -0.31, Math.PI / 2));
-  add(new THREE.CylinderGeometry(0.022, 0.022, 0.4, 14), GOLD, 1, at(0.17, 0.42, -0.31, Math.PI / 2));
-  // Eyes: a cluster of quartz windows of different size in front, as a spider's.
-  for (const [x, y, r] of [[0.075, 0.135, 0.05], [-0.075, 0.135, 0.05], [0.19, 0.12, 0.03], [-0.19, 0.12, 0.03], [0.135, 0.205, 0.022], [-0.135, 0.205, 0.022]]) {
-    const z = 0.5 - Math.abs(x) * 0.32 - (y - 0.1) * 0.75, ry = x * 1.4;
-    add(new THREE.CylinderGeometry(r * 1.3, r * 1.4, 0.09, 28), TI, 1, at(x, y, z, Math.PI / 2 - 0.12, ry));
-    add(new THREE.SphereGeometry(r, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), GLASS, 1, at(x + Math.sin(ry) * 0.045, y + 0.004, z + 0.042, Math.PI / 2 - 0.12, ry));
-  }
-  // Drill and sampler under the nose, antenna on top.
-  add(new THREE.CylinderGeometry(0.035, 0.035, 0.26, 18), TI, 1, at(0, -0.22, 0.42, 0.25));
-  add(new THREE.ConeGeometry(0.022, 0.1, 12), DARK, 1, at(0, -0.39, 0.375, Math.PI + 0.25));
-  add(new THREE.CylinderGeometry(0.03, 0.045, 0.07, 18), TI, 1, at(0, 0.35, 0.06));
-  const helix = new THREE.CatmullRomCurve3(Array.from({ length: 61 }, (_, i) => new THREE.Vector3(Math.cos(i * 0.6) * 0.045, 0.39 + i * 0.0042, 0.06 + Math.sin(i * 0.6) * 0.045)));
-  add(new THREE.TubeGeometry(helix, 240, 0.0035, 6), GOLD, 1);
-  add(new THREE.CylinderGeometry(0.006, 0.006, 0.27, 8), PALE, 2, at(0, 0.51, 0.06));
-  // Marking stripe.
-  add(new THREE.TorusGeometry(0.418, 0.006, 8, 72), RED, 2, at(0, 0.145, 0, Math.PI / 2).multiply(new THREE.Matrix4().makeScale(1, 1.18, 1)));
-  return mergeGeometries(p);
-}
-
-function coxaGeometry(): THREE.BufferGeometry {
-  return mergeGeometries([
-    painted(new THREE.CylinderGeometry(0.062, 0.062, 0.13, 24), TI, 1, at(0, 0, 0, Math.PI / 2)),
-    painted(new THREE.CylinderGeometry(0.045, 0.05, COXA, 20), DARK, 1, at(0, COXA / 2, 0)),
-    painted(new THREE.CylinderGeometry(0.066, 0.066, 0.12, 26), TI, 1, at(0, COXA, 0, 0, 0, Math.PI / 2)),
-  ]);
-}
-
-/** Hollow-looking tapered limb with a drive housing at its joint and a sinew rod. */
-function boneGeometry(len: number, r0: number, r1: number): THREE.BufferGeometry {
-  return mergeGeometries([
-    painted(new THREE.CylinderGeometry(r1, r0, len * 0.86, 20), LIMB, 1, at(0, len * 0.5, 0)),
-    painted(new THREE.CylinderGeometry(r0 * 1.16, r0 * 1.16, 0.035, 22), TI, 1, at(0, len * 0.12, 0)),
-    painted(new THREE.CylinderGeometry(r1 * 1.2, r1 * 1.2, 0.035, 22), TI, 1, at(0, len * 0.88, 0)),
-    painted(new THREE.CylinderGeometry(0.011, 0.011, len * 0.7, 10), DARK, 1, at(0, len * 0.5, -r0 - 0.018)),
-    painted(new THREE.CylinderGeometry(0.02, 0.02, len * 0.3, 12), GOLD, 1, at(0, len * 0.32, -r0 - 0.018)),
-    painted(new THREE.CylinderGeometry(0.057, 0.057, 0.115, 26), TI, 1, at(0, len, 0, 0, 0, Math.PI / 2)),
-    painted(new THREE.CylinderGeometry(0.026, 0.026, 0.125, 6), DARK, 1, at(0, len, 0, 0, 0, Math.PI / 2)),
-  ]);
-}
-
-function tibiaGeometry(): THREE.BufferGeometry {
-  const parts = [boneGeometry(TIBIA * 0.8, 0.043, 0.026)];
-  // Ankle spring, ball and a ribbed pad; three claws for the slabs.
-  parts.push(
-    painted(new THREE.CylinderGeometry(0.02, 0.022, TIBIA * 0.2, 14), DARK, 1, at(0, TIBIA * 0.9, 0)),
-    painted(new THREE.SphereGeometry(0.036, 20, 14), TI, 1, at(0, TIBIA, 0)),
-    painted(new THREE.CylinderGeometry(0.085, 0.045, 0.035, 26), TI, 1, at(0, TIBIA + 0.025, 0)),
-  );
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 + 0.5;
-    parts.push(painted(new THREE.ConeGeometry(0.012, 0.07, 8), DARK, 1, at(Math.sin(a) * 0.082, TIBIA + 0.035, Math.cos(a) * 0.082, 0.7, a)));
-  }
-  return mergeGeometries(parts);
-}

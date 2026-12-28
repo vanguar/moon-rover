@@ -6,7 +6,8 @@ import type { Ground } from './ground';
 import type { Rockfall } from './rockfall';
 import { stoneMaterial } from './shaders';
 import { T } from './texts';
-import { painted, type Walker } from './walker';
+import type { Walker } from './walker';
+import { painted } from './walkermodel';
 
 /**
  * "127 minutes": Venera 13 worked that long before the heat killed it. The walker is to outlive it,
@@ -138,9 +139,9 @@ export class Mission {
       const hit = `${T('crash')} ${Math.round(worst * 3.6)} ${T('kmh')}.`, p = this.walker.pos;
       this.sos = null;
       if (mission && this.sent < this.got) {
-        // The harder the blow, the less is left; no link with the antenna under the hull or deep between walls.
+        // The harder the blow, the less is left; no link with the antenna torn off, under the hull or deep between walls.
         const up = this.walker.upright;
-        this.sos = { left: Math.max(2.5, 16 - 1.05 * worst), link: up < 0 || shade(p.x, p.z) > 0.72 ? 0 : 0.4 + 0.6 * Math.min(1, up / 0.7), lost: this.got - this.sent };
+        this.sos = { left: Math.max(2.5, 16 - 1.05 * worst), link: up < 0 || this.walker.wreck.gone('cap') || shade(p.x, p.z) > 0.72 ? 0 : 0.4 + 0.6 * Math.min(1, up / 0.7), lost: this.got - this.sent };
         this.say(`${hit} ${T('sos')}`, 5);
       } else this.say(hit, 5);
     } else {

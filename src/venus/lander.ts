@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stoneMaterial } from './shaders';
 import type { Ground } from './ground';
-import { painted } from './walker';
+import { painted } from './walkermodel';
 
 /**
  * Venera 13 on the surface, simplified: toothed landing ring, struts, pressure sphere,

@@ -176,6 +176,37 @@ export class VenusSound {
     this.hitAt = t;
     this.fall(1.2 * Math.floor(Math.random() * 5) + 0.03, 1.15, 1.25 - 0.55 * hard + 0.2 * Math.random(), 0.12 + 0.7 * hard, pan, dist);
   }
+  /** A short circuit: a dull crack and a rasp, the dense gas takes the hiss off it. */
+  arc(pan: number, dist: number): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    if (!this.crackle) {
+      const n = Math.round(0.3 * RATE), b = (this.crackle = ctx.createBuffer(4, n, RATE));
+      for (let c = 0; c < 4; c++) {
+        const d = b.getChannelData(c);
+        let on = 0;
+        for (let i = 0; i < n; i++) {
+          const t = i / RATE;
+          if (hash2(i, 31 + c, 5) < 0.0035 * Math.exp(-t * 7) + (i === 0 ? 1 : 0)) on = 0.5 + 0.5 * hash2(i, 41 + c, 5);
+          on *= 0.982;
+          d[i] = on * (hash2(i, 51 + c, 5) * 2 - 1) + Math.exp(-t * 55) * Math.sin(t * 700) * 0.6;
+        }
+      }
+    }
+    const s = ctx.createBufferSource(), pick = ctx.createChannelSplitter(4), f = ctx.createBiquadFilter(), g = ctx.createGain(), p = ctx.createStereoPanner();
+    s.buffer = this.crackle;
+    s.playbackRate.value = 0.8 + 0.5 * Math.random();
+    f.type = 'lowpass';
+    f.frequency.value = 2100 / (1 + 0.08 * dist);
+    f.Q.value = 0.5;
+    g.gain.value = (0.35 + 0.3 * Math.random()) / (1 + dist / 7);
+    p.pan.value = Math.max(-0.8, Math.min(0.8, pan));
+    s.connect(pick);
+    pick.connect(f, Math.floor(Math.random() * 4));
+    f.connect(g).connect(p).connect(this.master);
+    s.start();
+  }
+  private crackle: AudioBuffer | null = null;
   slide(size: number, pan: number, dist: number): void {
     this.fall(6.05, 3 + 5 * size, 0.8, 0.3 + 0.5 * size, pan, dist);
   }

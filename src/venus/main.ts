@@ -124,6 +124,12 @@ walker.onKnock = (p, speed) => {
     falls.puff(p.x + Math.cos(a) * 0.3, p.y + 0.1, p.z + Math.sin(a) * 0.3, Math.cos(a) * speed * 0.2, 0.3, Math.sin(a) * speed * 0.2, 0.3 + 0.05 * speed, Math.min(0.6, 0.12 * speed));
   }
 };
+walker.wreck.onSpark = (p) => sound.arc(...heard(p));
+walker.wreck.onHit = (p, speed) => {
+  sound.rock(Math.min(0.7, speed / 9), ...heard(p));
+  if (speed > 2) falls.puff(p.x, p.y + 0.06, p.z, 0, 0.15, 0, 0.12 + 0.03 * speed, Math.min(0.4, 0.07 * speed));
+};
+walker.wreck.onLeak = (p) => falls.puff(p.x, p.y, p.z, (Math.random() - 0.5) * 0.9, 0.7, (Math.random() - 0.5) * 0.9, 0.09, 0.3);
 walker.onFallen = (worst, wrecked) => mission.fell(worst, wrecked);
 /** The player has touched the controls: sound may start, the trial counts from here. */
 let begun = false;
@@ -367,7 +373,7 @@ function keepPace(dt: number): void {
   else if (pace.fps > 57 && ++pace.good > 6 && ratio < max) { r = Math.min(max, ratio * 1.08); pace.good = 0; }
   if (Math.abs(r - ratio) > 0.01) { ratio = r; renderer.setPixelRatio(r); panoDrawn = false; }
   const el = document.getElementById('num');
-  if (el) el.textContent = `${walker.vel.length().toFixed(1)} ${T('speed')} ${walker.legs.filter((l) => !l.swing).length}/8 · ${pace.fps.toFixed(0)} ${T('fps')} ${(ratio * 100).toFixed(0)}%`;
+  if (el) el.textContent = `${walker.vel.length().toFixed(1)} ${T('speed')} ${walker.legs.filter((l, i) => !l.swing && !walker.wreck.lost[i]).length}/8 · ${pace.fps.toFixed(0)} ${T('fps')} ${(ratio * 100).toFixed(0)}%`;
 }
 function guide(dt: number): void {
   factFor -= dt;
@@ -516,7 +522,7 @@ function frame(now: number): void {
   if (!free && !pano) guide(dt);
   const blob = shared.uBlob.value;
   blob[1].set(walker.pos.x, walker.pos.y, walker.pos.z, 0.46);
-  walker.legs.forEach((l, i) => blob[2 + i].set(l.x, l.y + 0.05, l.z, 0.075));
+  walker.legs.forEach((l, i) => blob[2 + i].set(l.x, walker.wreck.lost[i] ? -1e4 : l.y + 0.05, l.z, 0.075));
   if (dh && free) {
     view.h = Math.max(0.15, Math.min(60, view.h * (1 + dh * dt)));
     label();

@@ -25,6 +25,8 @@ export const shared = {
   uOccR: { value: new THREE.Vector4(0, 0, 1, 0) },
   /** Azimuth of the Sun's side of the sky (unit, x/z). */
   uSunAz: { value: new THREE.Vector2(0.8, -0.6) },
+  /** An electric arc: place and strength of its light. */
+  uArc: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** Colour gain: 1 = the light as it is; its inverse = "white lamp" view. */
   uWB: { value: new THREE.Vector3(1, 1, 1) },
   uExposure: { value: 1 },
@@ -69,6 +71,7 @@ uniform sampler2D uOcc;
 uniform vec2 uSunAz;
 uniform vec3 uWB;
 uniform float uExposure;
+uniform vec4 uArc;
 uniform highp sampler2D uNoise;
 uniform vec4 uBlob[${BLOBS}];
 uniform sampler2D uZone;
@@ -158,6 +161,13 @@ vec3 lit(vec3 n, vec2 vis) {
   float s = max(dot(n, normalize(vec3(uSunAz.x, 0.75, uSunAz.y))), 0.0) * vis.y;
   // Light bounced off the ground fills what the sky does not reach.
   return LIGHT * (0.55 * even + 0.75 * s) + LIGHT * vec3(1.0, 0.8, 0.65) * 0.045;
+}
+// Light of an electric arc, white and blue.
+vec3 arc(vec3 p, vec3 n) {
+  if (uArc.w <= 0.0) return vec3(0.0);
+  vec3 d = uArc.xyz - p;
+  float q = dot(d, d);
+  return vec3(0.72, 0.86, 1.0) * uArc.w * (0.1 + max(dot(n, d) / sqrt(q + 1e-5), 0.0)) / (0.03 + q);
 }
 vec4 finish(vec3 c) {
   c *= uWB * uExposure;
@@ -350,7 +360,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         }
         vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
         vec2 vis = skyView(vP + vec3(0.0, 0.006 * cov, 0.0)) * ao * blobs(vP, vec3(0.0, 1.0, 0.0)) * (1.0 - zone.z);
-        gl_FragColor = finish(haze(alb * lit(n, vis), toP));
+        gl_FragColor = finish(haze(alb * (lit(n, vis) + arc(vP, n)), toP));
       }`,
   });
 
@@ -404,7 +414,26 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
           float d2 = fbm(vL.zy * 3.1 + vL.x * 4.0 + 20.0, 0.0, 3, 0.6).x;
           alb *= mix(vec3(1.0), mix(vec3(1.05, 0.82, 0.55), vec3(0.72, 0.74, 0.86), d1), 0.75 * smoothstep(0.35, 0.65, d2));
           alb = mix(alb, SOIL * 1.7, 0.6 * smoothstep(0.45, 0.62, d2 * 0.6 + d1 * 0.5) * clamp(0.35 + n.y, 0.0, 1.0));
-          vec3 c = alb * lit(n, vis) + refl * (m + 0.25 * fr) * vis.x * (0.5 + 0.8 * d1) * (vI.z > 1.5 ? vec3(1.0) : vC * 1.6);
+          // Scraped by a fall (kind between metal and paint): bright bare streaks and grey bruises.
+          float worn = vI.z < 1.45 ? clamp((vI.z - 1.0) / 0.4, 0.0, 1.0) : 0.0;
+          if (worn > 0.01) {
+            // Straight scores in a few directions, each only where the skin lies along it; short, thin, in clusters.
+            vec3 face = normalize(cross(dFdx(vL), dFdy(vL)));
+            float fp = length(fwidth(vL)), cut = 0.0, patchy = fbm(vL.xz * 13.0 + vL.y * 9.0, 0.0, 3, 0.6).x;
+            for (int k = 0; k < 3; k++) {
+              float t = 0.5 + (k == 0 ? 0.0 : k == 1 ? 0.31 : -0.74) + 0.9 * (nd(vL.xz * 3.0 + 9.0 * float(k)).x - 0.5);
+              vec3 a = vec3(cos(t), 0.2 * float(k) - 0.25, sin(t)); a = normalize(a);
+              vec3 b = normalize(cross(face, a));
+              float flat1 = 1.0 - smoothstep(0.35, 0.7, abs(dot(face, a)));
+              float line = nd(vec2(dot(vL, a) * 190.0 + 37.0 * float(k), dot(vL, b) * 7.0 + 11.0 * float(k))).x;
+              float here = smoothstep(0.55, 0.72, nd(vL.xz * 8.0 + vL.y * 6.0 + 23.0 * float(k)).x + 0.25 * worn - 0.1);
+              cut += smoothstep(0.80, 0.93, line) * here * flat1;
+            }
+            cut = min(cut, 1.0) * (1.0 - smoothstep(0.004, 0.012, fp));
+            alb = mix(alb, vec3(0.10, 0.09, 0.08), 0.55 * worn * smoothstep(0.45, 0.66, patchy));
+            alb = mix(alb, vec3(0.52, 0.50, 0.47), 0.6 * cut * smoothstep(0.05, 0.5, worn));
+          }
+          vec3 c = alb * (lit(n, vis) + arc(vP, n)) + refl * (m + 0.25 * fr) * vis.x * (0.5 + 0.8 * d1) * (vI.z > 1.5 ? vec3(1.0) : vC * 1.6);
           gl_FragColor = finish(haze(c, toP));
           return;
         }
@@ -444,7 +473,7 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
         vis *= mix(0.62, 1.0, smoothstep(0.1, 0.7, an.y));
         // Walls of the cliff hide the sky, less so toward their top.
         vis *= 1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b * (1.0 - smoothstep(0.0, 9.0, vI.x));
-        gl_FragColor = finish(haze(alb * lit(n, vis), toP));
+        gl_FragColor = finish(haze(alb * (lit(n, vis) + arc(vP, n)), toP));
       }`,
     side: THREE.DoubleSide,
   });
@@ -532,7 +561,7 @@ export const cliffMaterial = (): THREE.ShaderMaterial =>
         vis *= 1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b * (1.0 - smoothstep(0.0, 9.0, vI.x)) * 0.9;
         // Hollows large (mesh) and small (texture).
         float deep = vI.z * vI.z * mix(0.62, 1.08, smoothstep(0.35, 0.75, tex.x)) * mix(0.8, 1.05, smoothstep(0.32, 0.55, tex.y));
-        gl_FragColor = finish(haze(alb * lit(n, vis * deep), toP));
+        gl_FragColor = finish(haze(alb * (lit(n, vis * deep) + arc(vP, n)), toP));
       }`,
     side: THREE.DoubleSide,
   });
