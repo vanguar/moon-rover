@@ -221,9 +221,9 @@ vec3 soilColor(vec2 p, float fp) {
 }
 `;
 
-/** Rock and sediment of the dried-up lake: colours measured on photographs of Petra, linear. */
+/** Rock and sediment of the dried-up lake: hues of Petra (measured on photographs), greyed and darkened toward the slabs and soil of the plain. */
 const PETRA = /* glsl */ `
-const vec3 CREAM = vec3(0.47, 0.345, 0.225), ROSE = vec3(0.33, 0.145, 0.092), BRICK = vec3(0.225, 0.056, 0.027), WINE = vec3(0.125, 0.036, 0.030), OCHRE = vec3(0.36, 0.205, 0.075);
+const vec3 CREAM = vec3(0.250, 0.200, 0.148), ROSE = vec3(0.185, 0.128, 0.092), BRICK = vec3(0.142, 0.085, 0.060), WINE = vec3(0.094, 0.062, 0.049), OCHRE = vec3(0.200, 0.148, 0.092);
 // Colour of the bed at height b (m, bent by the noise around); red = how much iron it holds, 0..1.
 vec3 petra(float b, float along, float red, float fp) {
   float a1 = nd(vec2(b * 0.55 + 3.0, along * 0.035)).x, a2 = nd(vec2(b * 2.3 + 40.0, along * 0.06)).x, a3 = nd(vec2(b * 9.0 + 80.0, along * 0.16)).x;
@@ -377,7 +377,9 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           vec3 crust = mix(mix(ROSE, CREAM, 0.62) * 0.74, CREAM * 1.12, smoothstep(0.40, 0.62, n1.x + 0.25 * (n2.x - 0.5)));
           crust = mix(crust, mix(BRICK, ROSE, 0.55), 0.55 * smoothstep(0.52, 0.72, nd(p * 0.13 + 77.0).x));
           vec3 c = mix(shore * 0.8, crust, bed) * (0.80 + 0.40 * n2.x) * (0.72 + 0.56 * fine.x);
-          float cover = smoothstep(0.02, 0.22, lake + 0.12 * (n2.x - 0.5));
+          // (It comes out from under the soil of the plain little by little, in patches.)
+          float cover = smoothstep(0.0, 1.0, clamp(lake * 1.25 + 0.9 * lake * (1.0 - lake) * (2.0 * n1.x + n2.x - 1.5) * 2.0, 0.0, 1.0));
+          c = mix(c, alb * 1.35, 0.42 * (1.0 - bed));
           float on = smoothstep(0.55, 0.8, lake + 0.12 * (n2.x - 0.5));
           if (on > 0.0) {
             // Large plates, each split again; the edges have curled up as they dried.
@@ -605,6 +607,9 @@ export const cliffMaterial = (petra = false): THREE.ShaderMaterial =>
         float crack = (1.0 - smoothstep(wide * 0.4, wide + fp * 1.5, e1)) * min(1.0, wide / (fp * 0.8 + 1e-4)) * run;
         crack = max(crack, 0.55 * (1.0 - smoothstep(0.001, 0.004 + fp * 1.5, e2)) * min(1.0, 0.004 / (fp + 1e-4)) * smoothstep(0.5, 0.7, nd(q * 0.7 + 13.0).x));
         crack *= steep;
+        #ifdef PETRA
+          crack *= 0.35; // (soft rock: worn over)
+        #endif
 
         vec3 n = normalize(N - (grad - N * dot(N, grad)));
 
@@ -623,7 +628,7 @@ export const cliffMaterial = (petra = false): THREE.ShaderMaterial =>
           float wash = fbm(vP.xz * 1.15 + 0.10 * vP.y + 5.0, fp * 1.2, 3, 0.62).x;
           soft = mix(soft, CREAM * 0.75, 0.5 * steep * smoothstep(0.55, 0.75, wash));
           soft *= 1.0 - 0.28 * steep * (1.0 - smoothstep(0.26, 0.52, wash));
-          vec3 alb = mix(soft, mix(vec3(0.115, 0.062, 0.047), vec3(0.205, 0.105, 0.070), tex.x) * tone * 1.5, cap);
+          vec3 alb = mix(soft, mix(vec3(0.090, 0.068, 0.055), vec3(0.165, 0.125, 0.095), tex.x) * tone * 1.5, cap);
         #else
         vec3 alb = SLAB * vC * tone * 1.12;
         #endif
