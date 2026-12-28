@@ -245,7 +245,7 @@ export class Game {
     setSurfacePhotometry(W.id, W.radius);
     this.q = quality;
     this.autoQuality = auto;
-    this.renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'min' && (!isMobile || window.devicePixelRatio < 2), powerPreference: 'high-performance', stencil: false });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
     this.renderer.setPixelRatio(quality.pixelRatio);
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
