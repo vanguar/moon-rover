@@ -483,7 +483,9 @@ export class Game {
   private makeRover(spec: RoverSpec, x: number, z: number, yaw: number): Rover {
     this.physics.updatePatch(x, z, true);
     const r = new Rover(this.physics, this.terrain, this.sunDir, x, z, yaw, spec);
-    this.scene.add(r.object);
+    this.scene.add(r.object, r.damage.group);
+    r.rockTop = (x, z) => this.rocks.surfaceAt(x, z);
+    r.damage.onDone = (off, hanging) => this.toast(t('roverBroken').replace('{off}', String(off)).replace('{hang}', String(hanging)));
     void setModelDetail(r.model.root, this.q.roverDetail);
     r.isRock = (c) => this.rocks.sizeOf(c);
     r.setHeadlights(false);
@@ -1369,6 +1371,7 @@ export class Game {
     rover.onContacts(this.physics.takeContacts());
     rover.sync(dt, alpha);
     this.animateRover(dt, false);
+    if (!this.heli) rover.damage.update(dt);
     this.updatePanel(dt);
     const p = rover.object.position;
     this.physics.updatePatch(p.x, p.z);

@@ -187,6 +187,8 @@ export function buildPerseveranceGlb(): RoverModel | null {
     if (mesh.isMesh) mesh.geometry = mesh.geometry.clone();
   });
   body.add(scene);
+  // (Its parts are the rover's own, not one moving unit: see RoverDamage.)
+  body.userData.hull = true;
   // Model ground plane → chassis frame: wheel centres at the physics axle height.
   body.position.y = PERSE_GLB_AXLE - PERSE_WHEEL_Y;
   root.add(body);

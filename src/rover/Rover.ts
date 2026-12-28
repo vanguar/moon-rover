@@ -3,7 +3,8 @@ import type RAPIER from '@dimforge/rapier3d';
 import type { ContactForce, Physics } from '../physics/Physics';
 import type { TerrainData } from '../terrain/TerrainData';
 import { world } from '../world';
-import { applyWear } from './models/wear';
+import { applyWear, WEAR_HITS } from './models/wear';
+import { RoverDamage } from './Damage';
 import { disposeTree } from '../render/dispose';
 import type { RoverModel } from './models/kit';
 import type { RoverSpec } from './specs';
@@ -90,6 +91,12 @@ export class Rover {
   panelDust = 0;
   /** Sandblasting by dust-devil grains 0..1 (Mars): accumulates, shown as matte wear. */
   readonly sandblast = { value: 0 };
+  /** Places scraped in a roll-over (rover frame, radius), for the wear shader. */
+  readonly wearHits = { value: Array.from({ length: WEAR_HITS }, () => new THREE.Vector4()) };
+  /** Parts bent, hanging or torn off in a roll-over. */
+  readonly damage: RoverDamage;
+  /** Top of a rock at (x, z), set by the game (-Infinity: none). */
+  rockTop: (x: number, z: number) => number = () => -Infinity;
   /** Fraction of the solar disc visible from the panels (terrain shadow), 0..1. */
   sunLit = 1;
   /** Electronics box temperature, °C, and the survival heater state. */
@@ -271,7 +278,9 @@ export class Rover {
       lowY: spec.axleY + spec.wheelRadius * 0.6,
       rootInv: this.wearInv,
       blast: this.sandblast,
+      hits: this.wearHits,
     });
+    this.damage = new RoverDamage(this, { g: world().gravity, air: mars ? 0.017 : 0, ground: (gx, _gy, gz) => Math.max(terrain.height(gx, gz), this.rockTop(gx, gz)) });
     this.object.add(this.model.root);
     this.prevPos.set(x, y, z);
   }
@@ -282,6 +291,7 @@ export class Rover {
     for (const u of this.units) for (const b of [u.wheel, u.knuckle, u.strut]) w.removeRigidBody(b);
     w.removeRigidBody(this.body);
     this.units = [];
+    this.damage.dispose();
     this.object.removeFromParent();
     disposeTree(this.object);
   }
@@ -654,6 +664,7 @@ export class Rover {
 
   /** New mission: a fresh rover. */
   repair(): void {
+    this.damage.reset();
     this.wheelDamage = [];
     this.bodyDamage = 0;
     this.electronics = 0;
@@ -663,7 +674,7 @@ export class Rover {
 
   /** Between tasks: repaired, cooled, charged and brushed clean. True if it needed repairs. */
   service(): boolean {
-    const hurt = this.wheelDamage.some((d) => d > 0.02) || this.bodyDamage > 0.02 || this.electronics > 0;
+    const hurt = this.wheelDamage.some((d) => d > 0.02) || this.bodyDamage > 0.02 || this.electronics > 0 || this.damage.state.scratches > 0;
     this.repair();
     this.battery = 1;
     this.panelDust = 0;
