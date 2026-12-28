@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { len, noise2, smooth } from './noise';
 import { shade } from './cliffplan';
+import { LAKE, lakeR, lakeShade } from './lakeplan';
 import { horizon, zone, type Zone } from './places';
 
 /**
@@ -32,18 +33,25 @@ function octaves(x: number, z: number, list: [number, number][], seed: number): 
 function bedrock(x: number, z: number, o: Zone): number {
   const wx = x + 9 * (noise2(x / 13, z / 13, 71) - 0.5), wz = z + 9 * (noise2(x / 13, z / 13, 72) - 0.5);
   const n = 0.55 * noise2(wx / 47, wz / 47, 61) + 0.45 * noise2(wx / 17, wz / 17, 62);
-  return Math.max(smooth(0.42, 0.66, n), o.ledge) * (1 - o.dune);
+  return Math.max(smooth(0.42, 0.66, n), o.ledge) * (1 - o.dune) * (1 - smooth(0.15, 0.5, o.lake));
 }
 
 export class Ground {
   readonly nearTex: THREE.DataTexture;
   readonly farTex: THREE.DataTexture;
-  /** 512 m at 1 m: R sand, G broken blocks, B sky hidden by the cliff. */
+  /** 512 m at 1 m: R sand, G broken blocks, B sky hidden by the cliff, the arch or the pillars, A dried-up lake. */
   readonly zoneTex: THREE.DataTexture;
   private near = new Float32Array(NEAR_N * NEAR_N * 2);
 
   constructor() {
     const zones = new Uint8Array(NEAR_N * NEAR_N); // (half the cells each way, 4 bytes)
+    // Sediment settles level: the bed lies below the lowest point of the shore.
+    let level = 1e9;
+    for (let a = 0; a < 6.28; a += 0.2) {
+      const x = LAKE.x + 1.2 * LAKE.rx * Math.cos(a), z = LAKE.z + 1.2 * LAKE.rz * Math.sin(a);
+      level = Math.min(level, octaves(x, z, BIG, 11) + horizon(x, z));
+    }
+    level -= 1.5;
     const fill = (d: Float32Array, n: number, cell: number, fine: boolean) => {
       for (let j = 0, k = 0; j < n; j++)
         for (let i = 0; i < n; i++, k += 2) {
@@ -52,8 +60,14 @@ export class Ground {
           const flat = 0.25 + 0.75 * smooth(4, 60, len(x, z));
           const o = zone(x, z);
           d[k] = octaves(x, z, BIG, 11) + horizon(x, z) + (fine ? o.h : 0) + (fine ? octaves(x, z, FINE, 31) * flat : 0);
+          if (fine && o.lake > 0) {
+            // Down to the bed over steps cut by the waves each time the water stood still.
+            const q = (1.28 - lakeR(x, z)) / 0.055, t = q - Math.floor(q), step = Math.floor(q) + smooth(0.35, 1, t);
+            const k1 = smooth(0, 1, (0.5 * q + 0.5 * step) / 7.4), bed = level + o.h + 0.1 * (noise2(x / 9, z / 9, 841) - 0.5) + 0.03 * (noise2(x / 1.7, z / 1.7, 842) - 0.5);
+            d[k] += (bed - d[k]) * k1;
+          }
           d[k + 1] = bedrock(x, z, o);
-          if (fine && !(i & 1) && !(j & 1)) zones.set([o.dune * 255, o.talus * 255, shade(x, z) * 255, 255], ((j >> 1) * (n >> 1) + (i >> 1)) * 4);
+          if (fine && !(i & 1) && !(j & 1)) zones.set([o.dune * 255, o.talus * 255, Math.max(shade(x, z), lakeR(x, z) < 1.8 ? lakeShade(x, z) : 0) * 255, o.lake * 255], ((j >> 1) * (n >> 1) + (i >> 1)) * 4);
         }
     };
     fill(this.near, NEAR_N, NEAR_CELL, true);

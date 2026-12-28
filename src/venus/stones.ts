@@ -131,7 +131,7 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
   const keep = r();
   const o = zone(x0, z0);
   if (cliffDist(x0, z0) > -1.5 && cliffDist(x0, z0) < 6) return; // (an outcrop is up to 4.5 m wide)
-  if (keep > 0.12 * (1 - o.dune) + 0.95 * g.bedrock(x0, z0)) return;
+  if (o.lake > 0.45 || keep > 0.12 * (1 - o.dune) + 0.95 * g.bedrock(x0, z0)) return;
   const size = 0.5 + 1.0 * r() ** 1.6, R = 1.1 + 3.4 * r() ** 1.5;
   const turn = r() * 6.28, ca = Math.cos(turn), sa = Math.sin(turn), stretch = 1 + 0.7 * r();
   const m = Math.ceil(R / size) + 1;
@@ -237,7 +237,7 @@ class Scatter {
       const patch = smooth(0.25, 0.72, 0.6 * noise2(x / 1.7, z / 1.7, 401) + 0.4 * noise2(x / 6, z / 6, 402));
       const o = zone(x, z);
       if (o.wall) continue;
-      if (keep > (this.blocks ? (x * x + z * z < 1400 ? -1 : 0.015) + o.talus * (0.35 + 0.75 * patch) : (0.12 + 0.6 * patch + 0.28 * this.g.bedrock(x, z)) * (1 - 0.88 * o.dune) + 0.3 * o.talus) || len(x, z) < CLEAR) continue;
+      if (keep > (this.blocks ? (x * x + z * z < 1400 ? -1 : 0.015 * (1 - o.lake)) + o.talus * (0.35 + 0.75 * patch) : (0.12 + 0.6 * patch + 0.28 * this.g.bedrock(x, z)) * (1 - 0.88 * o.dune) * (1 - 0.93 * smooth(0.3, 0.75, o.lake)) + 0.3 * o.talus) || len(x, z) < CLEAR) continue;
       // Many small, few large.
       const s = Math.min(this.rMax, this.rMin * (1 - s0 * 0.995) ** -0.62);
       if (this.blocks && s > 0.36 && cliffDist(x, z) > -4.2) continue; // (the way along the foot and through the cleft stays open)

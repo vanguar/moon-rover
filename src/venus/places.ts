@@ -1,4 +1,5 @@
 import { cliffDist, rise } from './cliffplan';
+import { ARCH, heap, LAKE, lakeR } from './lakeplan';
 import { len, noise2, smooth } from './noise';
 
 /**
@@ -14,6 +15,8 @@ export const PLACES = [
   { id: 'channel', x: 8, z: -62, r: 14 },
   { id: 'pits', x: 94, z: 8, r: 14 },
   { id: 'cliffs', x: -35, z: 103, r: 15 },
+  { id: 'arch', x: ARCH.x, z: ARCH.z, r: 13 },
+  { id: 'lake', x: LAKE.x, z: LAKE.z, r: 27 },
 ] as const;
 const [HILL, DUNES, BLOCKS] = PLACES;
 /** Collapse pits over a lava tube: centre, radius, depth. */
@@ -30,10 +33,12 @@ export interface Zone {
   ledge: number;
   /** In or right at the cliff: nothing loose is sown here. */
   wall: boolean;
+  /** Dried-up lake: 1 on its bed, fading out over the old shorelines. */
+  lake: number;
 }
 
 export function zone(x: number, z: number): Zone {
-  const o: Zone = { h: 0, dune: 0, talus: 0, ledge: 0, wall: false };
+  const o: Zone = { h: 0, dune: 0, talus: 0, ledge: 0, wall: false, lake: 0 };
   if (x * x + z * z < 1000) return o;
 
   // A hill of bedded rock, worn into steps.
@@ -84,6 +89,14 @@ export function zone(x: number, z: number): Zone {
     o.h += rise(x, z) + 0.5 * smooth(-3.2, -0.2, d) * (1 - smooth(0.2, 1, d)) * noise2(x / 2.2, z / 2.2, 551);
     if (d < 0) o.talus = Math.max(o.talus, 0.75 * smooth(-9, -2, d));
     else o.ledge = Math.max(o.ledge, 0.7 * smooth(3, 5, d));
+  }
+  d = lakeR(x, z);
+  if (d < 1.9) {
+    o.lake = Math.min(1, Math.max(0, (1.3 - d) / 0.55));
+    const foot = heap(x, z);
+    o.h += 0.42 * foot * foot;
+    o.ledge *= 1 - o.lake;
+    o.talus = Math.max(o.talus * (1 - o.lake), 0.35 * foot);
   }
   o.talus *= 1 - o.dune;
   // (Fades in, so that nothing starts at a line around the landing spot.)

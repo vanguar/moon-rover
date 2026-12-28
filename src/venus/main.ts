@@ -2,6 +2,7 @@ import { TOUCH } from './device';
 import * as THREE from 'three';
 import { loadTelegram, setupWebApp } from '../telegram';
 import { Ground } from './ground';
+import { Lake } from './lake';
 import { cliffDist, outward, rockHeight } from './cliffplan';
 import { Cliffs } from './cliffs';
 import { buildLander } from './lander';
@@ -78,6 +79,8 @@ const stones = new Stones(ground);
 scene.add(stones.group, buildLander(ground));
 const cliffs = new Cliffs((x, z) => ground.height(x, z));
 scene.add(cliffs.group);
+const lake = new Lake((x, z) => ground.height(x, z));
+scene.add(lake.group);
 stones.cap = (x, z) => cliffs.cap(x, z);
 cliffs.group.traverse((o) => (o.renderOrder = -1));
 stones.group.traverse((o) => (o.renderOrder = -1)); // before the ground they hide
@@ -120,7 +123,9 @@ const mission: Mission = new Mission(walker, ground, falls, (text, seconds) => {
   factFor = seconds;
 });
 scene.add(falls.group, mission.drill);
-walker.wall = (p) => cliffs.inside(p);
+walker.wall = (p) => cliffs.inside(p) ?? lake.inside(p);
+lake.onFall = (p, hard) => sound.rock(hard, ...heard(p));
+lake.onDust = (p, size) => falls.puff(p.x, p.y, p.z, (Math.random() - 0.5) * 0.25, -0.15, (Math.random() - 0.5) * 0.25, size, 0.24);
 walker.onKnock = (p, speed) => {
   sound.rock(Math.min(1, speed / 8), ...heard(p));
   for (let k = 0; k < Math.min(5, speed); k++) {
@@ -170,7 +175,7 @@ function renderOcc(x: number, z: number): void {
   occCam.updateProjectionMatrix();
   occCam.projectionMatrix.elements[0] *= -1;
   occCam.projectionMatrixInverse.copy(occCam.projectionMatrix).invert();
-  const hidden = [...scene.children, cliffs.walls].filter((c) => c === skyMesh || c === cliffs.walls || (c as THREE.Mesh).geometry === grid);
+  const hidden = [...scene.children, cliffs.walls, lake.rocks].filter((c) => c === skyMesh || c === cliffs.walls || c === lake.rocks || (c as THREE.Mesh).geometry === grid);
   for (const c of hidden) c.visible = false;
   scene.overrideMaterial = occMat;
   renderer.setRenderTarget(occTarget);
@@ -455,6 +460,20 @@ function avoid(): void {
       hit = true;
     }
   }
+  // The arch and the pillars: by the rock itself, at the height of the feet and of the hull.
+  const px = walker.pos.x, pz = walker.pos.z;
+  if (lake.near(px, pz)) {
+    const low = ground.height(px, pz) + 0.35, near = (x: number, z: number) => Math.min(lake.dist(x, low, z), lake.dist(x, walker.pos.y + 0.2, z)), gap = near(px, pz) - 1.35;
+    if (gap < 0.8) {
+      const nx = near(px + 0.2, pz) - near(px - 0.2, pz), nz = near(px, pz + 0.2) - near(px, pz - 0.2), l = Math.hypot(nx, nz) || 1;
+      const k = Math.max(0, -(vx * nx + vz * nz) / l) * (1 - THREE.MathUtils.smoothstep(gap, 0.05, 0.6)) + 0.3 * THREE.MathUtils.smoothstep(-gap, 0, 0.5);
+      if (k > 0) {
+        vx += (k * nx) / l;
+        vz += (k * nz) / l;
+        hit = true;
+      }
+    }
+  }
   if (hit) walker.cmd = { fwd: sy * vx + cy * vz, side: cy * vx - sy * vz, turn: c.turn };
 }
 let pay: { readonly open: boolean } = { open: false };
@@ -490,6 +509,11 @@ function chase(dt: number): void {
       }
     free1 = Math.max(1.2, free1);
   }
+  // The arch and the pillars of the lake: the camera comes in closer rather than into the rock.
+  if (lake.near(aimAt.x, aimAt.z)) {
+    goal.set(aimAt.x + Math.sin(a + dodge) * cp * orbit.dist, aimAt.y + uy * orbit.dist, aimAt.z + Math.cos(a + dodge) * cp * orbit.dist);
+    free1 = Math.max(1.2, Math.min(free1, lake.clearLength(aimAt, goal, 0.3)));
+  }
   dodge += (turn - dodge) * (1 - Math.exp(-dt * 3.5));
   const ux = Math.sin(a + dodge) * cp, uz = Math.cos(a + dodge) * cp;
   reach += (free1 - reach) * (free1 < reach ? 1 - Math.exp(-dt * 14) : k * 0.7);
@@ -503,7 +527,7 @@ function chase(dt: number): void {
 }
 /** Rock or soil at a point (a rim overhead counts, as the map of tops sees it from above). */
 function solid(x: number, y: number, z: number): boolean {
-  if (y < ground.height(x, z) + 0.15) return true;
+  if (y < ground.height(x, z) + 0.15 || (lake.near(x, z) && lake.dist(x, y, z) < 0.12)) return true;
   if (cliffDist(x, z) < -1.6) return false;
   const top = cliffs.cap(x, z);
   return top !== null && y < top + 0.15;
@@ -604,6 +628,7 @@ function frame(now: number): void {
   walker.update(dt);
   if (!pano && !pay.open && begun) {
     falls.update(dt, walker);
+    lake.update(dt, walker.pos);
     mission.update(dt);
     sound.power = walker.wrecked ? 0 : mission.alive ? 1 : Math.max(0, 1 - walker.crouch);
   }
@@ -677,4 +702,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { lake, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

@@ -221,6 +221,35 @@ vec3 soilColor(vec2 p, float fp) {
 }
 `;
 
+/** Rock and sediment of the dried-up lake: colours measured on photographs of Petra, linear. */
+const PETRA = /* glsl */ `
+const vec3 CREAM = vec3(0.47, 0.345, 0.225), ROSE = vec3(0.33, 0.145, 0.092), BRICK = vec3(0.225, 0.056, 0.027), WINE = vec3(0.125, 0.036, 0.030), OCHRE = vec3(0.36, 0.205, 0.075);
+// Colour of the bed at height b (m, bent by the noise around); red = how much iron it holds, 0..1.
+vec3 petra(float b, float along, float red, float fp) {
+  float a1 = nd(vec2(b * 0.55 + 3.0, along * 0.035)).x, a2 = nd(vec2(b * 2.3 + 40.0, along * 0.06)).x, a3 = nd(vec2(b * 9.0 + 80.0, along * 0.16)).x;
+  a2 = mix(a2, 0.5, smoothstep(0.1, 0.3, fp)); a3 = mix(a3, 0.5, smoothstep(0.025, 0.08, fp));
+  float k = a1 * 0.5 + a2 * 0.34 + a3 * 0.16 + (red - 0.5) * 0.52;
+  vec3 c = mix(CREAM, ROSE, smoothstep(0.36, 0.50, k));
+  c = mix(c, BRICK, smoothstep(0.52, 0.64, k));
+  c = mix(c, WINE, 0.8 * smoothstep(0.70, 0.80, k));
+  c = mix(c, OCHRE, 0.75 * smoothstep(0.60, 0.72, nd(vec2(b * 1.3 + 90.0, along * 0.05)).x) * (1.0 - smoothstep(0.55, 0.7, k)));
+  // Thin rims where the iron came out of solution.
+  float r = nd(vec2(b * 5.2 + 13.0, along * 0.1)).x, w = 0.02 + fp * 4.0;
+  return c * (1.0 - 0.42 * (1.0 - smoothstep(w * 0.5, w * 1.5, abs(r - 0.5))) * min(1.0, 0.035 / w));
+}
+// Polygons of a dried crust: distance to the nearest crack (in cells), direction toward it, a random number of the plate.
+vec4 plates(vec2 p) {
+  ivec2 c = ivec2(floor(p));
+  float d1 = 9.0, d2 = 9.0; vec2 a = vec2(0.0), b = vec2(0.0); float id = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 o = c + ivec2(i, j); vec2 h = h22(o + ivec2(71, 233)), q = vec2(o) + 0.08 + 0.84 * h - p; float d = dot(q, q);
+    if (d < d1) { d2 = d1; b = a; d1 = d; a = q; id = fract(h.x * 7.3 + h.y * 3.1); } else if (d < d2) { d2 = d; b = q; }
+  }
+  vec2 e = b - a; float l = max(length(e), 1e-3);
+  return vec4((d2 - d1) / (2.0 * l), e / l, id);
+}
+`;
+
 export const GRIT_CELLS = 128;
 export const gritMaps = { uGritA: { value: null as THREE.Texture | null }, uGritB: { value: null as THREE.Texture | null } };
 
@@ -299,6 +328,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
     fragmentShader: /* glsl */ `
       ${COMMON}
       ${MATTER}
+      ${PETRA}
       uniform vec4 uInner;
       varying vec3 vP; varying vec4 vG;
       uniform sampler2D uGritA; uniform sampler2D uGritB;
@@ -325,7 +355,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         vec3 fine = fbm(p * 70.0, fp * 70.0, 3, 0.7);
         sl += fine.yz * 0.10;
         vec3 alb = soilColor(p, fp);
-        vec3 zone = texture2D(uZone, p / 512.0 + 0.5).rgb;
+        vec4 zone = texture2D(uZone, p / 512.0 + 0.5);
         // Sand: paler, combed by the slow heavy wind into ripples a hand wide that fork and fade.
         float sand = zone.x;
         if (sand > 0.0) {
@@ -336,9 +366,40 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           alb *= 1.0 + sand * (0.32 + 0.10 * on * sin(6.28318 * ph));
         }
         alb *= 1.0 - 0.18 * zone.y;
+        // The dried-up lake: rings of old shorelines, then a pale crust split into plates.
+        float lake = zone.w, plain = 1.0, gap = 1.0;
+        if (lake > 0.004) {
+          vec3 n1 = fbm(p * 0.21, fp * 0.21, 4, 0.55), n2 = fbm(p * 1.7 + 60.0, fp * 1.7, 4, 0.6);
+          float ring = lake * 7.5 + 0.9 * (n1.x - 0.5) + 0.22 * (n2.x - 0.5);
+          vec3 shore = petra(ring, 3.0 + p.x * 0.4, 0.62 - 0.35 * lake, fp * 0.2);
+          float bed = smoothstep(0.66, 0.84, lake + 0.10 * (n1.x - 0.5) + 0.05 * (n2.x - 0.5));
+          // Salt and pale silt dried last, in the lowest hollows; blown dust stains the rest.
+          vec3 crust = mix(mix(ROSE, CREAM, 0.62) * 0.74, CREAM * 1.12, smoothstep(0.40, 0.62, n1.x + 0.25 * (n2.x - 0.5)));
+          crust = mix(crust, mix(BRICK, ROSE, 0.55), 0.55 * smoothstep(0.52, 0.72, nd(p * 0.13 + 77.0).x));
+          vec3 c = mix(shore * 0.8, crust, bed) * (0.80 + 0.40 * n2.x) * (0.72 + 0.56 * fine.x);
+          float cover = smoothstep(0.02, 0.22, lake + 0.12 * (n2.x - 0.5));
+          float on = smoothstep(0.55, 0.8, lake + 0.12 * (n2.x - 0.5));
+          if (on > 0.0) {
+            // Large plates, each split again; the edges have curled up as they dried.
+            vec2 bent = p + 0.16 * (vec2(nd(p * 1.9).x, nd(p * 1.9 + 31.0).x) - 0.5) + 0.03 * (vec2(nd(p * 9.0).x, nd(p * 9.0 + 47.0).x) - 0.5);
+            vec4 A = plates(bent / 1.35), B = plates(bent / 0.31 + 19.0);
+            float dA = A.x * 1.35, dB = B.x * 0.31, f2 = fp * 1.2;
+            float wA = 0.012 + 0.030 * nd(p * 0.8 + 11.0).x, wB = 0.0025 + 0.010 * smoothstep(0.35, 0.75, nd(p * 0.6 + 21.0).x);
+            float cA = (1.0 - smoothstep(wA, wA * 1.5 + f2, dA)) * min(1.0, wA * 2.2 / (f2 + 1e-4)), cB = (1.0 - smoothstep(wB, wB * 1.6 + f2, dB)) * min(1.0, wB * 2.2 / (f2 + 1e-4));
+            cA *= on; cB *= on * smoothstep(0.35, 0.6, nd(p * 0.37 + 5.0).x + 0.25 * bed);
+            float near1 = 1.0 - smoothstep(0.01, 0.05, fp), near2 = 1.0 - smoothstep(0.004, 0.016, fp);
+            sl *= 1.0 - 0.55 * on;
+            sl += A.yz * 0.30 * exp(-max(dA - wA, 0.0) / 0.055) * near1 * on + B.yz * 0.24 * exp(-max(dB - wB, 0.0) / 0.018) * near2 * on;
+            sl -= A.yz * 1.1 * cA * near1 + B.yz * 0.7 * cB * near2;
+            c *= 1.0 + on * (0.26 * (A.w - 0.5) * (1.0 - smoothstep(0.3, 1.0, fp)) + 0.20 * (B.w - 0.5) * (1.0 - smoothstep(0.08, 0.25, fp)));
+            gap = (1.0 - 0.80 * cA) * (1.0 - 0.66 * cB);
+          }
+          alb = mix(alb, c, cover);
+          plain = 1.0 - 0.94 * smoothstep(0.25, 0.75, lake);
+        }
         // Grit in patches, denser around the outcrops.
         float dens = 0.34 + 0.45 * smoothstep(0.35, 0.7, nd(p * 0.9 + 3.0).x) + 0.2 * vG.w;
-        dens = dens * (1.0 - 0.85 * sand) + 0.25 * zone.y;
+        dens = dens * (1.0 - 0.85 * sand) * plain + 0.25 * zone.y;
         float farK = smoothstep(7.0, 10.0, dist); // (nearer, real pebbles lie here)
         float ao = 1.0, sh;
         vec4 g = grit(p, 0.024, 0.5, dens, sh); ao *= sh;
@@ -351,9 +412,9 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         float cov = clamp(g.w, 0.0, 1.0);
         sl = sl * (1.0 - 0.6 * cov) + g.xy;
         alb = mix(alb, mix(alb, SLAB * 0.62, 0.38) * g.z / max(cov, 0.05), cov);
-        ao = mix(ao, 1.0, cov);
+        ao = mix(ao, 1.0, cov) * gap;
         // Bedrock too far away to be built of slabs: pale broken patches.
-        float slabFar = smoothstep(${TOUCH ? '58.0, 80.0' : '95.0, 125.0'}, dist);
+        float slabFar = smoothstep(${TOUCH ? '58.0, 80.0' : '95.0, 125.0'}, dist) * (1.0 - smoothstep(0.1, 0.4, lake));
         if (slabFar > 0.0) {
           vec3 n1 = fbm(p * 0.7, fp * 0.35, 5, 0.85);
           float wd = 0.06 + 0.25 * smoothstep(0.3, 4.0, fp);
@@ -481,20 +542,23 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
   });
 
 /** The face of the cliff: thin-bedded lava, cracked, varnished, dust on its ledges. aInfo = height above the foot, height in the beds, openness. */
-export const cliffMaterial = (): THREE.ShaderMaterial =>
+/** petra: the arch and the pillars of the lake instead; aTint = hard cap 0..1, iron 0..1, a random number of the rock. */
+export const cliffMaterial = (petra = false): THREE.ShaderMaterial =>
   new THREE.ShaderMaterial({
+    defines: petra ? { PETRA: 1 } : {},
     uniforms: { ...shared },
     vertexShader: /* glsl */ `
       attribute vec3 aInfo; attribute vec3 aTint;
       varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC;
       void main() {
         vec4 w = modelMatrix * vec4(position, 1.0);
-        vP = w.xyz; vN = normal; vI = aInfo; vC = aTint;
+        vP = w.xyz; vN = normalize(mat3(modelMatrix) * normal); vI = aInfo; vC = aTint;
         gl_Position = projectionMatrix * viewMatrix * w;
       }`,
     fragmentShader: /* glsl */ `
       ${COMMON}
       ${MATTER}
+      ${PETRA}
       #define OCT ${TOUCH ? 3 : 4}
       varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC;
       vec3 grad; vec2 tex; // slope of the fine relief (m/m) and its two levels of height
@@ -521,6 +585,9 @@ export const cliffMaterial = (): THREE.ShaderMaterial =>
         side(vP.xy + 31.0, X, Y, w.z, fp);
         side(vP.xz + 57.0, X, Z, w.y, fp);
         vec2 q = abs(N.x) > abs(N.z) ? vP.zy : vP.xy + 31.0;
+        #ifdef PETRA
+          q = vec2(vP.x * 0.8 + vP.z * 0.6, vP.y); // (round shapes: no seam where the face turns)
+        #endif
         float steep = 1.0 - smoothstep(0.55, 0.85, abs(N.y));
 
         // Laminae: thin beds that weather in and out, broken along their length.
@@ -547,15 +614,37 @@ export const cliffMaterial = (): THREE.ShaderMaterial =>
         // Pits left by gas bubbles in some of the beds.
         float gas = smoothstep(0.56, 0.7, nd(vec2(bed * 1.3 + 60.0, along * 0.1)).x);
         if (close && gas > 0.0) tone *= 1.0 - 0.5 * gas * smoothstep(0.62, 0.72, fbm(q * 46.0, fp * 46.0, 2, 0.6).x) * (1.0 - smoothstep(0.004, 0.02, fp));
+        #ifdef PETRA
+          // Bands bent and folded like the grain of wood, washed by streaks that run down the face.
+          float cap = smoothstep(0.35, 0.65, vC.x + 0.25 * (tex.x - 0.5));
+          float bend = vI.y + 0.75 * (0.5 * (nd(vP.xz * 0.37 + vC.z * 31.0).x + nd(vec2(vP.x * 0.8 + vP.z * 0.6, vP.y * 1.4) * 0.45).x) - 0.5) + 0.2 * (fbm(vec2(vP.x * 0.75 - vP.z * 0.66, vP.y) * 1.7 + 9.0, fp * 1.7, 3, 0.55).x - 0.5);
+          // (Nothing here may depend on which way the face looks: a seam would show.)
+          vec3 soft = petra(bend + vC.z * 50.0, vP.x * 0.8 + vP.z * 0.6, vC.y, fp) * mix(1.0, tone * 1.5, 0.62);
+          float wash = fbm(vP.xz * 1.15 + 0.10 * vP.y + 5.0, fp * 1.2, 3, 0.62).x;
+          soft = mix(soft, CREAM * 0.75, 0.5 * steep * smoothstep(0.55, 0.75, wash));
+          soft *= 1.0 - 0.28 * steep * (1.0 - smoothstep(0.26, 0.52, wash));
+          vec3 alb = mix(soft, mix(vec3(0.115, 0.062, 0.047), vec3(0.205, 0.105, 0.070), tex.x) * tone * 1.5, cap);
+        #else
         vec3 alb = SLAB * vC * tone * 1.12;
+        #endif
         // Varnish of long exposure, running down from the ledges; paler scars where rock has come away.
         float old = fbm(q * vec2(0.55, 0.21) + 17.0, fp * 0.5, 3, 0.6).x, scar = fbm(q * vec2(0.42, 0.5) + 91.0, fp * 0.5, 3, 0.55).x;
+        #ifdef PETRA
+          old *= 0.35 + 0.4 * cap;
+        #endif
         alb *= mix(vec3(1.0), vec3(0.60, 0.54, 0.50), 0.8 * smoothstep(0.42, 0.62, old));
+        #ifdef PETRA
+          scar = 0.0;
+        #endif
         alb *= 1.0 + 0.42 * smoothstep(0.585, 0.615, scar) * (1.0 - smoothstep(0.5, 0.6, old));
         alb *= 1.0 - 0.7 * crack;
         // Dust lies on every ledge and against the foot.
         float dust = smoothstep(0.42, 0.72, n.y + 0.30 * (tex.x - 0.5)) + (1.0 - smoothstep(0.02, 0.35, vI.x - 0.5 * (tex.x - 0.4))) * 0.8;
+        #ifdef PETRA
+          alb = mix(alb, mix(ROSE, CREAM, 0.45) * 0.55 * (0.7 + 0.6 * tex.y), clamp(dust * 0.75, 0.0, 0.8));
+        #else
         alb = mix(alb, soilColor(vP.xz, fp) * 1.25, clamp(dust, 0.0, 0.88));
+        #endif
 
         vec2 vis = vI.x < 1.2 ? mix(skyView(vP + N * 0.05), vec2(1.0), smoothstep(0.7, 1.2, vI.x)) : vec2(1.0); // (stones lie at the foot only)
         vis *= blobs(vP, N);
