@@ -55,6 +55,9 @@ try {
   await page.waitForTimeout(1500);
   const loud = () => page.evaluate(() => { const m = window.venus.sound.meter, d = new Float32Array(m.fftSize); let s = 0, p = 0, n = 0;
     return new Promise((res) => { const t = setInterval(() => { m.getFloatTimeDomainData(d); for (const v of d) { s += v * v; p = Math.max(p, Math.abs(v)); } if (++n > 25) { clearInterval(t); res([Math.sqrt(s / n / d.length), p]); } }, 40); }); });
+  // (Gusts come at random: a steady wind while the steps are measured.)
+  await page.evaluate(() => { const s = window.venus.sound; s.gustIn = 1e9; s.wind.gain.cancelScheduledValues(0); s.wind.gain.value = 0.15; });
+  await page.waitForTimeout(300);
   const walking = await loud();
   await page.screenshot({ path: `${out}/walk.jpg`, type: 'jpeg', quality: 85 });
   await touch('touchEnd', []);
@@ -79,6 +82,7 @@ try {
   check((await page.evaluate(() => window.venus.orbit.dist)) < d0, 'a pinch comes closer');
   await page.tap('[data-tap=pano]');
   await page.waitForTimeout(1500);
+  check(await page.locator('#real').isVisible(), 'the link to the real picture is there');
   await page.screenshot({ path: `${out}/pano.jpg`, type: 'jpeg', quality: 85 });
   await page.tap('[data-tap=pano]');
   await page.waitForTimeout(1500);
@@ -87,6 +91,12 @@ try {
   await page.setViewportSize({ width: 870, height: 412 });
   await page.waitForTimeout(2000);
   await page.screenshot({ path: `${out}/landscape.jpg`, type: 'jpeg', quality: 85 });
+  check(!(await page.locator('#real').isVisible()), 'and gone with the scanner view');
+  await page.tap('[data-tap=pano]');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${out}/pano-wide.jpg`, type: 'jpeg', quality: 85 });
+  await page.tap('[data-tap=pano]');
+  await page.tap('[data-tap=pano]');
   console.log(await page.evaluate(() => `${window.venus.pace.fps.toFixed(0)} fps, ratio ${window.venus.ratio().toFixed(2)}, ${(window.venus.info.render.triangles / 1e6).toFixed(2)} M triangles`));
   // The trial shared with the Moon and Mars: 120 s, then the wall; a refused payment keeps it, a paid one opens the game.
   const played = await page.evaluate(() => Number(localStorage.getItem('tg-played')));

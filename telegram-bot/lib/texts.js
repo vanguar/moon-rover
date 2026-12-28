@@ -196,10 +196,10 @@ export const T = {
 };
 
 export const INVOICE = {
-  en: { title: 'Regolith Rover: full game', description: 'Unlimited play on the Moon and Mars: all landing sites, rovers and missions. One-time purchase.' },
-  ru: { title: 'Regolith Rover: полная игра', description: 'Игра без ограничений на Луне и Марсе: все места посадки, планетоходы и миссии. Разовая покупка.' },
-  uk: { title: 'Regolith Rover: повна гра', description: 'Гра без обмежень на Місяці та Марсі: усі місця посадки, планетоходи й місії. Разова покупка.' },
-  de: { title: 'Regolith Rover: Vollversion', description: 'Unbegrenzt spielen auf Mond und Mars: alle Landestellen, Rover und Missionen. Einmaliger Kauf.' },
-  ar: { title: 'Regolith Rover: اللعبة الكاملة', description: 'لعب بلا حدود على القمر والمريخ: كل مواقع الهبوط والمركبات والمهام. شراء لمرة واحدة.' },
-  zh: { title: 'Regolith Rover：完整版', description: '在月球和火星上无限畅玩：所有着陆点、巡视器和任务。一次性购买。' },
+  en: { title: 'Regolith Rover: full game', description: 'Unlimited play on the Moon, Mars and Venus: all landing sites, rovers and missions. One-time purchase.' },
+  ru: { title: 'Regolith Rover: полная игра', description: 'Игра без ограничений на Луне, Марсе и Венере: все места посадки, планетоходы и миссии. Разовая покупка.' },
+  uk: { title: 'Regolith Rover: повна гра', description: 'Гра без обмежень на Місяці, Марсі та Венері: усі місця посадки, планетоходи й місії. Разова покупка.' },
+  de: { title: 'Regolith Rover: Vollversion', description: 'Unbegrenzt spielen auf Mond, Mars und Venus: alle Landestellen, Rover und Missionen. Einmaliger Kauf.' },
+  ar: { title: 'Regolith Rover: اللعبة الكاملة', description: 'لعب بلا حدود على القمر والمريخ والزهرة: كل مواقع الهبوط والمركبات والمهام. شراء لمرة واحدة.' },
+  zh: { title: 'Regolith Rover：完整版', description: '在月球、火星和金星上无限畅玩：所有着陆点、巡视器和任务。一次性购买。' },
 };

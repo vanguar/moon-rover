@@ -21,6 +21,7 @@ const TEXTS = {
   scanner: ['Вид сканирующей камеры станции', "The lander's scanning camera"],
   scanNote: ['Не снимок: наша местность так, как её увидел бы сканер «Венеры-13», полосой 180° на 37°. Сторона', "Not a photograph: our terrain as Venera 13's scanner would see it, a strip of 180 by 37 degrees. Side"],
   of: ['из', 'of'],
+  photo: ['Настоящий снимок (архив NASA) ↗', 'The real picture (NASA archive) ↗'],
   rotate: ['Поверните телефон боком, будет крупнее.', 'Turn the phone sideways for a larger view.'],
   free: ['Свободная камера, высота, м:', 'Free camera, height, m:'],
   walker: ['Шагоход (наша фантазия, таких машин не было)', 'Walker (our own idea, no such machine existed)'],

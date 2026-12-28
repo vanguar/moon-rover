@@ -196,6 +196,9 @@ function setPano(on: boolean, side = 1): void {
   panoMat.uniforms.uFwd.value.set(0, side);
   fact.textContent = on ? `${T('scanNote')} ${side > 0 ? 1 : 2} ${T('of')} 2.${camera.aspect < 1 ? ` ${T('rotate')}` : ''}` : '';
   fact.classList.toggle('on', on);
+  document.getElementById('real')!.classList.toggle('on', on);
+  document.body.classList.toggle('pano', on);
+  keys.clear();
   factFor = 0;
   panoDrawn = false;
   label();
