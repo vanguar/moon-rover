@@ -500,6 +500,8 @@ export class Rocks {
     const mat = makeLunar(new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), 'rock', (shader) => {
       shader.defines = { ...(shader.defines ?? {}), ROCK_MARS: mars ? 1 : 0, ROCK_PHOTO: photo ? 1 : 0 };
       if (photo) shader.uniforms.uRockPhoto = { value: photo };
+      // Limb brightening belongs to loose, porous soil; a rock's edge does not light up.
+      shader.fragmentShader = shader.fragmentShader.replace('float mu = max( dot( N, V ), 0.0 );', 'float mu = max( dot( N, V ), 0.4 );');
       // Rock surface detail in the rock's own frame (it stays on the rock): chips and
       // vesicles as a bump map, mineral grains, darker pits, and (Moon) a fine dust
       // coat on the upper faces; (Mars) the ochre dust is handled by the vertex colour.
@@ -632,8 +634,12 @@ float veinNet(vec3 p, vec3 w, float fw) {
   // Width pinches and swells along each vein (2-7 mm, fine set 1-3 mm).
   float wa = 0.022 * (0.4 + 1.2 * lnoised(p2 * 11.0 + 2.0).x);
   float wb = 0.02 * (0.3 + 1.0 * lnoised(p2 * 27.0 + 6.0).x);
-  float va = (1.0 - smoothstep(wa, wa + fwidth(ea) + 1e-4, ea)) * (1.0 - smoothstep(0.1, 0.22, fw * 4.5));
-  float vb = (1.0 - smoothstep(wb, wb + fwidth(eb) + 1e-4, eb)) * (1.0 - smoothstep(0.1, 0.22, fw * 14.0)) * 0.7;
+  // Edge softness from the pixel's size on the rock, not from fwidth(ea): that jumps where a
+  // filled fracture meets an unfilled one and painted whole pixels white (glints on edges).
+  // A vein thinner than the pixel gets its share of it, no more.
+  float pa = fw * 4.5 + 1e-4, pb = fw * 14.0 + 1e-4;
+  float va = (1.0 - smoothstep(wa, wa + pa, ea)) * min(1.0, 2.0 * wa / pa) * (1.0 - smoothstep(0.1, 0.22, pa));
+  float vb = (1.0 - smoothstep(wb, wb + pb, eb)) * min(1.0, 2.0 * wb / pb) * (1.0 - smoothstep(0.1, 0.22, pb)) * 0.7;
   // Not every fracture was filled: the fine set comes and goes.
   float present = smoothstep(0.35, 0.6, lnoised(p2 * 2.5 + 17.0).x);
   return max(va, vb * present) * veined();
@@ -657,7 +663,7 @@ float rockH(vec3 p, vec3 w) {
   float H = rockH(vRockP, w) * 0.004 * detail;
 #if ROCK_PHOTO > 0
   // Relief from the photograph's brightness: fractures, flakes and grains of real rock.
-  H = dot(rockPhoto(vRockP, w), vec3(0.33)) * 0.006 + H * 0.4;
+  H = dot(rockPhoto(vRockP, w), vec3(0.33)) * 0.006 * detail + H * 0.4;
 #endif
 #if ROCK_MARS > 0
   // Sulfate is harder than the host rock: the veins stand out as low ridges.
@@ -669,7 +675,11 @@ float rockH(vec3 p, vec3 w) {
   float det = dot(sx, r1);
   vec2 dH = vec2(dFdx(H), dFdy(H));
   vec3 grad = sign(det) * (dH.x * r1 + dH.y * r2);
-  normal = normalize(abs(det) * normal - grad);
+  // No steeper than ~35 degrees: on an edge-on face or across a silhouette the differences
+  // are meaningless, and a wild normal flashes in the sun like a mirror.
+  float gl = length(grad), lim = 0.7 * abs(det);
+  if (gl > lim) grad *= lim / gl;
+  normal = normalize(abs(det) * normal - grad + normal * 1e-9);
 }`,
         )
         .replace(

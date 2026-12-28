@@ -40,7 +40,7 @@ const PRESETS: Record<QualityLevel, Omit<QualitySettings, 'level' | 'pixelRatio'
   // The weakest phones and integrated GPUs: a few hundred thousand triangles a frame.
   min: {
     maxPixelRatio: 1, minPixelRatio: 0.55, shadowMapSize: 1024, shadowRange: 20, drawDistance: 900,
-    lodSegments: [128, 64, 32, 16, 8], lodDistances: [30, 110, 280, 560],
+    lodSegments: [128, 64, 32, 16, 8], lodDistances: [40, 150, 400, 800],
     rockRadius: 64, rockDensity: 0.3, maxRocks: 1200, dustParticles: 600, stars: 1500,
     ground: 0, craterShadows: false, rockDetail: 1, gravelDetail: 1, rockLod: 90, rockShadowRange: 25, rockMinAngle: 0.004, roverDetail: 0.3,
   },
