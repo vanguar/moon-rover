@@ -25,6 +25,8 @@ export const shared = {
   uOccR: { value: new THREE.Vector4(0, 0, 1, 0) },
   /** Azimuth of the Sun's side of the sky (unit, x/z). */
   uSunAz: { value: new THREE.Vector2(0.8, -0.6) },
+  /** Seconds since the start, for the drift of the clouds. */
+  uTime: { value: 0 },
   /** An electric arc: place and strength of its light. */
   uArc: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** Colour gain: 1 = the light as it is; its inverse = "white lamp" view. */
@@ -566,11 +568,34 @@ export const cliffMaterial = (): THREE.ShaderMaterial =>
     side: THREE.DoubleSide,
   });
 
+/**
+ * The sky with its ceiling: the clouds begin 48 km up and never part. No lander saw their pattern from the
+ * ground, the gas below blurs it; the soft folds drawn here are an artistic licence, as is their drift, three times
+ * faster than the wind at that height (~60 m/s) would carry them.
+ */
 export const skyMaterial = (): THREE.ShaderMaterial =>
   new THREE.ShaderMaterial({
     uniforms: { ...shared },
     vertexShader: 'varying vec3 vD; void main(){ vD = position; vec4 p = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); gl_Position = p.xyww; }',
-    fragmentShader: `${COMMON}\nvarying vec3 vD;\nvoid main(){ gl_FragColor = finish(sky(normalize(vD))); }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON}
+      varying vec3 vD;
+      uniform float uTime;
+      void main() {
+        vec3 d = normalize(vD), c = sky(d);
+        if (d.y > 0.0) {
+          // Where the ray meets the ceiling, in units of its height; the planet's curve keeps the horizon finite.
+          vec2 p = d.xz / (d.y + 0.10) + vec2(0.0038, 0.0009) * uTime;
+          vec2 w = fbm(p * 0.8 + 3.0, 0.0, 3, 0.5).yz * 0.42;
+          vec2 q = mat2(0.93, 0.36, -0.36, 0.93) * (p + w) * vec2(1.25, 2.2); // (drawn out along the wind)
+          float fp = length(fwidth(p)) * 1.6;
+          float big = fbm(q + 11.0, fp, 4, 0.52).x, fold = 1.0 - abs(2.0 * fbm(q * 1.7 + 31.0 + 0.0011 * uTime, fp * 1.7, 4, 0.5).x - 1.0);
+          float k = (big - 0.5) * 1.5 + (fold - 0.78) * 0.55;
+          k = clamp(k, -0.6, 0.6) * smoothstep(0.0, 0.24, d.y);
+          c *= 1.0 + k * vec3(0.30, 0.36, 0.46);
+        }
+        gl_FragColor = finish(c);
+      }`,
     side: THREE.DoubleSide,
     depthWrite: false,
   });

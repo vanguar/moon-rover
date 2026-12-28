@@ -532,6 +532,7 @@ function frame(now: number): void {
     camera.position.set(view.x, ground.height(view.x, view.z) + view.h, view.z);
     camera.rotation.set(view.pitch, view.yaw, 0);
   } else chase(dt);
+  shared.uTime.value = now / 1000;
   if (falls.shake && !pano) {
     const [x, y, z] = falls.sway(now / 1000);
     camera.position.x += x;
