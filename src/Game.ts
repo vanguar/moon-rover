@@ -1,4 +1,5 @@
 import { installStableShadows } from './render/shadowFilter';
+import { sunMask } from './render/sunMask';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
@@ -252,7 +253,7 @@ export class Game {
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
-    installStableShadows();
+    installStableShadows(world().atmosphere);
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
 
@@ -317,6 +318,9 @@ export class Game {
     this.baker.setSun(this.sunDir, true);
     this.baker.bakeAll();
     this.terrainR.setShadowMaps(this.baker.near.texture, this.baker.far?.texture ?? null);
+    sunMask.uSunMask.value = this.baker.near.texture;
+    sunMask.uSunMaskFar.value = this.baker.far?.texture ?? null;
+    sunMask.uSunMaskHalf.value.set(terrain.halfX, terrain.halfZ, this.baker.far && terrain.far ? terrain.far.half : 0);
     if (!mars) {
       const l = this.lunarSite();
       const m0 = lunarSky(this.simTime, l.lat, l.lon).icrfToGame;
@@ -875,7 +879,8 @@ export class Game {
     // Sun's angular diameter 0.53° gives a penumbra of ~1 cm per metre of
     // occluder distance: keep PCF filtering tight for hard lunar shadows.
     // Hard but anti-aliased: the solar disc's penumbra is ~1 cm per metre to the occluder.
-    s.radius = 1.5;
+    // On Mars the dust round the Sun lights into the shadow's edge: ~10 cm, never a sharp line.
+    s.radius = this.marsSky ? Math.min(4, Math.max(1.5, 0.055 / ((2 * r) / this.q.shadowMapSize))) : 1.5;
     s.bias = -0.00003;
     s.normalBias = 0.015;
     s.camera.updateProjectionMatrix();
@@ -2118,6 +2123,7 @@ export class Game {
   }
 
   private updateSun(p: THREE.Vector3): void {
+    sunMask.uSunMaskOn.value = this.landing ? 0 : 1;
     // Shadow frustum centred ahead of the camera, snapped to shadow texels
     // in light space to stop edge shimmering.
     const fwd = new THREE.Vector3();

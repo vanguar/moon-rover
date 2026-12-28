@@ -15,9 +15,10 @@ vec3 marsSoil(vec2 p, float px) {
   s += (lnoised(mat2(0.8, 0.6, -0.6, 0.8) * q * 0.022 + 5.0).x - 0.5) * 0.75 * clamp(1.5 - px * 0.05, 0.0, 1.0);
   s += (lnoised(mat2(0.3, 0.95, -0.95, 0.3) * q * 0.08 + 1.0).x - 0.5) * 0.55 * clamp(1.5 - px * 0.2, 0.0, 1.0);
   s += (lnoised(mat2(0.6, -0.8, 0.8, 0.6) * q * 0.31).x - 0.5) * 0.45 * clamp(1.5 - px * 0.8, 0.0, 1.0);
-  // Wind streaks: sand and dust drawn out downwind, bending with the warp.
+  // Wind streaks: sand and dust drawn out downwind, wavering and broken off - no rulers.
+  q += (vec2(lnoised(p * 0.031 + 61.0).x, lnoised(p * 0.031 + 83.0).x) - 0.5) * 34.0;
   vec2 a = vec2(dot(q, vec2(0.91, 0.41)), dot(q, vec2(-0.41, 0.91)));
-  s += (lnoised(a * vec2(0.014, 0.085) + 13.0).x - 0.5) * 0.7 * clamp(1.5 - px * 0.2, 0.0, 1.0);
+  s += (lnoised(a * vec2(0.022, 0.075) + 13.0).x - 0.5) * 0.9 * smoothstep(0.3, 0.75, lnoised(p * 0.019 + 7.0).x) * clamp(1.5 - px * 0.2, 0.0, 1.0);
   vec3 c = mix(vec3(0.80, 0.86, 0.94), vec3(1.20, 1.04, 0.89), smoothstep(-0.42, 0.42, s));
   // Crust and low pale slabs just proud of the sand (the foreground of PIA24802): ragged
   // patches from a few metres down to a hand's breadth, crowded in some areas, absent in others.
