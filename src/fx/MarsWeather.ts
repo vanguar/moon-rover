@@ -604,6 +604,10 @@ export class MarsWeather {
       d.vz += (tz - d.vz) * dt * 0.3 + Math.cos(this.time * 0.7 + d.seed * 30) * dt * 1.5;
       d.x += d.vx * dt;
       d.z += d.vz * dt;
+      // Over a skylight's funnel (~100 m) the inflow along the ground is cut and the devil dies
+      // out: drawn there, its flat foot was sliced by the steep slope.
+      const cave = (this.terrain.meta as { cave?: { x: number; z: number } }).cave;
+      if (cave) d.s *= THREE.MathUtils.smoothstep(Math.hypot(d.x - cave.x, d.z - cave.z), 105 + 2 * d.r, 165 + 3 * d.r);
       const dist = Math.hypot(d.x - rover.x, d.z - rover.z);
       if (d.age > d.life || dist > 4000) {
         this.devils.splice(i, 1);

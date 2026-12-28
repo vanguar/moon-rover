@@ -13,6 +13,12 @@ import { azElToDir } from './Sky';
  * The same model (in JS) gives the aerial-perspective colour for the fog and the
  * colours of the sky and ground fill lights.
  */
+/** Overhead, at the horizon, and how fast one turns into the other (linear RGB). Calibrated
+ * on Perseverance natural-colour frames (PIA24264, PIA24802, PIA25217): a pale, dusty tan
+ * low down (R/G ~1.15, G/B ~1.27), deeper brown above - not an even mustard. */
+const ZEN = [0.26, 0.163, 0.093], HOR = [0.74, 0.45, 0.25], AIR = 0.25;
+const vec = (c: number[]) => `vec3(${c.join(', ')})`;
+
 const SKY_GLSL = /* glsl */ `
 uniform vec3 uSun;
 uniform float uTau;
@@ -30,11 +36,7 @@ vec3 marsSky(vec3 d) {
   day *= exp(-max(uTau - 0.6, 0.0) * 0.28);
   // Path length through the dusty layer: brighter, lighter toward the horizon.
   float air = 1.0 / (el + 0.1);
-  // Butterscotch, calibrated on Perseverance natural-colour frames (PIA24264, PIA24802):
-  // sky R/G ≈ 1.2-1.3, G/B ≈ 1.3-1.4 after exposure.
-  vec3 zen = vec3(0.32, 0.18, 0.088);
-  vec3 hor = vec3(0.74, 0.42, 0.205);
-  vec3 col = mix(zen, hor, 1.0 - exp(-air * 0.32));
+  vec3 col = mix(${vec(ZEN)}, ${vec(HOR)}, 1.0 - exp(-air * ${AIR}));
   // Forward-scattering aureole: blue core near the Sun, warm wide glow.
   float blueCore = exp(-ang / mix(0.11, 0.3, storm)) * (1.0 - storm * 0.8);
   float glow = exp(-ang / mix(0.55, 1.2, storm));
@@ -145,10 +147,10 @@ export class MarsSky {
     let day = ss(-0.3, 0.35, s.y) * (0.35 + 0.65 * ss(-0.05, 0.6, s.y));
     day *= Math.exp(-Math.max(tau - 0.6, 0) * 0.28);
     const air = 1 / (el + 0.1);
-    const k = 1 - Math.exp(-air * 0.32);
-    // Same colours as the shader (zen, hor, glow).
-    let r = 0.32 + (0.74 - 0.32) * k, g = 0.18 + (0.42 - 0.18) * k, b = 0.088 + (0.205 - 0.088) * k;
+    const k = 1 - Math.exp(-air * AIR);
+    // Same colours as the shader (ZEN, HOR, glow).
     const lerp = (a: number, c: number, t: number) => a + (c - a) * t;
+    let [r, g, b] = ZEN.map((z, i) => lerp(z, HOR[i], k));
     const blueCore = Math.exp(-ang / lerp(0.11, 0.3, storm)) * (1 - storm * 0.8);
     const glow = Math.exp(-ang / lerp(0.55, 1.2, storm));
     const bc = 0.9 + 1.4 * ss(0.35, 0, s.y);

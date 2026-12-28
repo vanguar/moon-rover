@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
+import { MARS_SOIL_GLSL } from '../render/marsSoil';
 import type { TerrainData } from './TerrainData';
 
 /**
@@ -80,7 +81,7 @@ export class FarTerrain {
         uFarShadow: u.uFarShadow, uNearR: u.uNearR, uHasShadow: { value: farShadow ? 1 : 0 }, uFarAlb: { value: farAlbedo ?? null },
         uOrtho: { value: ortho ?? null }, uMapSize: { value: new THREE.Vector2(terrain.meta.sizeX, terrain.meta.sizeZ) }, uFarK: u.uFarK,
       });
-      shader.defines = { ...(shader.defines ?? {}), FAR_ALB: farAlbedo ? 1 : 0, ORTHO: ortho && !mars ? 1 : 0 };
+      shader.defines = { ...(shader.defines ?? {}), FAR_ALB: farAlbedo ? 1 : 0, ORTHO: ortho && !mars ? 1 : 0, FAR_DUST: mars && ortho && !farAlbedo ? 1 : 0 };
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec2 vFarUv;\nvarying vec3 vWN;')
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvFarUv = uv;')
@@ -98,6 +99,7 @@ uniform float uNearR;
 uniform sampler2D uOrtho;
 uniform vec2 uMapSize;
 ${NOISE_GLSL}
+${MARS_SOIL_GLSL}
 // Exact integer cell hash (no float-hash stripes).
 vec3 fh3(vec2 c) {
   uvec2 v = uvec2(ivec2(floor(c)) + 1048576) * uvec2(1664525u, 1013904223u);
@@ -144,7 +146,7 @@ fa = clamp(fa, 0.015, 1.0);
 // Same palette as the near ground (PIA24264-calibrated soil/dust mix): with its own
 // orange ramp the far mosaic met the near photo at a visible light-on-dark edge.
 float fDust = 0.15 + 0.35 * smoothstep(0.9, 1.15, fa / max(textureLod(uFarAlb, vFarUv, 6.0).r * uFarK, 0.01));
-diffuseColor.rgb = fa * 0.9 * mix(vec3(0.58, 0.585, 0.575), vec3(1.08, 0.86, 0.69), fDust) * 1.9;
+diffuseColor.rgb = fa * 0.9 * mix(vec3(0.58, 0.585, 0.575), vec3(1.08, 0.86, 0.69), fDust) * 1.9 * marsSoil(vWP.xz, length(fwidth(vWP.xz)));
 #elif ORTHO > 0
 // Same albedo as the near terrain (orthophoto inside the 8 km window, its mean outside),
 // so the hand-over from the near chunks is seamless. Highland massifs (anorthositic)
@@ -163,6 +165,10 @@ float farA = mix(edgeA, oMean * 1.6, smoothstep(0.0, 1500.0, outD));
 float oA = mix(farA, texture2D(uOrtho, clamp(mUv, 0.0, 1.0)).r, wWin);
 float var = (0.9 + 0.14 * nA.x + 0.1 * nB.x) * (1.0 + 0.12 * (1.0 - smoothstep(0.75, 0.95, normalize(vWN).y)));
 diffuseColor.rgb = vec3(1.0, 0.985, 0.965) * 1.5 * oA * mix(var, 1.0, wWin);
+#elif FAR_DUST > 0
+// Mars without a far mosaic (Pavonis): the dust mantle simply goes on, at the mean albedo of
+// the near photo. (The lunar grey used here before drew a white rim along the horizon.)
+diffuseColor.rgb = textureLod(uOrtho, vec2(0.5), 12.0).r * 0.9 * (0.94 + 0.12 * nB.x) * mix(vec3(0.58, 0.585, 0.575), vec3(1.08, 0.86, 0.69), 0.5) * 1.9 * marsSoil(vWP.xz, length(fwidth(vWP.xz)));
 #else
 diffuseColor.rgb *= (0.8 + 0.12 * alt) * (0.88 + 0.18 * nA.x + 0.1 * nB.x);
 #endif

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { QualitySettings } from '../config';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
+import { MARS_SOIL_GLSL } from '../render/marsSoil';
 import { chunkIndex } from './chunkIndex';
 import { PAVE_N } from './Pavement';
 import type { TerrainData } from './TerrainData';
@@ -289,6 +290,7 @@ vec2 detSlopeAt(vec2 p, out float ok) {
   return sign(sv) * sv * sv * 2.0;
 }
 ${NOISE_GLSL}
+${MARS_SOIL_GLSL}
 // Weight of the photo tile (i, j): 0 if not in the atlas, fading in after it arrives.
 float detFade(vec2 ij) {
   vec2 sl = mod(ij, 3.0);
@@ -842,6 +844,38 @@ float veil = uStorm.y * (0.55 + 0.45 * lnoised(vWorldP.xz * 0.07 + 5.0).x);
 dustF = mix(dustF, 1.0, veil * 0.8);
 albM = mix(albM, max(albM, aLocal * 1.12), veil);
 diffuseColor.rgb = albM * mix(darkSoil, brightDust, dustF) * 1.9 * paveShade;
+diffuseColor.rgb *= mix(vec3(1.0), marsSoil(vWorldP.xz, fp), 1.0 - 0.7 * veil);
+// Funnel of a skylight (Pavonis): loose dust at its angle of repose. Rills run down to the
+// throat, and dust avalanches leave dark streaks that start at a point and spread downhill,
+// as on every steep dusty slope of Tharsis (HiRISE). Noise on the direction from the centre:
+// the marks follow the slope and no seam closes the circle.
+if (uHole.w > 0.0) {
+  vec2 hv = vWorldP.xz - uHole.xy;
+  float hr = length(hv);
+  float cone = 1.0 - smoothstep(78.0, 104.0, hr + 14.0 * (lnoised(vWorldP.xz * 0.05).x - 0.5));
+  if (cone > 0.0) {
+    vec2 mu = hv / max(hr, 1.0);
+    float bend = (lnoised(vWorldP.xz * 0.04 + 7.0).x - 0.5) * 0.16;
+    vec2 mb = mu + vec2(-mu.y, mu.x) * bend;
+    float tone = 0.0;
+    for (int k = 0; k < 3; k++) {
+      float fr = k == 0 ? 8.0 : k == 1 ? 23.0 : 61.0;
+      float wk = clamp(1.5 - fp * fr / hr * 2.5, 0.0, 1.0);
+      vec3 nr = lnoised(mb * fr + float(k) * 19.0 + hr * 0.02);
+      tone += (nr.x - 0.5) * wk * (k == 0 ? 0.16 : 0.2);
+      // Relief of the rills, 0.5 m down to 5 cm: only across the slope.
+      grad += (nr.yz - mu * dot(mu, nr.yz)) * fr / hr * wk * (k == 0 ? 0.5 : k == 1 ? 0.28 : 0.09) * cone;
+    }
+    float id = lnoised(mu * 9.0 + 51.0).x, top = 38.0 + 62.0 * lnoised(mu * 5.0 + 71.0).x;
+    float spread = 0.6 + 0.09 * smoothstep(top - 45.0, top, hr);
+    float streakD = smoothstep(spread, spread + 0.07, id + 0.07 * (lnoised(vWorldP.xz * 0.6).x - 0.5) + 0.05 * (lnoised(vWorldP.xz * 2.1).x - 0.5)) * (1.0 - smoothstep(top - 3.0, top, hr));
+    diffuseColor.rgb *= 1.0 + tone * cone;
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.7, 0.68), streakD * cone * 0.65);
+    // Round the throat the dust has run off: broken basalt shows through.
+    float bare = 1.0 - smoothstep(uHole.w + 1.0, uHole.w + 13.0, hr + 9.0 * (lnoised(vWorldP.xz * 0.35 + 3.0).x - 0.5));
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.53, 0.57), bare * (0.55 + 0.45 * lnoised(vWorldP.xz * 1.3).x));
+  }
+}
 // Storm: sand in saltation streams across the ground along the wind - bright and
 // dark streaks a few metres long that race downwind and flicker; ripple crests smoke.
 if (uStorm.x > 0.02) {
