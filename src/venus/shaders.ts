@@ -20,6 +20,7 @@ export const shared = {
   uNear: { value: null as THREE.Texture | null },
   uFar: { value: null as THREE.Texture | null },
   uOcc: { value: null as THREE.Texture | null },
+  uZone: { value: null as THREE.Texture | null },
   /** Centre x, z, half size (m) and reference height of the occlusion map. */
   uOccR: { value: new THREE.Vector4(0, 0, 1, 0) },
   /** Azimuth of the Sun's side of the sky (unit, x/z). */
@@ -286,6 +287,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
       ${COMMON}
       ${MATTER}
       uniform vec4 uInner;
+      uniform sampler2D uZone;
       varying vec3 vP; varying vec4 vG;
       uniform sampler2D uGritA; uniform sampler2D uGritB;
       // Baked grit (bakeGrit), one layer: slope x, slope z, tone (each times the cover), cover; shade = sky lost beside chips.
@@ -311,8 +313,20 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         vec3 fine = fbm(p * 70.0, fp * 70.0, 3, 0.7);
         sl += fine.yz * 0.10;
         vec3 alb = soilColor(p, fp);
+        vec2 zone = texture2D(uZone, p / 512.0 + 0.5).rg;
+        // Sand: paler, combed by the slow heavy wind into ripples a hand wide that fork and fade.
+        float sand = zone.x;
+        if (sand > 0.0) {
+          vec3 w1 = nd(p * 0.42), w2 = nd(p * 1.6 + 9.0);
+          float ph = dot(p, vec2(0.86, 0.51)) * 3.3 + 3.4 * w1.x + 0.9 * w2.x;
+          float on = sand * (1.0 - smoothstep(0.15, 0.45, fp * 3.6)) * smoothstep(0.2, 0.6, nd(p * 0.31 + 30.0).x);
+          sl += vec2(0.86, 0.51) * (cos(6.28318 * ph) + 0.3 * cos(12.5664 * ph + 0.8)) * 0.17 * on;
+          alb *= 1.0 + sand * (0.32 + 0.10 * on * sin(6.28318 * ph));
+        }
+        alb *= 1.0 - 0.18 * zone.y;
         // Grit in patches, denser around the outcrops.
         float dens = 0.34 + 0.45 * smoothstep(0.35, 0.7, nd(p * 0.9 + 3.0).x) + 0.2 * vG.w;
+        dens = dens * (1.0 - 0.85 * sand) + 0.25 * zone.y;
         float farK = smoothstep(7.0, 10.0, dist); // (nearer, real pebbles lie here)
         float ao = 1.0, sh;
         vec4 g = grit(p, 0.024, 0.5, dens, sh); ao *= sh;

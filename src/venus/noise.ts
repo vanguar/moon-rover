@@ -12,12 +12,26 @@ export function hash2(ix: number, iz: number, seed = 0): number {
   return (x >>> 0) / 4294967296;
 }
 
+// The four corners of recently used cells: neighbouring points mostly share a cell, and hashing is the cost.
+const SLOTS = 8192;
+const slotAt = new Int32Array(SLOTS * 3).fill(0x7fffffff), corner = new Float64Array(SLOTS * 4);
+
 /** Smooth value noise, 0..1. */
 export function noise2(x: number, z: number, seed = 0): number {
   const ix = Math.floor(x), iz = Math.floor(z);
   const fx = x - ix, fz = z - iz;
   const u = fx * fx * fx * (fx * (fx * 6 - 15) + 10), v = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
-  const a = hash2(ix, iz, seed), b = hash2(ix + 1, iz, seed), c = hash2(ix, iz + 1, seed), d = hash2(ix + 1, iz + 1, seed);
+  const k = (Math.imul(ix, 73856093) ^ Math.imul(iz, 19349663) ^ Math.imul(seed, 83492791)) >>> 19, q = k * 3, o = k * 4;
+  if (slotAt[q] !== ix || slotAt[q + 1] !== iz || slotAt[q + 2] !== seed) {
+    slotAt[q] = ix;
+    slotAt[q + 1] = iz;
+    slotAt[q + 2] = seed;
+    corner[o] = hash2(ix, iz, seed);
+    corner[o + 1] = hash2(ix + 1, iz, seed);
+    corner[o + 2] = hash2(ix, iz + 1, seed);
+    corner[o + 3] = hash2(ix + 1, iz + 1, seed);
+  }
+  const a = corner[o], b = corner[o + 1], c = corner[o + 2], d = corner[o + 3];
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
@@ -31,6 +45,9 @@ export function rng(ix: number, iz: number, seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/** Math.hypot is many times slower than this. */
+export const len = (x: number, z: number): number => Math.sqrt(x * x + z * z);
 
 export const smooth = (a: number, b: number, x: number): number => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));

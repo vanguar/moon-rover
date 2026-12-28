@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import type { Ground } from './ground';
 import { TOUCH } from './device';
-import { hash2, noise2, rng, smooth } from './noise';
+import { hash2, len, noise2, rng, smooth } from './noise';
+import { zone } from './places';
 import { stoneMaterial } from './shaders';
 
 type P2 = [number, number];
@@ -103,7 +104,7 @@ function outline(poly: P2[], cx: number, cz: number, n: number, gap: number, see
     for (let k = 0; k < poly.length; k++) {
       const p = poly[k], q = poly[(k + 1) % poly.length];
       let nx = q[1] - p[1], nz = p[0] - q[0];
-      const l = Math.hypot(nx, nz);
+      const l = len(nx, nz);
       if (l < 1e-6) continue;
       nx /= l; nz /= l;
       let d = (p[0] - cx) * nx + (p[1] - cz) * nz;
@@ -127,7 +128,8 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
   const r = rng(ix, iz, 101);
   const x0 = (ix + r()) * cell, z0 = (iz + r()) * cell;
   const keep = r();
-  if (keep > 0.12 + 0.95 * g.bedrock(x0, z0)) return;
+  const o = zone(x0, z0);
+  if (keep > 0.12 * (1 - o.dune) + 0.95 * g.bedrock(x0, z0)) return;
   const size = 0.5 + 1.0 * r() ** 1.6, R = 1.1 + 3.4 * r() ** 1.5;
   const turn = r() * 6.28, ca = Math.cos(turn), sa = Math.sin(turn), stretch = 1 + 0.7 * r();
   const m = Math.ceil(R / size) + 1;
@@ -137,7 +139,7 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
       const u = (i + (r() - 0.5) * 1.15) * size * stretch, v = (j + (r() - 0.5) * 1.15) * size;
       sites.push([x0 + ca * u - sa * v, z0 + sa * u + ca * v]);
     }
-  const dipX = (r() - 0.5) * 0.07, dipZ = (r() - 0.5) * 0.07, lift = 0.02 + 0.06 * r();
+  const dipX = (r() - 0.5) * 0.07, dipZ = (r() - 0.5) * 0.07, lift = 0.02 + 0.06 * r() + 0.16 * o.ledge * hash2(ix, iz, 102); // (thick beds at a step)
   const n = [46, 22, 10][lod], rings = [6, 2, 1][lod];
   const tone0 = 0.82 + 0.3 * r();
   for (let k = 0; k < sites.length; k++) {
@@ -146,9 +148,9 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
     const far = Math.hypot(sx - x0, sz - z0) / (R * (0.6 + 0.8 * noise2(sx * 0.6, sz * 0.6, 88)));
     if (far > 1 || q1 < 0.1 + 0.5 * far * far || Math.hypot(sx, sz) < CLEAR + size * 0.8) continue;
     let poly: P2[] = [[sx - 3, sz - 3], [sx + 3, sz - 3], [sx + 3, sz + 3], [sx - 3, sz + 3]];
-    for (let o = 0; o < sites.length; o++) {
-      if (o === k || Math.hypot(sites[o][0] - sx, sites[o][1] - sz) > size * 4.5) continue;
-      poly = clip(poly, sites[k], sites[o]);
+    for (let q = 0; q < sites.length; q++) {
+      if (q === k || len(sites[q][0] - sx, sites[q][1] - sz) > size * 4.5) continue;
+      poly = clip(poly, sites[k], sites[q]);
     }
     if (poly.length < 3) continue;
     let cx = 0, cz = 0;
@@ -169,12 +171,12 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
 }
 
 /** Angular fragment, unit size, flattened; its lower part sits in the soil. */
-function chip(seed: number, detail: number, flat: number): THREE.BufferGeometry {
+function chip(seed: number, detail: number, flat: number, sharp = false): THREE.BufferGeometry {
   const r = rng(seed, 7, 303);
   const src = new THREE.IcosahedronGeometry(1, detail);
-  const cuts = Array.from({ length: 9 }, () => {
+  const cuts = Array.from({ length: sharp ? 17 : 9 }, () => {
     const n = new THREE.Vector3(r() * 2 - 1, r() * 2 - 1, r() * 2 - 1).normalize();
-    return { n, d: 0.5 + 0.38 * r() };
+    return { n, d: sharp ? 0.4 + 0.36 * r() : 0.5 + 0.38 * r() };
   });
   const p = src.getAttribute('position');
   const v = new THREE.Vector3();
@@ -194,6 +196,8 @@ function chip(seed: number, detail: number, flat: number): THREE.BufferGeometry 
   return src;
 }
 
+interface Block { x: number; y: number; z: number; /** Size (half width), m. */ s: number }
+
 /** Loose stones of one size class around the camera, sown cell by cell. */
 const KINDS = 8;
 class Scatter {
@@ -207,11 +211,13 @@ class Scatter {
     private perM2: number, private rMin: number, private rMax: number,
     /** Finer shapes nearer than this, m. */
     private split: number, detail: number, max: number,
+    /** Blocks: only where rock has broken down, and chunkier. */
+    private blocks = false,
   ) {
     const mat = stoneMaterial(reach);
     for (let i = 0; i < (split ? 2 : 1) * KINDS; i++) {
       const k = i % KINDS;
-      const m = new THREE.InstancedMesh(chip(seed * 100 + k, i < KINDS ? detail : 0, 0.42 + 0.05 * (k % 5)), mat, max);
+      const m = new THREE.InstancedMesh(chip(seed * 100 + k, i < KINDS ? detail : 0, (blocks ? 0.72 : 0.42) + 0.05 * (k % 5), blocks), mat, max);
       m.count = 0;
       m.frustumCulled = false;
       this.meshes.push(m);
@@ -227,15 +233,16 @@ class Scatter {
       const x = (ix + r()) * this.cell, z = (iz + r()) * this.cell;
       const keep = r(), s0 = r(), yaw = r() * 6.28, a = r(), b = r(), c = r(), v = Math.floor(r() * KINDS);
       const patch = smooth(0.25, 0.72, 0.6 * noise2(x / 1.7, z / 1.7, 401) + 0.4 * noise2(x / 6, z / 6, 402));
-      if (keep > 0.12 + 0.6 * patch + 0.28 * this.g.bedrock(x, z) || Math.hypot(x, z) < CLEAR) continue;
+      const o = zone(x, z);
+      if (keep > (this.blocks ? (x * x + z * z < 1400 ? -1 : 0.015) + o.talus * (0.35 + 0.75 * patch) : (0.12 + 0.6 * patch + 0.28 * this.g.bedrock(x, z)) * (1 - 0.88 * o.dune) + 0.3 * o.talus) || len(x, z) < CLEAR) continue;
       // Many small, few large.
       const s = Math.min(this.rMax, this.rMin * (1 - s0 * 0.995) ** -0.62);
       e.set((a - 0.5) * 0.7, yaw, (b - 0.5) * 0.7);
       q.setFromEuler(e);
       // Where a slab lies the stone is on it, or (mostly) not there at all.
       const slab = this.slabAt(x, z);
-      if (slab > 0 && b > 0.3) continue;
-      const y = this.g.height(x, z) + slab + s * (slab > 0 ? 0.16 : 0.02 + 0.2 * c);
+      if (slab > 0 && b > (this.blocks ? 0.7 : 0.3)) continue;
+      const y = this.g.height(x, z) + slab + s * (this.blocks ? 0.22 * c - 0.1 : slab > 0 ? 0.16 : 0.02 + 0.2 * c); // (blocks sit deep: no overhang)
       m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s * (0.75 + 0.5 * a), s));
       out[v].push(...m.elements);
     }
@@ -253,6 +260,19 @@ class Scatter {
           if (s > 0.05 && dx * dx + dz * dz < s * s * 0.6) h = Math.max(h, a[k + 13] + s * 0.35);
         }
     return h;
+  }
+
+  /** Stones larger than `min` within r of (x, z). */
+  around(x: number, z: number, r: number, min: number): Block[] {
+    const out: Block[] = [], n = Math.ceil(r / this.cell), cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
+    for (let j = -n; j <= n; j++)
+      for (let i = -n; i <= n; i++)
+        for (const a of this.cells.get(`${cx + i},${cz + j}`) ?? [])
+          for (let k = 0; k < a.length; k += 16) {
+            const s = Math.hypot(a[k], a[k + 1], a[k + 2]);
+            if (s > min && Math.hypot(a[k + 12] - x, a[k + 14] - z) < r + s) out.push({ x: a[k + 12], y: a[k + 13], z: a[k + 14], s });
+          }
+    return out;
   }
 
   update(x: number, z: number): boolean {
@@ -284,9 +304,11 @@ class Scatter {
   }
 }
 
+const drop = (g: THREE.Group) => g.children.forEach((m) => (m as THREE.Mesh).geometry.dispose());
+
 export class Stones {
   readonly group = new THREE.Group();
-  private chunks = new Map<string, { mesh: THREE.Mesh; lod: number; flags: Flag[] }>();
+  private chunks = new Map<string, { mesh: THREE.Group; lod: number; flags: Flag[]; box: number[] }>();
   /** Whether the last surface() found rock. */
   onRock = false;
   private mat = stoneMaterial();
@@ -296,14 +318,40 @@ export class Stones {
     this.scatters = [
       new Scatter(g, (x, z) => this.slabTop(x, z), 501, 2, TOUCH ? 6.5 : 9.5, TOUCH ? 32 : 44, 0.008, 0.035, 3.2, 1, 2600),
       new Scatter(g, (x, z) => this.slabTop(x, z), 502, 4, TOUCH ? 32 : 44, TOUCH ? 1.1 : 1.5, 0.03, 0.2, 9, 2, 2200),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 503, 8, TOUCH ? 56 : 90, 0.16, 0.17, 1.5, 22, TOUCH ? 2 : 3, 500, true),
     ];
     for (const s of this.scatters) this.group.add(s.group);
+  }
+
+  /** Blocks near the walker. */
+  blocks: Block[] = [];
+  private blocksAt = [1e9, 0];
+  private settled = false;
+  /** Everything around `at` is built. */
+  private full = false;
+  private at = [1e9, 0];
+  /** The chunk being built. */
+  private part: { k: string; lod: number; n: number; b: Builder; flags: Flag[]; mesh: THREE.Group } | null = null;
+  focus(x: number, z: number): void {
+    if (Math.hypot(x - this.blocksAt[0], z - this.blocksAt[1]) < 1.5) return;
+    this.blocksAt = [x, z];
+    this.blocks = this.scatters[2].around(x, z, 5, 0.1);
   }
 
   /** Height of what a foot would stand on: soil, slab or stone (built within REACH). */
   surface(x: number, z: number): number {
     const h = this.slabTop(x, z);
-    return Math.max(this.g.height(x, z) + h, this.scatters[1].top(x, z));
+    let y = Math.max(this.g.height(x, z) + h, this.scatters[1].top(x, z));
+    for (const b of this.blocks) {
+      const q = ((x - b.x) ** 2 + (z - b.z) ** 2) / (b.s * b.s);
+      if (q > 0.7) continue;
+      const top = b.y + 0.5 * b.s * Math.sqrt(1 - q);
+      if (top > y) {
+        y = top;
+        this.onRock = true;
+      }
+    }
+    return y;
   }
 
   private slabTop(x: number, z: number): number {
@@ -313,13 +361,13 @@ export class Stones {
     for (let j = cz - 1; j <= cz + 1; j++)
       for (let i = cx - 1; i <= cx + 1; i++) {
         const c = this.chunks.get(`${i},${j}`);
-        if (!c) continue;
+        if (!c || x < c.box[0] || x > c.box[1] || z < c.box[2] || z > c.box[3]) continue;
         for (const f of c.flags) {
           const dx = x - f.x, dz = z - f.z, d2 = dx * dx + dz * dz;
           if (d2 > f.r * f.r) continue;
           const n = f.line.length, a = (((Math.atan2(dz, dx) - f.turn) / (Math.PI * 2) + 2) % 1) * n;
           const p = f.line[Math.floor(a) % n], q = f.line[(Math.floor(a) + 1) % n], t = a - Math.floor(a);
-          if (Math.sqrt(d2) > Math.hypot(p[0], p[1]) * (1 - t) + Math.hypot(q[0], q[1]) * t) continue;
+          if (Math.sqrt(d2) > len(p[0], p[1]) * (1 - t) + len(q[0], q[1]) * t) continue;
           const top = f.up + f.tx * dx + f.tz * dz + 0.022 * (noise2(x * 4.3, z * 4.3, f.seed) - 0.5);
           if (top > h) {
             h = top;
@@ -334,6 +382,10 @@ export class Stones {
   update(x: number, z: number, budget: number): { changed: boolean; done: boolean } {
     let changed = false;
     const t0 = performance.now();
+    // (Nothing to look for until the camera has moved a little.)
+    if (this.full && Math.abs(x - this.at[0]) + Math.abs(z - this.at[1]) < 0.4) return { changed, done: true };
+    this.full = false;
+    this.at = [x, z];
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), n = Math.ceil(REACH / CHUNK);
     const want: { k: string; i: number; j: number; d: number; lod: number }[] = [];
     for (let j = cz - n; j <= cz + n; j++)
@@ -347,17 +399,33 @@ export class Stones {
       }
     want.sort((a, b) => a.d - b.d);
     for (const w of want) {
-      const b = new Builder(), cell = 6, per = CHUNK / cell; // (an outcrop may reach into the next chunk)
-      for (let j = 0; j < per; j++) for (let i = 0; i < per; i++) outcrop(b, this.g, w.i * per + i, w.j * per + j, cell, w.i * CHUNK, w.j * CHUNK, w.lod);
+      const cell = 6, per = CHUNK / cell; // (an outcrop may reach into the next chunk)
+      // Outcrop by outcrop, so that a rich chunk near the camera takes several frames, not one long one.
+      if (!this.part || this.part.k !== w.k || this.part.lod !== w.lod) this.part = { k: w.k, lod: w.lod, n: 0, b: new Builder(), flags: [], mesh: new THREE.Group() };
+      const part = this.part;
+      while (part.n < per * per) {
+        outcrop(part.b, this.g, w.i * per + (part.n % per), w.j * per + Math.floor(part.n / per), cell, w.i * CHUNK, w.j * CHUNK, w.lod);
+        part.n++;
+        // (Up close an outcrop is heavy enough to be a mesh of its own.)
+        if ((w.lod === 0 || part.n === per * per) && part.b.idx.length) {
+          const m = new THREE.Mesh(part.b.geometry(), this.mat);
+          m.renderOrder = -1; // before the ground it hides
+          part.mesh.add(m);
+          part.flags.push(...part.b.flags);
+          part.b = new Builder();
+        }
+        if (part.n < per * per && performance.now() - t0 > budget) return { changed, done: false };
+      }
+      this.part = null;
       const old = this.chunks.get(w.k);
       if (old) {
         this.group.remove(old.mesh);
-        old.mesh.geometry.dispose();
+        drop(old.mesh);
       }
-      const mesh = new THREE.Mesh(b.geometry(), this.mat);
+      const mesh = part.mesh;
       mesh.position.set(w.i * CHUNK, 0, w.j * CHUNK);
       this.group.add(mesh);
-      this.chunks.set(w.k, { mesh, lod: w.lod, flags: b.flags });
+      this.chunks.set(w.k, { mesh, lod: w.lod, flags: part.flags, box: part.flags.reduce((q, f) => [Math.min(q[0], f.x - f.r), Math.max(q[1], f.x + f.r), Math.min(q[2], f.z - f.r), Math.max(q[3], f.z + f.r)], [1e9, -1e9, 1e9, -1e9]) });
       if (w.d < 14) changed = true;
       if (performance.now() - t0 > budget) return { changed, done: false };
     }
@@ -365,11 +433,17 @@ export class Stones {
       const [i, j] = k.split(',').map(Number);
       if (Math.hypot((i + 0.5) * CHUNK - x, (j + 0.5) * CHUNK - z) < REACH + CHUNK * 1.5) continue;
       this.group.remove(c.mesh);
-      c.mesh.geometry.dispose();
+      drop(c.mesh);
       this.chunks.delete(k);
     }
     // (Loose stones after the slabs they may lie on.)
-    for (const s of this.scatters) changed = s.update(x, z) || changed;
+    for (const s of this.scatters)
+      if (s.update(x, z)) {
+        changed = true;
+        this.blocksAt[0] = 1e9;
+        if (this.settled) return { changed, done: true }; // (the next kind in the next frame: no hitch)
+      }
+    this.settled = this.full = true;
     return { changed, done: true };
   }
 }

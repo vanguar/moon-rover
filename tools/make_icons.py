@@ -1,8 +1,8 @@
 """Generate the PWA icons (192, 512, maskable 512, apple-touch 180) procedurally.
 
 Design ("Planetokhod"): a deep indigo field; one planet split by a soft S-shaped
-terminator into the Moon (cool silver, craters) and Mars (rust-orange, polar
-cap); a glowing orbit ring that passes behind and in front of the planet; a
+bands into the Moon (cool silver, craters), Venus (cream, streaked clouds) and
+Mars (rust-orange, polar cap); a glowing orbit ring that passes behind and in front of the planet; a
 white rover glyph riding the ring. Rendered at 2048 px with numpy and
 downsampled for clean edges.
 """
@@ -58,9 +58,10 @@ def planet(s, cx, cy, R):
     L = L / np.linalg.norm(L)
     lam = np.clip(nx * L[0] + ny * L[1] + nz * L[2], 0, 1)
     shade = 0.42 + 0.58 * lam ** 0.8
-    # S-shaped split: Moon upper-left, Mars lower-right.
+    # S-shaped splits: Moon upper-left, Venus between, Mars lower-right.
     split = (nx + ny) * 0.7071 + 0.18 * np.sin(ny * 3.0 - nx * 1.2)
-    mars = smooth(-0.03, 0.03, split)
+    mars = smooth(-0.03, 0.03, split - 0.27)
+    venus = smooth(-0.03, 0.03, split + 0.33) * (1 - mars)
     # Moon: silver with craters and maria.
     moon = np.stack([lerp(150, 225, lam), lerp(160, 230, lam), lerp(185, 245, lam)], -1)
     rng = np.random.default_rng(3)
@@ -79,10 +80,16 @@ def planet(s, cx, cy, R):
     marsc *= (0.82 + 0.18 * band)[..., None]
     cap = smooth(0.88, 0.95, (nx * 0.5 + ny * 0.86)) * 0.6
     marsc = marsc * (1 - cap[..., None]) + np.array([250, 235, 225]) * cap[..., None]
-    col = moon * (1 - mars[..., None]) + marsc * mars[..., None]
+    # Venus: cream cloud decks, drawn out along the band.
+    along, across = (nx - ny) * 0.7071, split
+    st = 0.5 + 0.5 * np.sin(across * 21 + 1.6 * np.sin(along * 3.1 + 0.6) + 0.8 * np.sin(along * 7.3 + across * 9))
+    ven = np.stack([lerp(214, 255, lam), lerp(158, 222, lam), lerp(84, 150, lam)], -1)
+    ven *= (0.84 + 0.16 * st)[..., None]
+    v, m = venus[..., None], mars[..., None]
+    col = moon * (1 - v - m) + ven * v + marsc * m
     col *= shade[..., None] / np.maximum(shade.max(), 1e-3) * 1.05
     # Seam glow and rim light.
-    seam = np.exp(-(split ** 2) / 0.0012) * 0.7
+    seam = (np.exp(-((split - 0.27) ** 2) / 0.0009) + np.exp(-((split + 0.33) ** 2) / 0.0009)) * 0.6
     col += seam[..., None] * np.array([255, 220, 160]) * 0.55
     rim = np.clip(1 - nz, 0, 1) ** 3
     col += rim[..., None] * (np.array([120, 180, 255]) * (1 - mars[..., None]) + np.array([255, 130, 60]) * mars[..., None]) * 0.45

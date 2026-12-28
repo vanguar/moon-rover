@@ -6,6 +6,9 @@ import { buildLander } from './lander';
 import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyMaterial } from './shaders';
 import { Footprints } from './footprints';
 import { Stones } from './stones';
+import { setupPaywall } from './paywall';
+import { PLACES } from './places';
+import { VenusSound } from './sound';
 import { T } from './texts';
 import { Walker } from './walker';
 
@@ -26,6 +29,7 @@ camera.rotation.order = 'YXZ';
 const ground = new Ground();
 shared.uNear.value = ground.nearTex;
 shared.uFar.value = ground.farTex;
+shared.uZone.value = ground.zoneTex;
 bakeGrit(renderer);
 
 // Nested square grids around the camera, each twice as coarse as the one inside it.
@@ -73,7 +77,30 @@ camera.layers.enable(1);
 while (!stones.update(3, 4, 1000).done);
 const walker = new Walker(stones, 3.6, 5.2, 0.5);
 const prints = new Footprints(ground);
-walker.onStep = (x, _y, z, rock) => !rock && prints.add(x, z);
+let volume = 0.8;
+try {
+  volume = (JSON.parse(localStorage.getItem('moon-rover-settings') ?? '{}') as { volume?: number }).volume ?? volume; // as set in the game
+} catch {
+  /* storage unavailable */
+}
+const sound = new VenusSound(volume);
+/** Screen-right part of a horizontal offset, m. */
+const rightward = (dx: number, dz: number) => dx * camera.matrixWorld.elements[0] + dz * camera.matrixWorld.elements[2];
+walker.onStep = (x, _y, z, rock) => {
+  if (!rock) prints.add(x, z);
+  sound.step(rock, rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, Math.min(1, walker.vel.length()));
+};
+/** The player has touched the controls: sound may start, the trial counts from here. */
+let begun = false;
+function begin(): void {
+  begun = true;
+  sound.start();
+}
+for (const t of ['pointerdown', 'pointerup', 'keydown']) window.addEventListener(t, begin);
+document.addEventListener('visibilitychange', () => (document.hidden ? sound.suspend() : begun && sound.start()));
+const mute = document.getElementById('mute')!;
+mute.setAttribute('aria-label', T('sound'));
+mute.addEventListener('click', () => mute.classList.toggle('off', (sound.muted = !sound.muted)));
 scene.add(walker.group, prints.mesh);
 shared.uBlob.value[0].set(0, ground.height(0, 0) + 1.15, 0, 0.75);
 
@@ -143,12 +170,14 @@ const view = { x: 2.6, z: 3.4, h: 1.5, yaw: 0.65, pitch: -0.22 };
 const orbit = { yaw: 0, pitch: 0.3, dist: 4.6 };
 /** The scanner's picture is still: drawn once, not every frame. */
 let panoDrawn = false;
+/** The station had a camera on either side. */
+let panoSide = 1;
 let pano = false, white = false, free = false;
 const info = document.getElementById('info')!;
 function label(): void {
   info.innerHTML = `<b>${T('title')}</b> · ${T('note')}<br>` + (TOUCH ? '' :
     `${pano ? T('scanner') : free ? `${T('free')} ${view.h.toFixed(1)}` : T('walker')} · ${T(white ? 'lamp' : 'real')}<br>${T(free ? 'fly' : 'walk')}, ${T('more')}<br>${T('keys')}<br>`) +
-    '<span id="num"></span>';
+    '<span id="num"></span><br><span id="goal"></span>';
 }
 function setWhite(on: boolean): void {
   white = on;
@@ -156,18 +185,32 @@ function setWhite(on: boolean): void {
   shared.uWB.value.set(on ? g / LIGHT.x : 1, on ? g / LIGHT.y : 1, on ? g / LIGHT.z : 1);
   label();
 }
-function setPano(on: boolean): void {
+/** One side, the other, back to the walker. */
+function nextPano(): void {
+  if (pano && panoSide > 0) setPano(true, -1);
+  else setPano(!pano);
+}
+function setPano(on: boolean, side = 1): void {
   pano = on;
+  panoSide = side;
+  panoMat.uniforms.uFwd.value.set(0, side);
+  fact.textContent = on ? `${T('scanNote')} ${side > 0 ? 1 : 2} ${T('of')} 2.${camera.aspect < 1 ? ` ${T('rotate')}` : ''}` : '';
+  fact.classList.toggle('on', on);
+  factFor = 0;
   panoDrawn = false;
   label();
 }
+/** The nearest landform not yet seen, and a word about it on arrival (guide). */
+const seen = new Set<string>(), fact = document.getElementById('fact')!;
+let guideIn = 0, factFor = 0;
 const keys = new Set<string>();
 window.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.repeat) return;
   if (e.code === 'KeyC') setWhite(!white);
-  if (e.code === 'KeyP') setPano(!pano);
+  if (e.code === 'KeyP') nextPano();
   if (e.code === 'KeyF') setFree(!free);
+  if (e.code === 'KeyM') mute.click();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -240,7 +283,7 @@ let run = false;
       b.addEventListener('click', () => {
         if (tap === 'run') run = !run;
         else if (tap === 'white') setWhite(!white);
-        else setPano(!pano);
+        else nextPano();
         b.classList.toggle('on', tap === 'run' ? run : tap === 'white' ? white : pano);
       });
   }
@@ -268,7 +311,8 @@ resize();
 shared.uExposure.value = 2.3;
 label();
 
-let last = performance.now(), ready = false;
+let last = performance.now(), ready = false, arriving = true;
+const lastAt = new THREE.Vector2(1e9, 0);
 /** Keep the pace: fewer pixels when frames come late, more again when there is room. */
 const pace = { t: 0, n: 0, fps: 60, good: 0 };
 let lock = false;
@@ -287,6 +331,52 @@ function keepPace(dt: number): void {
   const el = document.getElementById('num');
   if (el) el.textContent = `${walker.vel.length().toFixed(1)} ${T('speed')} ${walker.legs.filter((l) => !l.swing).length}/8 · ${pace.fps.toFixed(0)} ${T('fps')} ${(ratio * 100).toFixed(0)}%`;
 }
+function guide(dt: number): void {
+  factFor -= dt;
+  fact.classList.toggle('on', factFor > 0);
+  if ((guideIn -= dt) > 0) return;
+  guideIn = 0.25;
+  const p = walker.pos;
+  let best: (typeof PLACES)[number] | null = null, bd = 1e9;
+  for (const q of PLACES) {
+    const d = Math.hypot(q.x - p.x, q.z - p.z);
+    if (seen.has(q.id)) continue;
+    if (d < q.r) {
+      seen.add(q.id);
+      fact.textContent = T(`${q.id}Fact`);
+      factFor = 9;
+    } else if (d < bd) {
+      bd = d;
+      best = q;
+    }
+  }
+  const el = document.getElementById('goal');
+  if (!el) return;
+  if (!best) {
+    el.textContent = '';
+    return;
+  }
+  const dx = best.x - p.x, dz = best.z - p.z, right = rightward(dx, dz), ahead = Math.sqrt(Math.max(0, dx * dx + dz * dz - right * right));
+  const v = camera.getWorldDirection(goal), turn = Math.atan2(right, v.x * dx + v.z * dz > 0 ? ahead : -ahead);
+  el.textContent = `${'↑↗→↘↓↙←↖'[(Math.round(turn / (Math.PI / 4)) + 8) % 8]} ${T(best.id)}, ${Math.round(bd / 5) * 5} ${T('m')}`;
+}
+/** Blocks too high for the hull are walked around: the part of the command that leads into one is dropped. */
+function avoid(): void {
+  const c = walker.cmd, y = walker.yaw, sy = Math.sin(y), cy = Math.cos(y);
+  let vx = sy * c.fwd + cy * c.side, vz = cy * c.fwd - sy * c.side, hit = false;
+  for (const b of stones.blocks) {
+    if (b.s < 0.5) continue;
+    const dx = b.x - walker.pos.x, dz = b.z - walker.pos.z, d = Math.hypot(dx, dz) || 1e-3, gap = d - b.s * 0.85 - 0.6;
+    const into = (vx * dx + vz * dz) / d;
+    if (gap > 0.6 || into <= 0) continue;
+    const k = into * (1 - THREE.MathUtils.smoothstep(gap, 0.05, 0.6));
+    vx -= (k * dx) / d;
+    vz -= (k * dz) / d;
+    hit = true;
+  }
+  if (hit) walker.cmd = { fwd: sy * vx + cy * vz, side: cy * vx - sy * vz, turn: c.turn };
+}
+let pay: { readonly open: boolean } = { open: false };
 const eye = new THREE.Vector3(), aimAt = new THREE.Vector3();
 let camYaw = walker.yaw;
 function chase(dt: number): void {
@@ -306,7 +396,7 @@ function frame(now: number): void {
   // (The first frame's time can be seconds before `last`: a negative step froze the walker as long.)
   const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
   last = now;
-  if (ready && !pano) keepPace(dt);
+  if (!arriving && !pano) keepPace(dt);
   const v = free ? (keys.has('ShiftLeft') ? 9 : 2) * dt : 0;
   const f = Number(keys.has('KeyW')) - Number(keys.has('KeyS')) + stick.y, s = Number(keys.has('KeyD')) - Number(keys.has('KeyA')) + stick.x;
   view.x += (-Math.sin(view.yaw) * f + Math.cos(view.yaw) * s) * v;
@@ -316,9 +406,15 @@ function frame(now: number): void {
   view.z = Math.max(-180, Math.min(180, view.z));
   const dh = Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), pace1 = run || keys.has('ShiftLeft') ? 1.3 : 0.75;
   // (Hull frame: +x is the walker's left.)
-  walker.cmd = free || pano ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
+  walker.cmd = free || pano || pay.open ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
   if (Math.max(Math.abs(walker.pos.x), Math.abs(walker.pos.z)) > 180) walker.place(walker.pos.x * 0.97, walker.pos.z * 0.97, walker.yaw + Math.PI);
+  stones.focus(walker.pos.x, walker.pos.z);
+  avoid();
   walker.update(dt);
+  const work: [number, number] = [0, 0];
+  for (const l of walker.legs) if (l.swing) work[rightward(l.x - walker.pos.x, l.z - walker.pos.z) < 0 ? 0 : 1] += 0.5 * Math.sin(Math.PI * l.t);
+  sound.update(dt, [Math.min(1, work[0]), Math.min(1, work[1])], free ? camera.position.distanceTo(walker.pos) : orbit.dist);
+  if (!free && !pano) guide(dt);
   const blob = shared.uBlob.value;
   blob[1].set(walker.pos.x, walker.pos.y, walker.pos.z, 0.46);
   walker.legs.forEach((l, i) => blob[2 + i].set(l.x, l.y + 0.05, l.z, 0.075));
@@ -326,15 +422,19 @@ function frame(now: number): void {
     view.h = Math.max(0.15, Math.min(60, view.h * (1 + dh * dt)));
     label();
   }
-  if (pano) camera.position.set(0, ground.height(0, 0.6) + 0.9, 0.6);
+  if (pano) camera.position.set(0, ground.height(0, 0.6 * panoSide) + 0.9, 0.6 * panoSide);
   else if (free) {
     camera.position.set(view.x, ground.height(view.x, view.z) + view.h, view.z);
     camera.rotation.set(view.pitch, view.yaw, 0);
   } else chase(dt);
   const px = camera.position.x, pz = camera.position.z;
   placeRings(px, pz);
-  const st = stones.update(px, pz, ready ? (TOUCH ? 3 : 6) : 40);
+  // Long building steps only on arrival somewhere new; on the walk a little in every frame.
+  if (Math.hypot(px - lastAt.x, pz - lastAt.y) > 15) arriving = true;
+  lastAt.set(px, pz);
+  const st = stones.update(px, pz, arriving ? 40 : TOUCH ? 3 : 5);
   ready = st.done;
+  if (ready) arriving = false;
   if (st.changed || Math.hypot(px - occAt.x, pz - occAt.y) > 1.5) renderOcc(px, pz);
   if (pano) {
     if (!panoDrawn && ready) {
@@ -355,7 +455,8 @@ void loadTelegram().then((wa) => {
   if (!wa) return;
   setupWebApp(wa);
   document.body.style.setProperty('--top', '84px'); // under Telegram's own buttons
+  pay = setupPaywall(wa, () => !arriving && begun);
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

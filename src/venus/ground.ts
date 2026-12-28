@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { noise2, smooth } from './noise';
+import { len, noise2, smooth } from './noise';
+import { horizon, zone, type Zone } from './places';
 
 /**
  * Relief of the trial patch. No instrument has measured Venus at this scale (Magellan
@@ -15,37 +16,43 @@ export const NEAR_N = 1024, NEAR_CELL = 0.5, FAR_N = 1024, FAR_CELL = 16;
 const BIG: [number, number][] = [[4200, 120], [1500, 42], [520, 11], [190, 3.2], [75, 0.9]];
 const FINE: [number, number][] = [[27, 0.34], [11, 0.12], [4.3, 0.045], [2.2, 0.02]];
 
+// Every octave turned by its own angle: no common grid direction.
+const COS = [0, 1, 2, 3, 4].map((i) => Math.cos(i * 1.3 + 0.4)), SIN = [0, 1, 2, 3, 4].map((i) => Math.sin(i * 1.3 + 0.4));
+
 function octaves(x: number, z: number, list: [number, number][], seed: number): number {
   let h = 0;
   for (let i = 0; i < list.length; i++) {
-    const [w, a] = list[i];
-    // Every octave turned by its own angle: no common grid direction.
-    const c = Math.cos(i * 1.3 + 0.4), s = Math.sin(i * 1.3 + 0.4);
+    const w = list[i][0], a = list[i][1], c = COS[i], s = SIN[i];
     h += (noise2((c * x + s * z) / w + 13.7, (c * z - s * x) / w + 5.1, seed + i) * 2 - 1) * a;
   }
   return h;
 }
 
-function bedrock(x: number, z: number): number {
+function bedrock(x: number, z: number, o: Zone): number {
   const wx = x + 9 * (noise2(x / 13, z / 13, 71) - 0.5), wz = z + 9 * (noise2(x / 13, z / 13, 72) - 0.5);
   const n = 0.55 * noise2(wx / 47, wz / 47, 61) + 0.45 * noise2(wx / 17, wz / 17, 62);
-  return smooth(0.42, 0.66, n);
+  return Math.max(smooth(0.42, 0.66, n), o.ledge) * (1 - o.dune);
 }
 
 export class Ground {
   readonly nearTex: THREE.DataTexture;
   readonly farTex: THREE.DataTexture;
+  /** 512 m at 1 m: R sand, G broken blocks. */
+  readonly zoneTex: THREE.DataTexture;
   private near = new Float32Array(NEAR_N * NEAR_N * 2);
 
   constructor() {
+    const zones = new Uint8Array(NEAR_N * NEAR_N); // (half the cells each way, 4 bytes)
     const fill = (d: Float32Array, n: number, cell: number, fine: boolean) => {
       for (let j = 0, k = 0; j < n; j++)
         for (let i = 0; i < n; i++, k += 2) {
           const x = (i - n / 2) * cell, z = (j - n / 2) * cell;
           // The landing spot itself is level.
-          const flat = 0.25 + 0.75 * smooth(4, 60, Math.hypot(x, z));
-          d[k] = octaves(x, z, BIG, 11) + (fine ? octaves(x, z, FINE, 31) * flat : 0);
-          d[k + 1] = bedrock(x, z);
+          const flat = 0.25 + 0.75 * smooth(4, 60, len(x, z));
+          const o = zone(x, z);
+          d[k] = octaves(x, z, BIG, 11) + horizon(x, z) + (fine ? o.h : 0) + (fine ? octaves(x, z, FINE, 31) * flat : 0);
+          d[k + 1] = bedrock(x, z, o);
+          if (fine && !(i & 1) && !(j & 1)) zones.set([o.dune * 255, o.talus * 255, 0, 255], ((j >> 1) * (n >> 1) + (i >> 1)) * 4);
         }
     };
     fill(this.near, NEAR_N, NEAR_CELL, true);
@@ -58,6 +65,9 @@ export class Ground {
     };
     this.nearTex = tex(this.near, NEAR_N);
     this.farTex = tex(far, FAR_N);
+    this.zoneTex = new THREE.DataTexture(zones, NEAR_N / 2, NEAR_N / 2);
+    this.zoneTex.minFilter = this.zoneTex.magFilter = THREE.LinearFilter;
+    this.zoneTex.needsUpdate = true;
   }
 
   /** The surface as drawn: cubic B-spline of the 0.5 m map (same formula as in GLSL). */
@@ -72,7 +82,7 @@ export class Ground {
   }
 
   bedrock(x: number, z: number): number {
-    return bedrock(x, z);
+    return bedrock(x, z, zone(x, z));
   }
 }
 

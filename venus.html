@@ -12,6 +12,22 @@
       #info b { font-weight: 600; }
       #worlds { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(var(--top, 12px) + env(safe-area-inset-top)); display: flex; gap: 8px; }
       #worlds a, #worlds b { padding: 9px 14px; border-radius: 999px; border: 1.5px solid #ffe9c866; background: #2a180866; color: #ffe9c8; font: 600 14px system-ui, sans-serif; text-decoration: none; }
+      #worlds button { width: 40px; padding: 0; border-radius: 999px; border: 1.5px solid #ffe9c866; background: #2a180866; color: #ffe9c8; display: grid; place-items: center; cursor: pointer; }
+      #worlds svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+      #worlds button.off .waves, #worlds button:not(.off) .cross { display: none; }
+      #fact { position: fixed; left: 50%; top: calc(var(--top, 12px) + env(safe-area-inset-top) + 118px); transform: translateX(-50%); width: min(460px, calc(100vw - 48px)); box-sizing: border-box; padding: 11px 15px; border-radius: 12px; background: #2a1808cc; line-height: 1.4; opacity: 0; transition: opacity 0.5s; pointer-events: none; }
+      #fact.on { opacity: 1; }
+      #paywall { position: fixed; inset: 0; z-index: 9; display: none; place-items: center; padding: 16px; background: #0c0602b8; }
+      #paywall.on { display: grid; }
+      #paywall > div { width: min(520px, 100%); box-sizing: border-box; max-height: 100%; overflow-y: auto; padding: 20px 22px; border-radius: 16px; background: #2a1808f7; border: 1px solid #ffc83d73; font-size: 16px; line-height: 1.5; }
+      #paywall h2 { margin: 0 0 8px; color: #ffc83d; }
+      #paywall p { margin: 0 0 14px; }
+      #paywall .row { display: flex; gap: 10px; flex-wrap: wrap; }
+      #pay-buy, #pay-menu { padding: 13px 20px; border-radius: 12px; border: 1px solid #ffe9c866; font: 700 16px system-ui, sans-serif; text-decoration: none; background: none; color: #ffe9c8; }
+      #pay-buy { background: #ffc83d; color: #2a1808; border: 0; }
+      #pay-buy:disabled { opacity: 0.6; }
+      #paywall #pay-status { margin: 12px 0 0; }
+      #pay-status:empty { display: none; }
       #worlds b { background: #ffe9c8cc; color: #2a1808; }
       .touch #info { margin-top: 48px; }
       #touch { display: none; }
@@ -26,13 +42,20 @@
   </head>
   <body>
     <div id="info">Венера: строю местность…</div>
-    <nav id="worlds"><a data-world="moon">Луна</a><a data-world="mars">Марс</a><b data-world="venus">Венера</b></nav>
+    <nav id="worlds"><a data-world="moon">Луна</a><a data-world="mars">Марс</a><b data-world="venus">Венера</b><button id="mute" type="button"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" /><path class="waves" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" /><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5" /></svg></button></nav>
+    <div id="fact"></div>
+    <div id="paywall"><div>
+      <h2 id="pay-title"></h2>
+      <p id="pay-text"></p>
+      <div class="row"><button id="pay-buy" type="button"></button><a id="pay-menu"></a></div>
+      <p id="pay-status"></p>
+    </div></div>
     <div id="touch">
       <div id="stick"><div id="knob"></div></div>
       <div id="keys">
         <button data-hold="KeyQ" data-i="left">◀ Боком</button><button data-hold="KeyE" data-i="right">Боком ▶</button>
         <button data-tap="run" data-i="run">Бегом</button><button data-tap="white" data-i="light">Свет</button>
-        <button data-tap="pano" data-i="scan" style="grid-column: span 2">Камера «Венеры-13»</button>
+        <button data-tap="pano" data-i="scan" style="grid-column: span 2">Вид сканера станции</button>
       </div>
     </div>
     <script type="module" src="/src/venus/main.ts"></script>
