@@ -26,13 +26,18 @@ export interface WearOptions {
   rootInv: { value: THREE.Matrix4 };
   /** Sandblasting by wind-driven grains 0..1 (Mars): matte, abraded surfaces. */
   blast?: { value: number };
+  /** Scraped places: x, y, z in the model's frame, radius (0 = none). */
+  hits?: { value: THREE.Vector4[] };
 }
+export const WEAR_HITS = 6;
 
 const WEAR_PARS = /* glsl */ `
 varying vec3 vWearP;
 varying vec3 vWearN;
 varying vec3 vWearWN;
 varying float vWearY;
+varying vec3 vWearR;
+uniform vec4 uWearHits[6];
 uniform float uWearDust;
 uniform vec3 uWearDustCol;
 uniform float uWearLowY;
@@ -89,6 +94,7 @@ function patch(m: THREE.MeshStandardMaterial, opt: WearOptions): void {
       uWearKind: { value: kind },
       uWearRootInv: opt.rootInv,
       uWearBlast: opt.blast ?? { value: 0 },
+      uWearHits: opt.hits ?? { value: Array.from({ length: WEAR_HITS }, () => new THREE.Vector4()) },
     });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${WEAR_PARS}`)
@@ -98,7 +104,8 @@ function patch(m: THREE.MeshStandardMaterial, opt: WearOptions): void {
 vWearP = position;
 vWearN = normal;
 vWearWN = normalize(mat3(modelMatrix) * normal);
-vWearY = (uWearRootInv * modelMatrix * vec4(position, 1.0)).y;`,
+vWearR = (uWearRootInv * modelMatrix * vec4(position, 1.0)).xyz;
+vWearY = vWearR.y;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${WEAR_PARS}`)
@@ -150,6 +157,26 @@ vWearY = (uWearRootInv * modelMatrix * vec4(position, 1.0)).y;`,
   float dust = clamp((up * 0.55 + low * 0.6) * uWearDust * (0.55 + 0.7 * n2), 0.0, 0.85);
   diffuseColor.rgb = mix(diffuseColor.rgb, uWearDustCol, dust);
   vWearDustAmt = dust;
+  // Scraped over rock in a roll-over: thin scores in bundles, bare metal in the paint, grey bruises between.
+  for (int k = 0; k < 6; k++) {
+    vec4 h = uWearHits[k];
+    if (h.w <= 0.0) continue;
+    vec3 d = vWearR - h.xyz;
+    float here = 1.0 - smoothstep(0.35, 1.0, length(d) / h.w + 0.5 * (gWearB - 0.5));
+    if (here <= 0.0) continue;
+    vec2 q = w.x > w.y && w.x > w.z ? d.yz : w.y > w.z ? d.xz : d.xy;
+    float t = 0.6 + 2.4 * fract(h.x * 7.7 + h.z * 3.1), cut = 0.0;
+    for (int j = 0; j < 3; j++) {
+      float a = t + (j == 0 ? 0.0 : j == 1 ? 0.24 : -0.55);
+      vec2 u = vec2(cos(a) * q.x + sin(a) * q.y, cos(a) * q.y - sin(a) * q.x);
+      cut += smoothstep(0.80, 0.94, lnoised(vec2(u.x * 210.0 + 31.0 * float(j), u.y * 5.0 + 7.0 * float(j))).x) * smoothstep(0.45, 0.7, lnoised(u * 11.0 + 19.0 * float(j)).x);
+    }
+    float fw = length(fwidth(vWearR));
+    cut = min(cut, 1.0) * here * (1.0 - smoothstep(0.004, 0.02, fw));
+    diffuseColor.rgb *= 1.0 - 0.45 * here * smoothstep(0.4, 0.75, gWearA);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.60, 0.60, 0.61), 0.85 * cut);
+    vWearDustAmt *= 1.0 - cut;
+  }
 }`,
       )
       .replace('#include <common>\n' + WEAR_PARS, `#include <common>\n${WEAR_PARS}\nfloat vWearDustAmt = 0.0;`)

@@ -304,6 +304,9 @@ export function rigidWheel(
   }
 }
 
+/** One of the parts merged into a baked mesh: its vertices and its place in the index. */
+export interface BakedPart { v0: number; nv: number; i0: number; ni: number }
+
 /** Replace mesh descendants of `group` (outside `skip` subtrees) by one merged mesh per material. */
 export function bakeByMaterial(group: THREE.Object3D, skip: Set<THREE.Object3D>): void {
   group.updateMatrixWorld(true);
@@ -330,6 +333,13 @@ export function bakeByMaterial(group: THREE.Object3D, skip: Set<THREE.Object3D>)
     if (!merged) continue;
     const mesh = new THREE.Mesh(merged, mat);
     mesh.castShadow = mesh.receiveShadow = true;
+    let v0 = 0, i0 = 0;
+    mesh.userData.parts = geos.map((g): BakedPart => {
+      const p = { v0, nv: g.getAttribute('position').count, i0, ni: g.index!.count };
+      v0 += p.nv;
+      i0 += p.ni;
+      return p;
+    });
     group.add(mesh);
   }
 }
