@@ -84,8 +84,12 @@ export class DevilDust {
     const mat = new THREE.ShaderMaterial({
       uniforms: { uColor: { value: new THREE.Color(0.55, 0.38, 0.25) }, uScale: { value: 700 } },
       vertexShader: `attribute float aSize; attribute float aAlpha; varying float vA; uniform float uScale;
-        void main() { vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = clamp(aSize * uScale / max(-mv.z, 0.1), 0.75, 36.0); gl_Position = projectionMatrix * mv; }`,
+        void main() { vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          // A grain smaller than its pixel covers only part of it, and beyond ~100 m single
+          // grains cannot be seen at all: there the column itself is the dust.
+          float px = aSize * uScale / max(-mv.z, 0.1);
+          vA = aAlpha * min(1.0, px * px) * smoothstep(110.0, 45.0, -mv.z);
+          gl_PointSize = clamp(px, 1.0, 36.0); gl_Position = vA < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv; }`,
       fragmentShader: `uniform vec3 uColor; varying float vA;
         void main() { vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0) discard;
           gl_FragColor = vec4(uColor, vA * (1.0 - r));
@@ -182,9 +186,10 @@ export class DevilDust {
       const di = d.id;
       this.trackStep(di, d, dt);
       const dist = Math.hypot(d.x - cam.x, d.z - cam.z);
-      if (dist > 350 || d.s < 0.05) return;
+      // (Farther than this the points are invisible, see the shader.)
+      if (dist > 130 + d.r * 3 || d.s < 0.05) return;
       const rc = d.r;
-      const rate = (90 + rc * 12) * d.s * (dist < 150 ? 1 : 0.4) * this.budget;
+      const rate = (90 + rc * 12) * d.s * this.budget;
       let c = (this.carry.get(di) ?? 0) + rate * dt;
       while (c >= 1) {
         c -= 1;

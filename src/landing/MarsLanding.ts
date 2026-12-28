@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { TerrainData } from '../terrain/TerrainData';
 import { t } from '../i18n';
+import { canopyTexture } from './canopy';
 
 /**
  * Watching Perseverance land in Jezero crater (18 February 2021), the last ~3 minutes of
@@ -52,33 +53,6 @@ function offset(tt: number, out: THREE.Vector3): THREE.Vector3 {
     out.lerp(new THREE.Vector3(0, 0, 0), s);
   }
   return out;
-}
-
-function canopyTexture(): THREE.CanvasTexture {
-  // Gores in white and international orange; the binary pattern of the real canopy (three
-  // inner rings: "DARE MIGHTY THINGS", the outer ring the coordinates of JPL), drawn here as
-  // a fixed pseudo-binary sequence of the same layout.
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 256;
-  const g = c.getContext('2d')!;
-  g.fillStyle = '#f2efe8';
-  g.fillRect(0, 0, 1024, 256);
-  const rings = [[0, 70], [80, 140], [150, 200], [214, 256]];
-  let st = 2021;
-  const bit = () => ((st = (st * 1103515245 + 12345) & 0x7fffffff) >> 16) & 1;
-  for (const [y0, y1] of rings) {
-    const n = 80;
-    for (let k = 0; k < n; k++) {
-      if (bit()) {
-        g.fillStyle = '#d9541e';
-        g.fillRect((k / n) * 1024, y0, 1024 / n + 0.5, y1 - y0);
-      }
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 export class MarsLanding {
@@ -169,7 +143,7 @@ export class MarsLanding {
     this.heatShield = new THREE.Mesh(new THREE.SphereGeometry(2.25, 40, 10, 0, Math.PI * 2, Math.PI * 0.62, Math.PI * 0.38), new THREE.MeshStandardMaterial({ color: 0x3a2618, roughness: 0.9, side: THREE.DoubleSide }));
     this.heatShield.scale.y = 0.45;
     this.scene.add(this.heatShield);
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(10.75, 80, 16, 0, Math.PI * 2, 0, Math.PI * 0.42), new THREE.MeshStandardMaterial({ map: canopyTexture(), roughness: 0.9, side: THREE.DoubleSide }));
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(10.75, 80, 16, 0, Math.PI * 2, 0, Math.PI * 0.42), new THREE.MeshStandardMaterial({ map: canopyTexture(), roughness: 0.9, alphaTest: 0.5, side: THREE.DoubleSide }));
     canopy.scale.y = 0.55;
     canopy.position.y = 38;
     this.chute.add(canopy);

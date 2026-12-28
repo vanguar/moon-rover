@@ -493,13 +493,14 @@ export class Rover {
       // One blow per contact, not one per physics step while pressed against the rock.
       // Moon: woven steel-wire wheels (LRV, Lunokhod) flexed over rocks - three Apollo
       // crews drove ~90 km across blocks and craters without losing one; only a hard
-      // blow on a large block at speed bends the mesh. Mars: thin rigid aluminium,
-      // punctured and torn by sharp rocks (Curiosity's wheels), as before.
+      // blow on a large block at speed bends the mesh. Mars: rigid aluminium - Curiosity's
+      // took punctures and tears over many kilometres and still drives, Perseverance's are
+      // thicker: only a hard hit on a big rock tells, and it takes many to lose a wheel.
       const mesh = world().id === 'moon';
-      const minRock = mesh ? 0.2 : 0.12, minHit = mesh ? 1.4 : 0.9;
+      const minRock = mesh ? 0.2 : 0.25, minHit = 1.4;
       if (rock > minRock && strength > minHit && now - (this.hitAt[key] ?? 0) > 400) {
         this.hitAt[key] = now;
-        const blow = (strength - minHit) * (mesh ? 0.02 + rock * 0.04 : 0.08 + rock * 0.12);
+        const blow = (strength - minHit) * Math.min(0.08, 0.02 + rock * 0.04);
         if (wheel >= 0) {
           this.wheelDamage[wheel] = Math.min(1, (this.wheelDamage[wheel] ?? 0) + blow);
           this.lastHit = wheel;
@@ -658,6 +659,16 @@ export class Rover {
     this.electronics = 0;
     this.stall = 0;
     this.lastHit = -1;
+  }
+
+  /** Between tasks: repaired, cooled, charged and brushed clean. True if it needed repairs. */
+  service(): boolean {
+    const hurt = this.wheelDamage.some((d) => d > 0.02) || this.bodyDamage > 0.02 || this.electronics > 0;
+    this.repair();
+    this.battery = 1;
+    this.panelDust = 0;
+    this.motorTemp.fill(Math.min(...this.motorTemp, 20));
+    return hurt;
   }
 
   placeAt(x: number, z: number, yaw: number): void {

@@ -129,11 +129,15 @@ export class StormFront {
           float cleft = smoothstep(0.62, 0.9, n3(vec3(s / 700.0 + 40.0, 0.0, t * 0.01)));
           float top = 0.42 + 0.42 * lobe - 0.22 * cleft + 0.3 * (b - 0.5);
           float yn = vUv.y;
+          // Toward its ends the front sinks and breaks up into billows (a fade by angle alone
+          // stood in the sky as a ruled vertical edge).
+          float endD = min(vUv.x, 1.0 - vUv.x);
+          float endR = endD + ((b - 0.5) * 0.3 + (lobe - 0.5) * 0.1) * smoothstep(0.0, 0.12, endD);
+          top *= mix(0.12, 1.0, smoothstep(0.0, 0.34, endR));
           // Dense and opaque low down; a soft, boiling, partly translucent top.
           float edgeIn = smoothstep(top, top - 0.09, yn);
           float dens = edgeIn * (0.8 + 0.7 * b) * mix(1.0, 0.75, smoothstep(top - 0.25, top, yn));
-          // Ragged arc ends: the front frays out into the haze.
-          dens *= smoothstep(0.0, 0.18, vUv.x) * smoothstep(1.0, 0.82, vUv.x);
+          dens *= smoothstep(0.0, 0.26, endR) * smoothstep(0.0, 0.08, endD);
           float a = clamp(dens, 0.0, 1.0) * uAmount;
           if (a < 0.004) discard;
           // Lighting from the billow shape (cheap low-octave gradient): sunlit tops,
@@ -165,7 +169,7 @@ export class StormFront {
           float fwdS = pow(max(dot(vd, uSun), 0.0), 6.0);
           col += uLight * vec3(1.0, 0.75, 0.45) * fwdS * (1.0 - edgeIn * 0.85) * 3.0;
           // Aerial perspective: far away the wall sinks into the dusty air.
-          float fogK = 1.0 - exp(-pow(uFogDensity * uDist, 2.0)); // as the scene's FogExp2
+          float fogK = 1.0 - exp(-uFogDensity * uDist); // as the scene's haze (src/render/haze.ts)
           col = mix(col, uFogColor, fogK * (1.0 - glow * 0.5));
           gl_FragColor = vec4(col, a);
           #include <tonemapping_fragment>

@@ -24,7 +24,8 @@ import { ROVERS, type RoverSpec } from './rover/specs';
 import { Astronaut, prepareSuit } from './eva/Astronaut';
 import { EvaCamera } from './eva/EvaCamera';
 import { Cave, type CaveMeta } from './terrain/Cave';
-import { azElDir, marsSun } from './astro/marsSun';
+import { azElDir, marsSun, solRate } from './astro/marsSun';
+import { hazeDensity, installHaze } from './render/haze';
 import { marsSkyState } from './astro/marsSky';
 import { MarsNight } from './fx/MarsNight';
 
@@ -41,6 +42,7 @@ import { Missions, type MissionKind } from './game/Missions';
 import { buildAlsep, buildAlsep17, type Solid } from './game/Hardware';
 import { buildLrvModel } from './rover/model';
 import { applyWear } from './rover/models/wear';
+import { MarsRelics } from './game/MarsRelics';
 import { Rocks } from './terrain/Rocks';
 import type { TerrainData } from './terrain/TerrainData';
 import { FarTerrain } from './terrain/FarTerrain';
@@ -85,6 +87,8 @@ const O2_OPS = 1800;
 
 /** Sun irradiance in scene units; everything else is relative to it. */
 const SUN_INTENSITY = 9;
+/** Local solar time a drive on Mars starts at, h. */
+const MARS_START_LTST = 10;
 /** Initial heading: west (toward Hadley Rille / the Jezero delta). */
 const START_YAW = Math.PI - THREE.MathUtils.degToRad(270);
 export type CameraMode = 'cabin' | 'chase' | 'top' | 'partner' | 'tv';
@@ -188,6 +192,8 @@ export class Game {
   }
   /** Things put out on the surface after landing (flag, ALSEP...): hidden while it is watched. */
   private surfaceKit: THREE.Object3D[] = [];
+  /** Wreckage of the Mars 2020 landing (Jezero), built as the player nears it. */
+  private relics: MarsRelics | null = null;
   onLandingDone?: () => void;
   private meterTick = 0;
   /** Small solid hardware (flag pole, ALSEP instruments): circles for the astronaut. */
@@ -255,13 +261,14 @@ export class Game {
     this.baseFov = this.camera.fov;
 
     if (mars) {
+      installHaze();
       // Mars: dusty sky, haze, sunlight reduced to 38 % (1.63 AU) and attenuated by dust.
       this.marsSky = new MarsSky(terrain.meta.sun.azimuth, terrain.meta.sun.elevation);
       this.scene.add(this.marsSky.mesh);
       this.marsNight = new MarsNight(extras.starsIcrf);
       this.scene.add(this.marsNight.group);
       this.sunDir = this.marsSky.sunDir;
-      this.scene.fog = new THREE.FogExp2(0x9a6a48, 6.5e-5);
+      this.scene.fog = new THREE.FogExp2(0x9a6a48, hazeDensity(0.62));
     } else {
       // --- Moon: one hard sun, no sky light. Shadows are filled only by light
       // bounced off sunlit regolith (albedo ~0.12) — modelled as a hemisphere light
@@ -377,6 +384,17 @@ export class Game {
         }
       };
       this.scene.add(this.weather.group);
+      if (terrain.meta.sites?.backshell) {
+        this.relics = new MarsRelics(terrain, quality.rockDetail >= 2 && !isMobile ? 1 : 0, (o) => this.renderer.compileAsync(o, this.camera, this.scene));
+        this.relics.onSolid = (x, z, r, h) => {
+          physics.world.createCollider(physics.R.ColliderDesc.cylinder(h / 2, r).setTranslation(x, terrain.height(x, z) + h / 2, z));
+          this.solids.push({ x, z, r });
+        };
+        this.scene.add(this.relics.group);
+        this.terrainR.setLandingMarks(terrain.meta);
+      }
+      // The drive starts in the morning of the sol after the landing: a whole day ahead.
+      this.setMarsLtst(MARS_START_LTST);
       this.updateAtmosphere(0);
     }
     if (ortho.image) this.hud.setMapImage(ortho.image as CanvasImageSource);
@@ -1092,11 +1110,11 @@ export class Game {
     } else if (a === 'daytime') {
       // Mars: on to the next part of the sol (day -> sunset -> night -> dawn -> day).
       if (this.marsSky) {
-        const order = [15, 17.6, 22, 5.6];
+        const order = [MARS_START_LTST, 17.6, 22, 5.6];
         const now = this.marsLtst;
         const next = order.find((h) => ((h - now + 24) % 24) > 0.3 && ((h - now + 24) % 24) <= 9) ?? order[0];
         this.setMarsLtst(next);
-        this.toast(t(next === 15 ? 'tDay' : next === 17.6 ? 'tSunset' : next === 22 ? 'tNight' : 'tDawn'));
+        this.toast(t(next === MARS_START_LTST ? 'tDay' : next === 17.6 ? 'tSunset' : next === 22 ? 'tNight' : 'tDawn'));
         this.audio.click(1000);
       }
     } else if (a === 'weather') {
@@ -1342,7 +1360,7 @@ export class Game {
     // (While a landing plays: the terrain is built round the descending craft, not the
     // parked rover at the site - from up there the chunks' edge showed as a straight line.)
     const fp = this.landing ? this.landing.focus : this.heli ? this.heli.pos : this.eva ? this.eva.pos : p;
-    this.rocks.update(fp);
+    this.rocks.update(fp, 2);
     this.updateCamera(dt);
     this.updateFeatures(dt);
     this.terrainR.update(this.camera.position, fp);
@@ -1353,6 +1371,7 @@ export class Game {
     }
     this.dust.update(dt, rover, this.camera);
     this.tracks.update(rover, dt);
+    if (this.weather) this.relics?.update(dt, fp, this.camera.position, this.weather.wind, rover.wheelWorld);
     this.updateEnvironment(dt);
     this.updateSun(fp);
     this.updateImpacts(dt);
@@ -1585,18 +1604,18 @@ export class Game {
   }
 
   setMission(kind: MissionKind): void {
+    this.rover.service();
     this.mission = new Missions(this.terrain, kind);
     this.mission.onStep = (key, finished) => {
       this.audio.click(1400);
       // Mars is 5–20 light-minutes away: no live voice loop there.
       if (this.sky) this.radio.say(finished ? 'missionDone' : 'nextStep', { repeat: true, delay: 0.3 });
       this.toast(finished ? t(`${this.mission.id}_done`) : `${t('newTask')}: ${t(key)}`);
-      // Between missions the team services the rover (the game's concession): wheels,
-      // chassis and electronics as new for the next one.
-      if (finished && (this.rover.wheelDamage.length || this.rover.bodyDamage > 0 || this.rover.electronics > 0)) {
-        this.rover.repair();
-        setTimeout(() => this.toast(t('roverServiced')), 3500);
-      }
+      // Every new task starts with a sound rover (the game's concession): wheels, chassis,
+      // electronics, charge and panels as new.
+      if (this.rover.service()) setTimeout(() => this.toast(t('roverServiced')), 3500);
+      // By the parachute the weather turns: a dust front is almost there.
+      if (key === 'r_chute' && this.weather?.summonFront(1300)) setTimeout(() => this.toast(t('stormWarn')), 7500);
       // The depth just measured by the laser altimeter, against the HiRISE value.
       if (key === 'sc_ring' && this.mission.depth > 0) {
         const m = this.mission;
@@ -1795,13 +1814,13 @@ export class Game {
   }
 
   /**
-   * Mars: the sol goes on (Mars24 ephemeris, 1 game minute per second like the Moon's
-   * clock): the Sun crosses the sky, sets in its blue twilight, the shadows follow.
+   * Mars: the sol goes on (Mars24 ephemeris; a long day, a short night - see solRate): the
+   * Sun crosses the sky, sets in its blue twilight, the shadows follow.
    */
   private updateMarsClock(dt: number, jump = false): void {
     const ms = this.marsSky!;
     // Real time while Phobos is within ~1 deg of the Sun: a transit lasts ~40 s.
-    const scale = this.marsNight && this.marsNight.sunSep < 0.02 ? 1 : this.marsTimeScale;
+    const scale = this.marsNight && this.marsNight.sunSep < 0.02 ? 1 : solRate(this.sunDir.y) * this.marsTimeScale;
     this.simTime += dt * 1000 * scale;
     const m = this.terrain.meta;
     const s = marsSun(this.simTime, m.centerLat, m.centerLon);
@@ -1902,9 +1921,9 @@ export class Game {
   }
 
   /** Local true solar time at the site on Mars (h). */
-  marsLtst = 15;
-  /** Rate of the Mars clock (game seconds per real second); 0 = the sol stands still. */
-  marsTimeScale = 60;
+  marsLtst = MARS_START_LTST;
+  /** Multiplier of the Mars clock's own pace (solRate); 0 = the sol stands still. */
+  marsTimeScale = 1;
 
   /** Sky, haze, sunlight and weather of the current body. */
   private updateEnvironment(dt: number): void {
@@ -1989,7 +2008,7 @@ export class Game {
     // Inside a devil or a storm front the dust closes in around the rover: the haze
     // thickens smoothly with proximity (devilNear eases in from 3 radii), no edge.
     const inDevil = w.devilNear * w.devilNear * (3 - 2 * w.devilNear);
-    fog.density = 6.5e-5 * Math.pow(w.tau / 0.62, 1.6) * (1 + inDevil * 60);
+    fog.density = hazeDensity(w.tau) * (1 + inDevil * 45);
     if (!this.landing) this.far?.setNearRadius(this.q.drawDistance - 250);
     // Camera auto-exposure (partial: storms still look dark).
     // Under the cave roof no weather is seen (devils, blowing sand belong outside).
@@ -2459,6 +2478,11 @@ export class Game {
     this.terrainR.setOrthoHi(tex);
   }
 
+  /** Close-up photograph of the Martian ground, loaded after the title screen is up. */
+  setGroundPhoto(tex: THREE.Texture): void {
+    this.terrainR.setGroundPhoto(tex);
+  }
+
   /** Photographic Milky Way (Moon), loaded after the title screen is up; until then a procedural one. */
   setMilkyWay(tex: THREE.Texture): void {
     this.sky?.setMilkyWayMap(tex);
@@ -2541,8 +2565,19 @@ export class Game {
   private startMarsLanding(): boolean {
     if (this.landing) return false;
     const r = this.rover.object.position;
+    // At its real moment (18 February 2021, 16:39 local solar time); the drive then
+    // starts from the hour the clock showed before.
+    const hour = this.marsLtst, scale = this.marsTimeScale;
+    const epoch = Date.parse(this.terrain.meta.epoch ?? '');
+    if (Number.isFinite(epoch)) {
+      this.simTime = epoch;
+      this.marsTimeScale = 0;
+      this.updateClock(0, true);
+    }
     const l = new MarsLanding(this.terrain, this.rover.object, this.scene, new THREE.Vector3(r.x, this.terrain.height(r.x, r.z), r.z));
     this.rover.object.visible = false;
+    // (None of its wreckage lies there yet.)
+    if (this.relics) this.relics.group.visible = false;
     document.body.classList.add('landing');
     const keys = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -2556,7 +2591,10 @@ export class Game {
     l.onDone = () => {
       window.removeEventListener('keydown', keys, true);
       this.landing = null;
+      this.marsTimeScale = scale;
+      this.setMarsLtst(hour);
       this.rover.object.visible = true;
+      if (this.relics) this.relics.group.visible = true;
       this.terrainR.group.visible = true;
       this.rocks.group.visible = true;
       this.far?.setNearRadius(this.q.drawDistance - 250);

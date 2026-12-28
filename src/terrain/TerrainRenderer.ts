@@ -54,6 +54,13 @@ export class TerrainRenderer {
     /** A skylight opening: (x, z, rim height, radius); w = 0 none. Ground below the rim inside it is not drawn. */
     uHole: { value: THREE.Vector4 };
     uOrange: { value: THREE.Vector4 };
+    /** Marks of the Mars 2020 landing on the ground: centre x, z, radius, kind (0 = none). */
+    uMarks: { value: THREE.Vector4[] };
+    /** Mars: photograph of the ground close up (mean 0.5) and whether it is there; see setGroundPhoto. */
+    uGroundPhoto: { value: THREE.Texture };
+    uGroundOn: { value: number };
+    /** Direction of flight of the crashed descent stage. */
+    uMarkDir: { value: THREE.Vector2 };
     uFresh: { value: Float32Array };
   };
   private chunks = new Map<string, Chunk>();
@@ -115,6 +122,10 @@ export class TerrainRenderer {
       // Orange glass soil (Apollo 17, Shorty): centre x, z, along-strike angle, 0 = none.
       uOrange: { value: new THREE.Vector4(0, 0, 0, 0) },
       uFresh: { value: new Float32Array(36).fill(-1e6) },
+      uMarks: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 1, 0)) },
+      uMarkDir: { value: new THREE.Vector2(1, 0) },
+      uGroundPhoto: { value: ortho },
+      uGroundOn: { value: 0 },
     };
     const u = this.uniforms;
     // Mars: material map and fractured-pavement relief (the same data as the physics).
@@ -141,7 +152,7 @@ export class TerrainRenderer {
         uOrthoHi: u.uOrthoHi,
         uHi: u.uHi,
         uDtmN: { value: dtmNormals },
-        uNearN: { value: quality.lodDistances[1] },
+        uNearN: { value: Math.min(quality.lodDistances[1], 380) },
         uFarShadow: u.uFarShadow,
         uFarHalf: { value: terrain.far ? terrain.far.half : 1e6 },
         uHasFar: { value: farShadow && terrain.far ? 1 : 0 },
@@ -165,6 +176,10 @@ export class TerrainRenderer {
         uHole: u.uHole,
         uOrange: u.uOrange,
         uFresh: u.uFresh,
+        uMarks: u.uMarks,
+        uMarkDir: u.uMarkDir,
+        uGroundPhoto: u.uGroundPhoto,
+        uGroundOn: u.uGroundOn,
         uMat: { value: matTex },
         uPave: { value: paveTex },
       });
@@ -195,6 +210,35 @@ varying vec3 vNormalW;
 uniform sampler2D uOrtho;
 uniform vec4 uHole;
 uniform vec4 uOrange;
+uniform vec4 uMarks[4];
+uniform vec2 uMarkDir;
+uniform float uGroundOn;
+#if MARS > 0 && GROUND > 0
+uniform sampler2D uGroundPhoto;
+// The photograph of the ground laid without a repeat: four overlapping pieces of it, each
+// turned and shifted at random, blended by smooth weights (contrast restored).
+vec3 groundPhoto(vec2 p) {
+  vec2 c = p / 0.56, i = floor(c), f = c - i;
+  vec2 gx = dFdx(p) / 1.5, gy = dFdy(p) / 1.5;
+  vec3 acc = vec3(0.0);
+  float ws = 0.0, w2 = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 o = vec2(float(k & 1), float(k >> 1));
+    uvec2 v = uvec2(ivec2(i + o) + 65536) * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u; v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u;
+    vec2 h = vec2(v) * (1.0 / 4294967295.0);
+    float an = h.x * 6.2831853, cs = cos(an), sn = sin(an);
+    mat2 r = mat2(cs, sn, -sn, cs);
+    vec2 uv = 0.5 + r * (f - o) * 0.373 + (h.yx - 0.5) * 0.2;
+    vec2 b = mix(1.0 - f, f, o);
+    float w = b.x * b.y;
+    w = w * w * (3.0 - 2.0 * w);
+    acc += (textureGrad(uGroundPhoto, uv, r * gx, r * gy).rgb * 2.0 - 1.0) * w;
+    ws += w; w2 += w * w;
+  }
+  return max(1.0 + acc / sqrt(w2), 0.2);
+}
+#endif
 uniform sampler2D uBaked;
 uniform vec2 uMapSize;
 uniform vec2 uRover;
@@ -830,6 +874,30 @@ if (uStorm.x > 0.02) {
 float rockW = matW * smoothstep(1.0, 1.08, paveShade) * clamp(1.4 - fp * 3.0, 0.0, 1.0);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.12, 0.98, 0.86), rockW * 0.55);
 #endif
+// The landing of Mars 2020 (HiRISE PIA24333, Ingenuity PIA25217-19): dust blown and
+// thrown about in ragged rays - bright round the backshell, a dark wedge where the descent
+// stage crashed, swept gravel in two lobes where the engines set the rover down.
+for (int k = 0; k < 4; k++) {
+  if (uMarks[k].w < 0.5) continue;
+  vec2 md = (vWorldP.xz - uMarks[k].xy) / uMarks[k].z;
+  float ml = length(md);
+  if (ml > 1.0) continue;
+  vec2 mu = md / max(ml, 1e-3);
+  // (Noise on the direction vector: no seam round the circle.)
+  float ray = lnoised(mu * 3.4 + float(k) * 7.0 + ml * 0.8).x * 0.6 + lnoised(mu * 9.0 + 3.0 + ml * 1.7).x * 0.4;
+  float spot = lnoised(vWorldP.xz * 0.8 + 11.0).x;
+  float reach = 1.0 - smoothstep(0.15 + 0.75 * ray, 0.4 + 0.75 * ray, ml);
+  if (uMarks[k].w < 1.5) diffuseColor.rgb *= mix(vec3(1.0), vec3(1.42, 1.3, 1.16), reach * smoothstep(0.4, 0.62, ray + 0.12 * spot) * (1.0 - 0.5 * ml));
+  else if (uMarks[k].w < 2.5) {
+    float al = dot(mu, uMarkDir), ac = abs(uMarkDir.x * mu.y - uMarkDir.y * mu.x);
+    float lobes = smoothstep(0.05, 0.75, al) * (0.45 + 0.55 * smoothstep(0.12, 0.5, ac));
+    float pit = 1.0 - smoothstep(0.03, 0.09, ml + 0.03 * (spot - 0.5));
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.5, 0.53), clamp(max(lobes * reach * (0.55 + 0.45 * spot), pit), 0.0, 1.0));
+  } else {
+    float two = exp(-pow((length(md - vec2(0.28, 0.12)) - 0.02) * 4.0, 2.0)) + exp(-pow((length(md + vec2(0.28, 0.12)) - 0.02) * 4.0, 2.0));
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.75, 0.78), clamp(two * (0.6 + 0.5 * spot) + 0.45 * reach * smoothstep(0.35, 0.7, ray), 0.0, 1.0));
+  }
+}
 // Wind ripples (~12 cm wavelength) across the sand, faded with distance; they lie on the dark sand.
 // Sand covers the dark (low-albedo) areas; dust and pavement the bright ones.
 float sandy = 1.0 - dustF;
@@ -906,6 +974,11 @@ if (wp2 > 0.0 && GROUND > 0) {
   vec4 ps = pebbleField(vWorldP.xz + s2p * 0.012 * cotP, 0.09, 83.0, d2, phS);
   microLit = min(microLit, 1.0 - 0.5 * ps.w * (1.0 - pg.w) * wp2);
 }
+#if GROUND > 0
+// Close up: the grains, chips and crust of the real ground (tools/prepare_groundtex.py).
+float wgp = uGroundOn * clamp(1.5 - fp * 45.0, 0.0, 1.0);
+if (wgp > 0.0) diffuseColor.rgb *= mix(vec3(1.0), groundPhoto(vWorldP.xz), wgp * 0.8);
+#endif
 // Fine granule speckle below the pebbles.
 float wsp = clamp(1.5 - fp * 25.0, 0.0, 1.0);
 // Granule speckle: smooth noise (cell hashes drew visible squares from a low camera).
@@ -1140,6 +1213,27 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
     tex.generateMipmaps = true;
     tex.needsUpdate = true;
     return tex;
+  }
+
+  /** The ground photograph (Mars), loaded after the title screen is up. */
+  setGroundPhoto(tex: THREE.Texture): void {
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.anisotropy = 8;
+    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    this.uniforms.uGroundPhoto.value = tex;
+    this.uniforms.uGroundOn.value = 1;
+  }
+
+  /** Where the hardware of Mars 2020 came down, for the marks on the ground. */
+  setLandingMarks(meta: TerrainData['meta']): void {
+    const { backshell: b, crane: c } = meta.sites ?? {}, L = meta.landing, m = this.uniforms.uMarks.value;
+    if (b) m[0].set(b.x, b.z, 17, 1);
+    if (c) {
+      m[1].set(c.x, c.z, 95, 2);
+      this.uniforms.uMarkDir.value.set(c.x - L.x, c.z - L.z).normalize();
+    }
+    m[2].set(L.x, L.z, 11, 3);
   }
 
   /** The high-resolution centre orthophoto (loaded after the title screen is up). */

@@ -41,6 +41,19 @@ export function marsSun(utcMs: number, lat: number, lonE: number): MarsSun {
   return { az: ((az / rad + 180) % 360 + 360) % 360, el: el / rad, ls: lsDeg, ltst };
 }
 
+/**
+ * Game seconds per real second at this height of the Sun (sine of the elevation): the day
+ * is for driving and lasts about an hour, dusk and dawn a couple of minutes each, the deep
+ * night runs by in about three. Eased between them, so the shadows never jump.
+ */
+export function solRate(sinEl: number): number {
+  const ease = (a: number, b: number) => {
+    const x = Math.min(1, Math.max(0, (sinEl - a) / (b - a)));
+    return x * x * (3 - 2 * x);
+  };
+  return 12 + 18 * ease(0.03, -0.07) + 200 * ease(-0.1, -0.26);
+}
+
 /** Direction to (az, el) in the game frame (+x east, +y up, -z north). */
 export function azElDir(az: number, el: number, out: { set(x: number, y: number, z: number): unknown }): void {
   const a = az * rad, e = el * rad;
