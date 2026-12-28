@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { shadowMix } from '../render/ShadowBaker';
 import type { QualitySettings } from '../config';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
 import { MARS_SOIL_GLSL } from '../render/marsSoil';
@@ -155,6 +156,7 @@ export class TerrainRenderer {
         uDtmN: { value: dtmNormals },
         uNearN: { value: Math.min(quality.lodDistances[1], 380) },
         uFarShadow: u.uFarShadow,
+        uShadowMix: shadowMix,
         uFarHalf: { value: terrain.far ? terrain.far.half : 1e6 },
         uHasFar: { value: farShadow && terrain.far ? 1 : 0 },
         uFarAlb: { value: farAlbedo ?? ortho },
@@ -249,6 +251,7 @@ uniform vec4 uHi;
 uniform sampler2D uDtmN;
 uniform float uNearN;
 uniform sampler2D uFarShadow;
+uniform float uShadowMix;
 uniform float uFarHalf;
 uniform float uHasFar;
 uniform sampler2D uFarAlb;
@@ -1160,7 +1163,8 @@ if (wsp > 0.0) {
 }
 #endif
 // Baked far-field cast shadow of the DTM; faded out where the real-time shadow map is valid.
-float baked = texBicubic(uBaked, mapUv).r;
+vec2 baked2 = texBicubic(uBaked, mapUv).rg;
+float baked = mix(baked2.r, baked2.g, uShadowMix);
 // Near the rover only large-scale DTM shadows come from the bake (soft, 2 m);
 // fine shadows come from the real-time map.
 float rtW = 1.0 - smoothstep(uRtRange * 0.5, uRtRange * 0.8, length(vWorldP.xz - uRover));
@@ -1168,7 +1172,8 @@ float rtW = 1.0 - smoothstep(uRtRange * 0.5, uRtRange * 0.8, length(vWorldP.xz -
 float bakedSun = smoothstep(0.02, 0.98, baked);
 rtW *= 0.0; // the same mask everywhere: no edge where the real-time shadow map ends
 if (wIn < 1.0) {
-  float farS = smoothstep(0.02, 0.98, texture2D(uFarShadow, (vWorldP.xz + uFarHalf) / (2.0 * uFarHalf)).r);
+  vec2 far2 = texture2D(uFarShadow, (vWorldP.xz + uFarHalf) / (2.0 * uFarHalf)).rg;
+  float farS = smoothstep(0.02, 0.98, mix(far2.r, far2.g, uShadowMix));
   bakedSun = mix(farS, bakedSun, wIn);
 }
 bakedSun *= microLit;`,

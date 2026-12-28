@@ -1113,7 +1113,7 @@ export class Game {
         const order = [MARS_START_LTST, 17.6, 22, 5.6];
         const now = this.marsLtst;
         const next = order.find((h) => ((h - now + 24) % 24) > 0.3 && ((h - now + 24) % 24) <= 9) ?? order[0];
-        this.setMarsLtst(next);
+        this.sweepTo(next);
         this.toast(t(next === MARS_START_LTST ? 'tDay' : next === 17.6 ? 'tSunset' : next === 22 ? 'tNight' : 'tDawn'));
         this.audio.click(1000);
       }
@@ -1793,7 +1793,7 @@ export class Game {
     this.baker?.setSun(this.sunDir, jump);
     if (jump) this.baker?.bakeAll();
     // Under heavy load the shadow re-bake runs every other frame.
-    else if (this.governor.relief < 2 || (this.idleTick++ & 1)) this.baker?.update();
+    else if (this.governor.relief < 2 || (this.idleTick++ & 1)) this.baker?.update(this.governor.relief < 2 ? dt : dt * 2);
     // Below the horizon (or behind a mountain) the Sun stops lighting; the bounce light goes with it.
     const up = THREE.MathUtils.smoothstep(this.sunDir.y, -0.0046, 0.0046);
     this.sun.intensity = SUN_INTENSITY * up;
@@ -1821,7 +1821,15 @@ export class Game {
     const ms = this.marsSky!;
     // Real time while Phobos is within ~1 deg of the Sun: a transit lasts ~40 s.
     const scale = this.marsNight && this.marsNight.sunSep < 0.02 ? 1 : solRate(this.sunDir.y) * this.marsTimeScale;
-    this.simTime += dt * 1000 * scale;
+    if (jump) this.sweep = null;
+    const sw = this.sweep;
+    if (sw) {
+      // Run forward by the player: the sol passes as in a time-lapse, eased in and out.
+      sw.t = Math.min(1, sw.t + dt / sw.dur);
+      this.simTime = sw.from + sw.span * sw.t * sw.t * (3 - 2 * sw.t);
+      if (sw.t >= 1) this.sweep = null;
+    } else this.simTime += dt * 1000 * scale;
+    if (this.baker) this.baker.pace = sw ? 8 : 1;
     const m = this.terrain.meta;
     const s = marsSun(this.simTime, m.centerLat, m.centerLon);
     const dir = new THREE.Vector3();
@@ -1839,11 +1847,13 @@ export class Game {
     this.terrainR.setSun(this.sunDir);
     this.baker?.setSun(this.sunDir, jump);
     if (jump) this.baker?.bakeAll();
-    else if (this.governor.relief < 2 || (this.idleTick++ & 1)) this.baker?.update();
+    else if (this.governor.relief < 2 || (this.idleTick++ & 1)) this.baker?.update(this.governor.relief < 2 ? dt : dt * 2);
     // The sky light (reflection environment) follows the Sun: dusk darkens it, night ends
     // it. Rebuilt in updateEnvironment, once the sky's brightness is set for this Sun (built
     // here it kept the previous - daytime - sky: rover and far slopes glowing at night).
-    if (jump || this.envSun.angleTo(this.sunDir) > 0.04) {
+    // With a low Sun the sky changes quickly: smaller steps then, too small to be seen.
+    const step = sw ? 0.08 : Math.abs(this.sunDir.y) < 0.3 ? 0.015 : 0.03;
+    if (jump || this.envSun.angleTo(this.sunDir) > step) {
       this.envSun.copy(this.sunDir);
       this.envDirty = true;
     }
@@ -1904,20 +1914,35 @@ export class Game {
     this.sunTrackAge = 0;
   }
 
+  /** The sol being run forward to a chosen hour (sweepTo); null when the clock just goes on. */
+  private sweep: { from: number; span: number; t: number; dur: number } | null = null;
+
+  /** Mars: run the sol forward to the next time it is h hours, in several seconds of time-lapse. */
+  sweepTo(h: number): void {
+    const to = this.nextLtst(h);
+    if (to === null) return;
+    const span = to - this.simTime;
+    this.sweep = { from: this.simTime, span, t: 0, dur: 4 + 0.7 * (span / 3.7e6) };
+  }
+
   /** Mars: jump the clock forward to the next time the local solar time is h (hours). */
   setMarsLtst(h: number): void {
-    if (!this.marsSky) return;
+    const to = this.nextLtst(h);
+    if (to === null) return;
+    this.simTime = to;
+    this.updateClock(0, true);
+  }
+
+  private nextLtst(h: number): number | null {
+    if (!this.marsSky) return null;
     const m = this.terrain.meta;
     const SOL = 88775244;
     for (let k = 1; k <= 740; k++) {
       const t = this.simTime + (k * SOL) / 720;
       const l = marsSun(t, m.centerLat, m.centerLon).ltst;
-      if (Math.abs(((l - h + 36) % 24) - 12) < 0.05) {
-        this.simTime = t;
-        this.updateClock(0, true);
-        return;
-      }
+      if (Math.abs(((l - h + 36) % 24) - 12) < 0.05) return t;
     }
+    return null;
   }
 
   /** Local true solar time at the site on Mars (h). */
@@ -2031,11 +2056,9 @@ export class Game {
     this.renderer.toneMappingExposure += (target * filt - this.renderer.toneMappingExposure) * (dt > 0 ? 1 - Math.exp(-dt * (filt < 1 ? 6 : 0.8)) : 1);
     w.setLighting(this.sun.color.clone().multiplyScalar(this.sun.intensity * 0.12), skyL.clone().multiplyScalar(0.35), fogC, fog.density);
     // Reflections follow the sky only when it changes a lot (PMREM is not free).
-    if (Math.abs(w.tau - this.envTau) > 0.4) {
+    if (Math.abs(w.tau - this.envTau) > 0.15) {
       this.envTau = w.tau;
-      const old = this.scene.environment;
-      this.scene.environment = this.buildEnvironment();
-      old?.dispose();
+      this.envDirty = true; // with its reference brightness, next frame
     }
     // Rover: sunlight on the panels, dust settling (storms) and devils sweeping it off.
     const r = this.rover;

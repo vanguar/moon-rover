@@ -11,10 +11,16 @@ import type { TerrainData } from '../terrain/TerrainData';
  * (≈ 0.9 cm per metre of distance to the occluder).
  *
  * The work is split into horizontal bands rendered over several frames; a new pass
- * starts whenever the Sun has moved more than 0.2° (24 s at ×60 time).
+ * starts whenever the Sun has moved more than 0.2° (24 s at ×60 time). The mask has two
+ * channels: one is shown while the other is drawn, then the shaders fade from one to the
+ * other (`shadowMix`), so the shadows glide and never jump or arrive as a moving seam.
  */
 // A pass is split into many thin bands, one per frame (~0.3 ms each on an iGPU).
 const BANDS = 256;
+/** What the shaders show of the masks: 0 the red channel, 1 the green one (shared uniform). */
+export const shadowMix = { value: 0 };
+/** Seconds of the fade between two passes. */
+const FADE = 2;
 
 const VERT = /* glsl */ `
 varying vec2 vUv;
@@ -96,7 +102,7 @@ void main() {
     ds = max(step0, d * 0.025 * jitK) * (near ? 1.0 : max(1.0, uFarTexel / step0 * 0.5));
     if (near) ds = min(ds, 24.0);
   }
-  gl_FragColor = vec4(lit, lit, lit, 1.0);
+  gl_FragColor = vec4(lit);
 }`;
 
 export class ShadowBaker {
@@ -110,8 +116,11 @@ export class ShadowBaker {
   private baked = new THREE.Vector3(0, -1, 0);
   private nearTex: THREE.DataTexture;
   private farTex: THREE.DataTexture | null = null;
-  /** Called when a full pass is complete (the masks are consistent with the Sun). */
-  onComplete?: () => void;
+  private shown = 0;
+  private fading = false;
+  private fadeT = 0;
+  /** Speed-up of the passes and fades while the sol is being run forward (Game.sweepTo). */
+  pace = 1;
 
   constructor(private renderer: THREE.WebGLRenderer, terrain: TerrainData, mobile: boolean, hiRes = false) {
     // Window heights at half resolution (4 m), max-pooled so thin ridges still cast shadows.
@@ -143,7 +152,7 @@ export class ShadowBaker {
       this.farTex.minFilter = this.farTex.magFilter = THREE.NearestFilter;
       this.farTex.needsUpdate = true;
     }
-    const opts = { type: THREE.UnsignedByteType, format: THREE.RedFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter } as const;
+    const opts = { type: THREE.UnsignedByteType, format: THREE.RGFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter } as const;
     // Output mask: 2 m per texel on desktop (4 m on phones); bicubic sampling in the terrain shader.
     const size = mobile ? 1024 : hiRes ? 4096 : 2048;
     this.near = new THREE.WebGLRenderTarget(size, size, opts);
@@ -170,28 +179,52 @@ export class ShadowBaker {
       depthTest: false,
       depthWrite: false,
     });
-    this.scene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat));
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.mat);
+    // Only the hidden channel is written.
+    const gl = renderer.getContext();
+    quad.onBeforeRender = () => gl.colorMask(this.shown === 1, this.shown === 0, false, false);
+    quad.onAfterRender = () => gl.colorMask(true, true, true, true);
+    this.scene.add(quad);
+    shadowMix.value = 0;
   }
 
   /** Request shadows for a new Sun direction (ignored for tiny moves). */
   setSun(dir: THREE.Vector3, force = false): void {
     if (!force && dir.angleTo(this.baked) < 3.5e-3 && this.band >= BANDS) return;
-    if (!force && this.band < BANDS) return; // finish the pass in progress first
+    if (!force && (this.band < BANDS || this.fading)) return; // finish the pass in progress first
+    if (this.fading) this.show();
     this.pending.copy(dir);
     this.band = 0;
   }
 
   /** Render the whole mask now (startup, time jumps). */
   bakeAll(): void {
-    while (this.band < BANDS) this.update(BANDS);
+    while (this.band < BANDS) this.update(0, BANDS);
+    this.show();
   }
 
-  /** Advance the current pass by `n` bands (one per frame keeps it under ~1 ms). */
-  update(n = 1): void {
+  /** End of a fade: the new channel alone is seen, the other is free. */
+  private show(): void {
+    if (!this.fading) return;
+    this.fading = false;
+    this.shown = 1 - this.shown;
+    shadowMix.value = this.shown;
+  }
+
+  /** Advance the current pass by `n` bands (two per frame keep it under ~1 ms), or the fade. */
+  update(dt: number, n = 2 * this.pace): void {
+    if (this.fading) {
+      this.fadeT += (dt * this.pace) / FADE;
+      const k = Math.min(1, this.fadeT);
+      shadowMix.value = this.shown ? 1 - k : k;
+      if (k >= 1) this.show();
+      return;
+    }
     if (this.band >= BANDS) return;
     n = Math.min(n, BANDS - this.band);
     const r = this.renderer;
-    const prevRt = r.getRenderTarget();
+    const prevRt = r.getRenderTarget(), clear = r.autoClear;
+    r.autoClear = false; // it would wipe the channel on show
     this.mat.uniforms.uSun.value.copy(this.pending);
     for (const [rt, farPass] of [[this.near, 0], [this.far, 1]] as const) {
       if (!rt) continue;
@@ -205,10 +238,12 @@ export class ShadowBaker {
       r.render(this.scene, this.cam);
     }
     r.setRenderTarget(prevRt);
+    r.autoClear = clear;
     this.band += n;
     if (this.band >= BANDS) {
       this.baked.copy(this.pending);
-      this.onComplete?.();
+      this.fading = true;
+      this.fadeT = 0;
     }
   }
 
