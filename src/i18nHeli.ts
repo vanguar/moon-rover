@@ -1,0 +1,111 @@
+/**
+ * Strings of Ingenuity's control panel (#heli-pad) and of its messages. `<key>_touch` is what a phone or a tablet
+ * shows (src/i18n.ts): there everything is named by its button on the screen, never by a key.
+ */
+type Dict = Record<string, string>;
+
+const ru: Dict = {
+  hpUp: 'ВВЕРХ', hpDown: 'ВНИЗ', hpFwd: 'Вперёд', hpBack: 'Назад', hpLeft: 'Влево', hpRight: 'Вправо',
+  hpTakeoff: 'Взлёт', hpLand: 'Посадка', hpAuto: 'Автооблёт', hpReset: 'На площадку', hpRover: 'К роверу',
+  hpFold: 'Свернуть / развернуть',
+  heliLanding: 'Автоматическая посадка',
+  heliReset: 'Ingenuity на площадке, батарея заряжена от ровера',
+  heliNeedSun: 'Батарея на резерве. Подождите на солнце или нажмите R («На площадку»): там вертолёт зарядится от ровера',
+  heliNeedSun_touch: 'Батарея на резерве. Подождите на солнце или нажмите кнопку «На площадку»: там вертолёт зарядится от ровера',
+  heliCrash: 'Жёсткая посадка! R - вернуть на площадку',
+  heliCrash_touch: 'Жёсткая посадка! Нажмите кнопку «На площадку»',
+  heliWall: 'Удар о скалу! Лопасти сломаны, Ingenuity падает. R - вернуть на площадку',
+  heliWall_touch: 'Удар о скалу! Лопасти сломаны, Ingenuity падает. Нажмите кнопку «На площадку»',
+  heliDone_touch: 'Облёт завершён. Повторить - кнопка «Автооблёт»',
+  heliHover_touch: 'Висение 3 м. Управляйте джойстиком и кнопками «Вверх» и «Вниз»',
+  heliOut_touch: 'Ingenuity на грунте. Взлёт - кнопка «Взлёт» или «Вверх»',
+  briefKeysHeli: 'Любая команда на земле - взлёт и висение на 3 м.\nW/S - вперёд/назад · A/D - поворот · Space - вверх · Shift - вниз\nL - взлёт/посадка · T - автоматический облёт · R - на площадку с зарядкой · E - к роверу · C - камера\nВсё это есть и кнопками на пульте внизу слева.',
+  briefKeysHeli_touch: 'Джойстик слева: вперёд, назад и поворот. Справа кнопки «Вверх» и «Вниз».\nКнопки внизу: «Взлёт» и «Посадка», «Автооблёт», «На площадку» (вернуть и зарядить), «К роверу».\nПанель с приборами вверху сворачивается касанием.',
+  h_hover_touch: 'Взлёт: нажмите кнопку «Взлёт» и дождитесь висения на 3 м',
+  h_out_touch: 'Отлетите от площадки дальше 30 м (джойстик вверх - вперёд, в стороны - поворот)',
+  h_land_touch: 'Вернитесь и сядьте на площадку (кнопка «Посадка» или «Вниз»)',
+  h_auto_touch: 'Запустите облёт кнопкой «Автооблёт» и дождитесь посадки',
+  h_out_hint_touch: 'Джойстик вверх - вперёд, в стороны - поворот. Высота - кнопки «Вверх» и «Вниз».',
+  h_land_hint_touch: 'Кнопка «Посадка» сажает там, где вертолёт висит; «На площадку» возвращает его сразу.',
+  h_auto_hint_touch: 'Ingenuity сам выполнит облёт по маршруту и сядет.',
+  h_hover_hint_touch: 'Вертолёт держит высоту сам, пока вы не нажмёте «Вверх» или «Вниз».',
+  p_heli_touch: 'Теперь заглянем внутрь: кнопка с человечком - Perseverance выпустит Ingenuity',
+  p_heli_hint_touch: 'Ехать никуда не нужно - нажмите кнопку с человечком там, где стоите. Стрелка показывает воронку, куда полетит вертолёт.',
+  'mission-pavonis_done_hint_touch': 'Нажмите кнопку с человечком, чтобы выпустить Ingenuity и спуститься в пещеру.',
+  ph_down_hint_touch: 'Зависните прямо над отверстием (стрелка почти исчезнет) и держите «Вниз» - спускайтесь медленно. Внутри темно: глазам нужно несколько секунд.',
+  ph_photo_hint_touch: 'Под вами осыпь. Проведите по экрану, чтобы навести камеру на неё, и нажмите кнопку фото. Выход только через отверстие.',
+  'mission-pavonisHeli_done_hint_touch': 'Можно облететь пещеру. Чтобы вернуться: поднимитесь через отверстие, посадите Ingenuity и нажмите «К роверу».',
+};
+
+const uk: Dict = {
+  hpUp: 'ВГОРУ', hpDown: 'ВНИЗ', hpFwd: 'Вперед', hpBack: 'Назад', hpLeft: 'Ліворуч', hpRight: 'Праворуч',
+  hpTakeoff: 'Зліт', hpLand: 'Посадка', hpAuto: 'Автообліт', hpReset: 'На майданчик', hpRover: 'До ровера',
+  hpFold: 'Згорнути / розгорнути',
+  heliLanding: 'Автоматична посадка',
+  heliReset: 'Ingenuity на майданчику, батарею заряджено від ровера',
+  heliNeedSun: 'Батарея на резерві. Зачекайте на сонці або натисніть R («На майданчик»): там гелікоптер зарядиться від ровера',
+  heliNeedSun_touch: 'Батарея на резерві. Зачекайте на сонці або натисніть кнопку «На майданчик»: там гелікоптер зарядиться від ровера',
+  heliCrash: 'Жорстка посадка! R - повернути на майданчик',
+  heliCrash_touch: 'Жорстка посадка! Натисніть кнопку «На майданчик»',
+  heliWall: 'Удар об скелю! Лопаті зламано, Ingenuity падає. R - повернути на майданчик',
+  heliWall_touch: 'Удар об скелю! Лопаті зламано, Ingenuity падає. Натисніть кнопку «На майданчик»',
+  heliDone_touch: 'Обліт завершено. Повторити - кнопка «Автообліт»',
+  heliHover_touch: 'Висіння 3 м. Керуйте джойстиком і кнопками «Вгору» та «Вниз»',
+  heliOut_touch: 'Ingenuity на ґрунті. Зліт - кнопка «Зліт» або «Вгору»',
+  briefKeysHeli: 'Будь-яка команда на землі - зліт і висіння на 3 м.\nW/S - вперед/назад · A/D - поворот · Space - вгору · Shift - вниз\nL - зліт/посадка · T - автоматичний обліт · R - на майданчик із зарядкою · E - до ровера · C - камера\nУсе це є й кнопками на пульті внизу ліворуч.',
+  briefKeysHeli_touch: 'Джойстик ліворуч: вперед, назад і поворот. Праворуч кнопки «Вгору» та «Вниз».\nКнопки внизу: «Зліт» і «Посадка», «Автообліт», «На майданчик» (повернути й зарядити), «До ровера».\nПанель із приладами вгорі згортається дотиком.',
+  h_hover_touch: 'Зліт: натисніть кнопку «Зліт» і дочекайтеся висіння на 3 м',
+  h_out_touch: 'Відлетіть від майданчика далі 30 м (джойстик угору - вперед, у боки - поворот)',
+  h_land_touch: 'Поверніться й сядьте на майданчик (кнопка «Посадка» або «Вниз»)',
+  h_auto_touch: 'Запустіть обліт кнопкою «Автообліт» і дочекайтеся посадки',
+  h_out_hint_touch: 'Джойстик угору - вперед, у боки - поворот. Висота - кнопки «Вгору» та «Вниз».',
+  h_land_hint_touch: 'Кнопка «Посадка» саджає там, де гелікоптер висить; «На майданчик» повертає його одразу.',
+  h_auto_hint_touch: 'Ingenuity сам виконає обліт і сяде.',
+  h_hover_hint_touch: 'Гелікоптер тримає висоту сам, доки ви не натиснете «Вгору» або «Вниз».',
+  p_heli_touch: 'Тепер зазирнемо всередину: кнопка з чоловічком - Perseverance випустить Ingenuity',
+  p_heli_hint_touch: 'Їхати нікуди не треба - натисніть кнопку з чоловічком там, де стоїте. Стрілка показує вирву, куди полетить гелікоптер.',
+  'mission-pavonis_done_hint_touch': 'Натисніть кнопку з чоловічком, щоб випустити Ingenuity й спуститися в печеру.',
+  ph_down_hint_touch: 'Зависніть просто над отвором і тримайте «Вниз» - спускайтеся повільно. Усередині темно: очам потрібно кілька секунд.',
+  ph_photo_hint_touch: 'Під вами осип. Проведіть по екрану, щоб навести на нього камеру, і натисніть кнопку фото. Вихід лише крізь отвір.',
+  'mission-pavonisHeli_done_hint_touch': 'Щоб повернутися: підніміться крізь отвір, посадіть Ingenuity й натисніть «До ровера».',
+};
+
+const en: Dict = {
+  hpUp: 'UP', hpDown: 'DOWN', hpFwd: 'Forward', hpBack: 'Back', hpLeft: 'Left', hpRight: 'Right',
+  hpTakeoff: 'Take off', hpLand: 'Land', hpAuto: 'Auto loop', hpReset: 'To the pad', hpRover: 'To the rover',
+  hpFold: 'Fold / unfold',
+  heliLanding: 'Automatic landing',
+  heliReset: 'Ingenuity is on the pad, charged from the rover',
+  heliNeedSun: 'Battery at reserve. Wait in the Sun or press R (To the pad): the rover charges it there',
+  heliNeedSun_touch: 'Battery at reserve. Wait in the Sun or tap "To the pad": the rover charges it there',
+  heliCrash: 'Hard landing! R - back to the pad',
+  heliCrash_touch: 'Hard landing! Tap "To the pad"',
+  heliWall: 'Hit the rock! The blades broke, Ingenuity falls. R - back to the pad',
+  heliWall_touch: 'Hit the rock! The blades broke, Ingenuity falls. Tap "To the pad"',
+  heliDone_touch: 'Loop complete. Fly again with "Auto loop"',
+  heliHover_touch: 'Hovering at 3 m. Fly with the joystick, "Up" and "Down"',
+  heliOut_touch: 'Ingenuity is down. Tap "Take off" or "Up" to fly',
+  briefKeysHeli: 'Any command on the ground - take-off and hover at 3 m.\nW/S - forward/back · A/D - turn · Space - up · Shift - down\nL - take off/land · T - automatic loop · R - to the pad, recharged · E - to the rover · C - camera\nThe panel at the bottom left has buttons for all of it.',
+  briefKeysHeli_touch: 'Left joystick: forward, back and turn. On the right: "Up" and "Down".\nButtons at the bottom: "Take off" and "Land", "Auto loop", "To the pad" (bring back and recharge), "To the rover".\nTap the instruments at the top to fold them.',
+  h_hover_touch: 'Tap "Take off" and wait for the 3 m hover',
+  h_out_touch: 'Fly more than 30 m away from the pad (joystick up - forward, sideways - turn)',
+  h_land_touch: 'Come back and land on the pad ("Land" or "Down")',
+  h_auto_touch: 'Start the loop with "Auto loop" and wait for the landing',
+  h_out_hint_touch: 'Joystick up - forward, sideways - turn. Height - the "Up" and "Down" buttons.',
+  h_land_hint_touch: '"Land" sets it down where it hovers; "To the pad" brings it back at once.',
+  h_auto_hint_touch: 'Ingenuity flies the route by itself and lands.',
+  h_hover_hint_touch: 'The helicopter holds its height until you press "Up" or "Down".',
+  p_heli_touch: 'Now look inside: the figure button - Perseverance sets Ingenuity down',
+  p_heli_hint_touch: 'No need to drive anywhere - tap the figure button where you are. The arrow shows the pit the helicopter will fly into.',
+  'mission-pavonis_done_hint_touch': 'Tap the figure button to set Ingenuity down and descend into the cave.',
+  ph_down_hint_touch: 'Hover right over the opening and hold "Down" - descend slowly. It is dark inside: eyes need a few seconds.',
+  ph_photo_hint_touch: 'The debris pile is below. Swipe to turn the camera to it and tap the photo button. The only way out is the opening.',
+  'mission-pavonisHeli_done_hint_touch': 'To return: climb out through the opening, land Ingenuity and tap "To the rover".',
+};
+
+/** The buttons only: the messages of these languages come from the English ones. */
+const de: Dict = { hpUp: 'AUF', hpDown: 'AB', hpFwd: 'Vor', hpBack: 'Zurück', hpLeft: 'Links', hpRight: 'Rechts', hpTakeoff: 'Start', hpLand: 'Landen', hpAuto: 'Auto loop', hpReset: 'To the pad', hpRover: 'To the rover' };
+const ar: Dict = { hpUp: 'أعلى', hpDown: 'أسفل', hpFwd: 'أمام', hpBack: 'خلف', hpLeft: 'يسار', hpRight: 'يمين', hpTakeoff: 'إقلاع', hpLand: 'هبوط' };
+const zh: Dict = { hpUp: '上升', hpDown: '下降', hpFwd: '前进', hpBack: '后退', hpLeft: '左转', hpRight: '右转', hpTakeoff: '起飞', hpLand: '降落' };
+
+export const HELI_STRINGS: Record<string, Dict> = { ru, uk, en, de, ar, zh };

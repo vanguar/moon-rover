@@ -1,4 +1,5 @@
 import { GAME_STRINGS } from './i18nGame';
+import { HELI_STRINGS } from './i18nHeli';
 import { MISSION_STRINGS } from './i18nMission';
 import { SITE_STRINGS } from './i18nSites';
 import { TELEGRAM_STRINGS } from './i18nTelegram';
@@ -99,6 +100,8 @@ const ru: Dict = {
   bTop: 'Вид сверху (V)',
   bLights: 'Фары (H)',
   bPark: 'Стояночный тормоз (P)',
+  glLost: 'Видеокарта сбросила картинку. Загружаю игру заново, с более простой графикой',
+  glLostAgain: 'Видеокарта снова сбросила картинку. Закройте лишние вкладки и программы и откройте игру ещё раз',
   bReset: 'На колёса (R)',
   bZoomIn: 'Приблизить (+)',
   bZoomOut: 'Отдалить (−)',
@@ -208,6 +211,8 @@ const uk: Dict = {
   bTop: 'Вигляд згори (V)',
   bLights: 'Фари (H)',
   bPark: 'Стоянкове гальмо (P)',
+  glLost: 'Відеокарта скинула картинку. Завантажую гру наново, з простішою графікою',
+  glLostAgain: 'Відеокарта знову скинула картинку. Закрийте зайві вкладки й програми та відкрийте гру ще раз',
   bReset: 'На колеса (R)',
   bZoomIn: 'Наблизити (+)',
   bZoomOut: 'Віддалити (−)',
@@ -324,6 +329,8 @@ const en: Dict = {
   bTop: 'Top view (V)',
   bLights: 'Lights (H)',
   bPark: 'Parking brake (P)',
+  glLost: 'The graphics chip dropped the picture. Loading again with simpler graphics',
+  glLostAgain: 'The graphics chip dropped the picture again. Close other tabs and apps, then open the game again',
   bReset: 'Reset (R)',
   bZoomIn: 'Zoom in (+)',
   bZoomOut: 'Zoom out (−)',
@@ -435,6 +442,8 @@ const de: Dict = {
   bTop: 'Draufsicht (V)',
   bLights: 'Licht (H)',
   bPark: 'Feststellbremse (P)',
+  glLost: 'Der Grafikchip hat das Bild verloren. Neustart mit einfacherer Grafik',
+  glLostAgain: 'Der Grafikchip hat das Bild erneut verloren. Andere Tabs und Apps schließen und das Spiel neu öffnen',
   bReset: 'Auf die Räder (R)',
   bZoomIn: 'Hineinzoomen (+)',
   bZoomOut: 'Herauszoomen (−)',
@@ -530,6 +539,8 @@ const ar: Dict = {
   bTop: 'منظر علوي (V)',
   bLights: 'المصابيح (H)',
   bPark: 'فرامل الوقوف (P)',
+  glLost: 'فقدت بطاقة الرسومات الصورة. تتم إعادة التحميل برسومات أبسط',
+  glLostAgain: 'فقدت بطاقة الرسومات الصورة مجددًا. أغلق علامات التبويب والتطبيقات الأخرى ثم افتح اللعبة من جديد',
   bReset: 'إعادة (R)',
   bZoomIn: 'تكبير (+)',
   bZoomOut: 'تصغير (−)',
@@ -625,6 +636,8 @@ const zh: Dict = {
   bTop: '俯视 (V)',
   bLights: '车灯 (H)',
   bPark: '驻车制动 (P)',
+  glLost: '显卡丢失了画面，正在以更简单的画质重新加载',
+  glLostAgain: '显卡再次丢失画面。请关闭其他标签页和应用，然后重新打开游戏',
   bReset: '扶正 (R)',
   bZoomIn: '放大 (+)',
   bZoomOut: '缩小 (−)',
@@ -640,7 +653,7 @@ const zh: Dict = {
 };
 
 const DICTS: Record<Lang, Dict> = { ru, uk, en, de, ar, zh };
-for (const l of Object.keys(DICTS) as Lang[]) Object.assign(DICTS[l], WORLD_STRINGS[l], GAME_STRINGS[l] ?? {}, MISSION_STRINGS[l] ?? {}, SITE_STRINGS[l] ?? {}, TELEGRAM_STRINGS[l], VENUS_STRINGS[l]);
+for (const l of Object.keys(DICTS) as Lang[]) Object.assign(DICTS[l], WORLD_STRINGS[l], GAME_STRINGS[l] ?? {}, MISSION_STRINGS[l] ?? {}, SITE_STRINGS[l] ?? {}, TELEGRAM_STRINGS[l], VENUS_STRINGS[l], HELI_STRINGS[l] ?? {});
 let current: Lang = 'ru';
 /**
  * Variants, most specific first: keys `<key>_<site>` override `<key>` at that landing
@@ -664,6 +677,10 @@ export function detectLang(code?: string): Lang {
 }
 
 export function t(key: string): string {
+  if (touch) {
+    const v = DICTS[current][`${key}_touch`] ?? (DICTS[current][key] === undefined ? DICTS.en[`${key}_touch`] : undefined);
+    if (v !== undefined) return v;
+  }
   for (const variant of variants) {
     const v = DICTS[current][key + variant] ?? DICTS.en[key + variant];
     if (v !== undefined) return touch ? forTouch(v, key) : v;

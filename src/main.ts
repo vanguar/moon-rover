@@ -2,7 +2,7 @@ import { installStableShadows } from './render/shadowFilter';
 import * as THREE from 'three';
 import './style.css';
 import './ui/garage.css';
-import { autoQuality, isMobile, loadSettings, makeQuality, saveSettings, type QualityLevel } from './config';
+import { autoQuality, isMobile, LEVEL_ORDER, loadSettings, makeQuality, saveAutoQuality, saveSettings, type QualityLevel } from './config';
 import { Game } from './Game';
 import type { WeatherMode } from './fx/MarsWeather';
 import { detectLang, lang, LANGS, setLang, setTouch, setVariant, t, type Lang } from './i18n';
@@ -120,7 +120,7 @@ if (isMobile) document.body.classList.add('mobile');
 if (inTelegram) document.body.classList.add('tg');
 const telegram = loadTelegram().then((wa) => {
   if (wa) setupWebApp(wa);
-  // Our planetarium AstroPoint (a line under the menu): in Telegram its bot, else its website.
+  // Our planetarium AstroPoint (a line under the menu) lives in Telegram: from inside it, without a browser in between.
   if (wa)
     $<HTMLAnchorElement>('#sky-promo').addEventListener('click', (e) => {
       e.preventDefault();
@@ -339,6 +339,7 @@ async function boot(): Promise<void> {
   void groundPhoto?.then((tex) => tex && game.setGroundPhoto(tex));
   void panorama?.then((tex) => tex && game.setPanorama(tex));
   void milkyWay?.then((tex) => tex && game.setMilkyWay(tex));
+  game.renderer.domElement.addEventListener('webglcontextlost', () => pictureLost(game));
   (window as unknown as { game: Game; ROVERS_: unknown }).game = game;
   (window as unknown as { ROVERS_: unknown }).ROVERS_ = ROVERS;
   mark('game');
@@ -381,6 +382,45 @@ async function boot(): Promise<void> {
       /* storage unavailable */
     }
   }
+}
+
+/**
+ * The browser took the graphics away (Safari on an iPhone, an iPad or a Mac short of memory, a driver that failed):
+ * the instruments go on over a black picture, and what was computed on the GPU is gone. Load again, a level lower;
+ * the mission's progress is saved. In the background it is no sign of a weak device: the same level, once back.
+ */
+function pictureLost(game: Game): void {
+  if (reloaded) return;
+  const say = (key: string) => {
+    $('#switch-text').textContent = t(key);
+    document.body.classList.add('switching');
+  };
+  if (document.hidden) {
+    document.addEventListener('visibilitychange', () => location.reload(), { once: true });
+    return;
+  }
+  game.setPaused(true);
+  let times = 0;
+  try {
+    const last = JSON.parse(sessionStorage.getItem('gl-lost') ?? '{}') as { n?: number; at?: number };
+    times = Date.now() - (last.at ?? 0) < 180_000 ? (last.n ?? 0) : 0;
+    sessionStorage.setItem('gl-lost', JSON.stringify({ n: times + 1, at: Date.now() }));
+  } catch {
+    times = 9; // cannot count: no endless reloading
+  }
+  const lower = LEVEL_ORDER[Math.max(0, LEVEL_ORDER.indexOf(game.quality.level) - 1)];
+  if (settings.quality === 'auto') saveAutoQuality(lower, false, game.quality.level);
+  else {
+    settings.quality = lower;
+    saveSettings(settings);
+  }
+  if (times >= 3) {
+    say('glLostAgain');
+    $('#switching').classList.add('stopped');
+    return;
+  }
+  say('glLost');
+  setTimeout(() => location.reload(), 2500);
 }
 
 /** Background downloads of the other sites; stopped when a switch starts its own. */
@@ -615,6 +655,40 @@ function setupMenu(game: Game): void {
       game.input.emit(b.dataset.act as Action);
     });
   });
+  // Ingenuity's panel: the same actions, and buttons held like the keys they show.
+  const heliPad = $('#heli-pad');
+  heliPad.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+    const key = b.dataset.key;
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!key) {
+        game.input.emit(b.dataset.act as Action);
+        return;
+      }
+      b.setPointerCapture(e.pointerId);
+      b.classList.add('on');
+      game.input.hold(key, true);
+    });
+    if (!key) return;
+    for (const end of ['pointerup', 'pointercancel', 'lostpointercapture'])
+      b.addEventListener(end, () => {
+        b.classList.remove('on');
+        game.input.hold(key, false);
+      });
+  });
+  // The instruments fold to one line: on a phone from the start (they would cover the view), the choice is remembered.
+  const dock = $('#heli-dock');
+  const foldDock = (on: boolean) => {
+    dock.classList.toggle('folded', on);
+    document.body.classList.toggle('heli-open', !on);
+  };
+  $('#heli-hud').addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    if (!isMobile && !(e.target as HTMLElement).closest('.hfold') && !dock.classList.contains('folded')) return;
+    foldDock(!dock.classList.contains('folded'));
+    remember('ui-heli-folded', dock.classList.contains('folded'));
+  });
   game.onAutoDrive = () => requestAnimationFrame(syncToolbar);
   function syncToolbar(): void {
     $('#tb-drive').classList.toggle('on', game.autoDrive);
@@ -728,6 +802,7 @@ function setupMenu(game: Game): void {
     remember('ui-toolbar-folded', on);
   };
   toolbar.classList.toggle('folded', isMobile && recall('ui-toolbar-folded', true));
+  foldDock(recall('ui-heli-folded', isMobile));
   moreBtn.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -755,6 +830,7 @@ function setupMenu(game: Game): void {
   const showGameUi = (on: boolean) => {
     $('#mission').classList.toggle('hidden', !on);
     $('#navarrow').classList.toggle('hidden', !on);
+    dock.classList.toggle('hidden', !on);
     hud.classList.toggle('hidden', !on);
     toolbar.classList.toggle('hidden', !on);
     touch.classList.toggle('hidden', !on || !isMobile);

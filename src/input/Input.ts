@@ -1,6 +1,6 @@
 import type { DriveInput } from '../rover/Rover';
 
-export type Action = 'camera' | 'top' | 'reset' | 'lights' | 'pause' | 'park' | 'hud' | 'zoomin' | 'zoomout' | 'const' | 'weather' | 'auto' | 'brush' | 'photo' | 'mission' | 'drive' | 'eva' | 'daytime' | 'labels';
+export type Action = 'camera' | 'top' | 'reset' | 'lights' | 'pause' | 'park' | 'hud' | 'zoomin' | 'zoomout' | 'const' | 'weather' | 'auto' | 'brush' | 'photo' | 'mission' | 'drive' | 'eva' | 'daytime' | 'labels' | 'land';
 
 /** Connected gamepads; none where the page's frame may not read them (it throws there). */
 function gamepads(): (Gamepad | null)[] {
@@ -20,7 +20,7 @@ export class Input {
   tiltEnabled = false;
   /** Helicopter: vertical command −1 (descend) .. 1 (climb). */
   lift = 0;
-  /** Helicopter mode: the joystick's vertical axis is the collective, not the throttle. */
+  /** Helicopter mode: the joystick flies forward, back and turns; the two pedals are up and down. */
   heliMode = false;
   lastDevice: 'keyboard' | 'gamepad' | 'touch' = 'keyboard';
 
@@ -59,6 +59,12 @@ export class Input {
 
   emit(a: Action): void {
     for (const l of this.listeners) l(a);
+  }
+
+  /** A button of a panel on the screen, held like the key it shows. */
+  hold(code: string, on: boolean): void {
+    if (on) this.keys.add(code);
+    else this.keys.delete(code);
   }
 
   /** Bind the on-screen touch controls. */
@@ -194,9 +200,9 @@ export class Input {
     // Touch.
     const t = this.touch;
     if (this.heliMode) {
-      throttle = Math.max(throttle, t.gas);
-      brake = Math.max(brake, t.brake);
-      if (t.joyY !== 0) lift = t.joyY;
+      throttle = Math.max(throttle, t.joyY);
+      brake = Math.max(brake, -t.joyY);
+      if (t.gas || t.brake) lift = t.gas - t.brake;
     } else {
       throttle = Math.max(throttle, t.gas, Math.max(0, t.joyY));
       brake = Math.max(brake, t.brake, Math.max(0, -t.joyY));

@@ -185,6 +185,8 @@ body.switching #switching {
 #switching .bar { width: min(420px, 80vw); }
 #switch-pct { font: 700 18px var(--mono); margin-top: -6px; }
 .wait { font-size: 14px; color: var(--accent); margin-top: 8px; }
+#switching.stopped > :not(#switch-text) { display: none; }
+#switch-text { max-width: 30em; padding: 0 16px; text-align: center; }
 #switching .wait { font-size: 15px; margin-top: 0; text-align: center; padding: 0 16px; }
 #switching .spin { width: 56px; height: 56px; border-radius: 50%; border: 5px solid rgba(255, 255, 255, 0.15); border-top-color: var(--cyan); animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -354,21 +356,81 @@ kbd { min-width: 27px; height: 27px; font-size: 13px; }
   button.ghost { font-size: 14px; padding: 11px 14px; }
 }
 
-/* ===== Ingenuity telemetry ===== */
+/* ===== Ingenuity: instruments and control panel (on foot the first box shows the astronaut) ===== */
+#heli-dock {
+  position: fixed; left: calc(16px + var(--safe-l)); bottom: calc(16px + var(--safe-b)); z-index: 6; width: min(700px, calc(100vw - 120px));
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; pointer-events: none;
+}
 #heli-hud {
-  position: fixed; left: 16px; bottom: 16px; z-index: 6; max-width: min(560px, calc(100vw - 120px));
-  padding: 10px 14px; border-radius: 12px; background: rgba(12, 10, 8, 0.72); color: #f3e6d8;
-  font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; backdrop-filter: blur(6px);
-  border: 1px solid rgba(255, 170, 100, 0.25); pointer-events: none;
+  position: relative; padding: 10px 40px 10px 14px; border-radius: 12px; background: rgba(12, 10, 8, 0.72); color: #f3e6d8; max-width: min(560px, 100%);
+  font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 170, 100, 0.25); pointer-events: auto; cursor: pointer;
 }
 #heli-hud b { color: #ffc46b; font-weight: 600; }
 #heli-hud .hs { margin-top: 4px; color: #ffd9a0; }
 #heli-hud .hk { margin-top: 4px; opacity: 0.6; font-size: 11px; }
+#heli-hud .hfold {
+  position: absolute; top: 0; right: 0; width: 38px; height: 38px;
+  background: no-repeat center/16px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='%23ffc46b' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+#heli-dock.folded .hfold { transform: rotate(180deg); }
+/* On foot the rover's instruments stay (battery, map): the EVA panel sits above them and does not fold. */
+body.eva #heli-dock { bottom: 200px; }
+body.eva #heli-hud { pointer-events: none; padding-right: 14px; }
+body.eva .hfold { display: none; }
 body.mobile #heli-hud .hk { display: none; }
+#heli-pad { display: grid; gap: 6px; }
+.hp-fly, .hp-acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.hp {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 4px 11px; border-radius: 10px; cursor: pointer;
+  background: rgba(12, 10, 8, 0.72); border: 1px solid rgba(255, 170, 100, 0.3); color: #f3e6d8; font: 600 13px system-ui, sans-serif;
+  pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent;
+}
+.hp:hover { border-color: rgba(255, 196, 107, 0.8); }
+.hp:active, .hp.on { background: rgba(255, 196, 107, 0.85); color: #16100a; }
+.hp.main { background: rgba(255, 196, 107, 0.9); color: #16100a; border-color: #ffc46b; }
+#heli-dock.folded #heli-pad { display: none; }
 body.heli #hud { display: none; }
-/* On foot the rover's instruments stay (battery, map): the EVA panel sits above them. */
-body.eva #heli-hud { bottom: 200px; }
-body.mobile.eva #heli-hud { bottom: auto; top: 64px; }
+/* The rover's own switches do nothing in flight. */
+body.heli #tb-lights, body.heli #tb-park { display: none; }
+/* What the open panel has is not repeated in the toolbar. */
+body.heli.heli-open #tb-eva, body.heli.heli-open #toolbar .tb[data-act='reset'], body.heli.heli-open #toolbar .tb[data-act='auto'] { display: none; }
+@media (max-height: 800px) {
+  body:not(.mobile) #toolbar { gap: 5px; }
+  body:not(.mobile) .tb { width: 44px; height: 44px; border-radius: 12px; }
+}
+body:not(.driving) #rover-mark { display: none !important; }
+.pedal .fly { display: none; }
+
+/* Phones: the instruments are a strip at the top left (one line, a tap opens the rest), the buttons stand between the
+   joystick and Up / Down, whatever the strip does. */
+body.mobile #heli-dock { display: contents; }
+body.mobile #heli-dock.hidden { display: none !important; }
+body.mobile #heli-hud {
+  position: fixed; left: calc(8px + var(--safe-l)); top: calc(6px + var(--safe-t)); z-index: 6; max-width: 46vw;
+  font-size: 11px; line-height: 1.5; padding: 5px 34px 5px 10px; border-radius: 10px;
+}
+body.mobile #heli-hud .hfold { width: 34px; height: 100%; max-height: 34px; transform: rotate(180deg); }
+body.mobile #heli-dock.folded .hfold { transform: none; }
+body.mobile.eva #heli-hud { top: calc(64px + var(--safe-t)); padding-right: 10px; }
+body.mobile .hp-fly, body.mobile .hp kbd { display: none; }
+body.mobile #heli-pad, body.mobile #heli-dock.folded #heli-pad {
+  display: block; position: fixed; z-index: 6; bottom: calc(12px + var(--safe-b));
+  left: calc(182px + var(--safe-l)); right: calc(188px + var(--safe-r)); pointer-events: none;
+}
+body.mobile #heli-pad.hidden { display: none !important; }
+body.mobile .hp-acts { justify-content: center; }
+body.mobile .hp { min-height: 42px; padding: 4px 12px; font-size: 12.5px; }
+body.mobile.heli .pedal span { display: none; }
+body.mobile.heli .pedal .fly { display: grid; justify-items: center; gap: 6px; }
+.pedal .fly i { font: 26px/1 system-ui; }
+.pedal .fly b { font: 800 12px system-ui; }
+body.mobile.heli #gas, body.mobile.heli #brake { height: 122px; border-color: rgba(255, 196, 107, 0.6); opacity: 0.85; }
+body.mobile.heli #tb-eva, body.mobile.heli #toolbar .tb[data-act='reset'], body.mobile.heli #toolbar .tb[data-act='auto'] { display: none; }
+body.mobile.heli #mission { top: calc(var(--safe-t) + 42px); }
+body.mobile.heli.heli-open #mission { top: calc(var(--safe-t) + 124px); }
+body.mobile.heli #navarrow { bottom: 100px; }
+@media (max-height: 400px) { body.mobile.heli.heli-open #mission .mhint { display: none; } }
 .tb.heli-only { display: none; }
 body.heli .tb.heli-only { display: grid; }
 
@@ -438,7 +500,6 @@ body.mobile #brief p, body.mobile #brief ol { font-size: 13px; }
 .jrow:not(.on) img { visibility: hidden; }
 .jrow span { display: grid; }
 .jrow small { opacity: 0.6; }
-body.heli #mission { top: auto; bottom: 150px; }
 
 /* ===== Navigator chevron (lies on the ground ahead, points to the mission target) ===== */
 #navarrow {

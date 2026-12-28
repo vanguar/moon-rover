@@ -73,7 +73,8 @@ const PRESETS: Record<QualityLevel, Omit<QualitySettings, 'level' | 'pixelRatio'
 export const isMobile: boolean = (() => {
   const ua = navigator.userAgent;
   const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 1;
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (touch && Math.min(screen.width, screen.height) < 900);
+  // (Safari on an iPad calls itself a Mac; no Mac has a touch screen.)
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) || (touch && Math.min(screen.width, screen.height) < 900);
 })();
 
 export const LEVEL_ORDER: QualityLevel[] = ['min', 'low', 'medium', 'high', 'ultra'];
