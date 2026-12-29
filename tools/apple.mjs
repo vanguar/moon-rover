@@ -88,8 +88,8 @@ function prepare(q) {
   const log = (window.__log = []);
   const err = console.error;
   console.error = (...a) => { log.push(a.map(String).join(' ').slice(0, 1200)); err(...a); };
-  addEventListener('error', (e) => log.push(`page: ${e.message}`));
-  addEventListener('unhandledrejection', (e) => log.push(`page: ${e.reason}`));
+  addEventListener('error', (e) => log.push(`page: ${e.message} ${e.error?.stack ?? ''}`));
+  addEventListener('unhandledrejection', (e) => log.push(`page: ${e.reason} ${e.reason?.stack ?? ''}`));
   addEventListener('webglcontextlost', () => log.push('WebGL context lost'), true);
 }
 
@@ -151,7 +151,7 @@ const first = async () => {
     let n = 0;
     for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 24) n++;
     v.lit = Math.round((n / 14400) * 100);
-  } catch (e) { v.lit = String(e); }
+  } catch (e) { v.lit = `${e} ${e.stack}`; }
   v.log = window.__log;
   return v;
 };
