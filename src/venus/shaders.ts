@@ -174,7 +174,7 @@ vec3 lampLight(vec3 p, vec3 n) {
   vec3 d = p - uLamp.xyz;
   float q = dot(d, d) + 0.05, l = sqrt(q), c = dot(d, uLampDir) / l;
   float beam = 0.35 * smoothstep(0.35, 0.8, c) + 0.65 * smoothstep(0.78, 0.97, c);
-  return vec3(1.0, 0.80, 0.55) * uLamp.w * (beam * 7.0 / (2.2 + q) + 0.09 / (0.6 + q)) * (0.12 + max(-dot(n, d) / l, 0.0));
+  return vec3(1.0, 0.80, 0.55) * uLamp.w * (beam * 13.0 / (3.0 + q) + 0.09 / (0.6 + q)) * (0.12 + max(-dot(n, d) / l, 0.0));
 }
 // Light of an electric arc, white and blue; with it, that of the lamp.
 vec3 arc(vec3 p, vec3 n) {
@@ -512,6 +512,11 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
             alb = mix(alb, vec3(0.52, 0.50, 0.47), 0.6 * cut * smoothstep(0.05, 0.5, worn));
           }
           vec3 c = alb * (lit(n, vis) + arc(vP, n)) + refl * (m + 0.25 * fr) * vis.x * (0.5 + 0.8 * d1) * (vI.z > 1.5 ? vec3(1.0) : vC * 1.6);
+          // The two large eyes are the lamp's windows: they glow while it burns.
+          if (uLamp.w > 0.0) {
+            vec3 e = vP - uLamp.xyz; float along = dot(e, uLampDir);
+            c += vec3(1.0, 0.82, 0.58) * uLamp.w * 1.6 * (1.0 - smoothstep(0.10, 0.125, length(e - uLampDir * along))) * smoothstep(-0.12, -0.02, along) * smoothstep(-0.1, 0.3, dot(n, uLampDir));
+          }
           gl_FragColor = finish(haze(c, toP));
           return;
         }

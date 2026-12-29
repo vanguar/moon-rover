@@ -284,6 +284,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') setFree(!free);
   if (e.code === 'KeyM') mute.click();
   if (e.code === 'KeyX') twice.click();
+  if (e.code === 'KeyL') lampButton.click();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -327,6 +328,15 @@ twice.addEventListener('click', () => {
   twice.classList.toggle('on', turbo);
   twice.setAttribute('aria-pressed', String(turbo));
   twice.blur();
+});
+// The lamp: by itself it comes on in the dark; the button overrules it until the light around changes.
+const lampButton = document.getElementById('lamp') as HTMLButtonElement;
+let lampOn = false, lampWish: boolean | null = null, lampDark = false;
+lampButton.title = T('lampButton');
+lampButton.setAttribute('aria-label', T('lampButton'));
+lampButton.addEventListener('click', () => {
+  lampWish = !lampOn;
+  lampButton.blur();
 });
 {
   const base = document.getElementById('stick')!, knob = document.getElementById('knob')!;
@@ -678,8 +688,18 @@ function frame(now: number): void {
   } else chase(dt);
   shared.uTime.value = now / 1000;
   // Its lamp comes on where daylight does not reach.
-  const dark = walker.wrecked ? 0 : 1 - THREE.MathUtils.smoothstep(canyon.light(walker.pos.x, walker.pos.y, walker.pos.z), 0.12, 0.6);
-  shine += (dark - shine) * (1 - Math.exp(-dt * 2.2));
+  const day = canyon.light(walker.pos.x, walker.pos.y, walker.pos.z), dark = lampDark ? day < 0.6 : day < 0.4;
+  if (dark !== lampDark) {
+    lampDark = dark;
+    lampWish = null;
+  }
+  const on = !walker.wrecked && (lampWish ?? dark);
+  if (on !== lampOn) {
+    lampOn = on;
+    lampButton.classList.toggle('on', on);
+    lampButton.setAttribute('aria-pressed', String(on));
+  }
+  shine += (Number(on) - shine) * (1 - Math.exp(-dt * (lampWish === null ? 2.2 : 9)));
   const lamp = goal.set(0, 0.17, 0.56).applyQuaternion(walker.quat).add(walker.pos);
   shared.uLamp.value.set(lamp.x, lamp.y, lamp.z, shine < 0.01 ? 0 : shine);
   shared.uLampDir.value.set(0, -0.2, 1).normalize().applyQuaternion(walker.quat);
@@ -734,4 +754,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { lake, canyon, masses, riverPlan: { rockD }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { lake, canyon, masses, lampOn: () => lampOn, riverPlan: { rockD }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
