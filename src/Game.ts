@@ -602,6 +602,8 @@ export class Game {
     this.audio.setRoverMuted(true);
     this.heliHud = document.getElementById('heli-hud');
     this.heliHud?.classList.remove('hidden');
+    document.getElementById('heli-pad')?.classList.remove('hidden');
+    this.heliSaid = '';
     document.body.classList.add('heli');
     this.chasePos.set(0, 0, 0);
     this.orbit.dist = 4;
@@ -619,6 +621,7 @@ export class Game {
     this.audio.setRoverMuted(false);
     this.rover.parkBrake = false;
     this.heliHud?.classList.add('hidden');
+    document.getElementById('heli-pad')?.classList.add('hidden');
     document.body.classList.remove('heli');
     if (this.roverMark) this.roverMark.style.display = 'none';
     this.setMission(this.groundMission());
@@ -785,7 +788,7 @@ export class Game {
   }
 
   private updateEvaHud(): void {
-    const a = this.eva, el = this.heliHud;
+    const a = this.eva, el = this.heliHud?.querySelector('.hbody');
     if (!a || !el) return;
     const r = this.rover.object.position;
     const d = Math.hypot(a.pos.x - r.x, a.pos.z - r.z);
@@ -871,7 +874,16 @@ export class Game {
     const c = new EffectComposer(this.renderer, rt);
     c.addPass(new RenderPass(this.scene, this.camera));
     // Lens bloom: only the sun disc and specular glints exceed the threshold.
-    c.addPass(new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.22, 0.3, 2.2));
+    const bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.22, 0.3, 2.2);
+    // One broken pixel (NaN or infinity: the Sun's disc overflows a half float on some GPUs) would be blurred over the
+    // whole frame and turn it black.
+    const high = bloom.materialHighPassFilter, take = 'vec4 texel = texture2D( tDiffuse, vUv );';
+    if (!high.fragmentShader.includes(take)) console.error('bloom: the high-pass shader has changed');
+    high.fragmentShader = high.fragmentShader.replace(take, `${take}
+      uvec3 raw = floatBitsToUint( texel.rgb ) & 0x7fffffffu;
+      if ( max( raw.r, max( raw.g, raw.b ) ) >= 0x7f800000u ) texel = vec4( 0.0 );
+      texel.rgb = min( texel.rgb, vec3( 200.0 ) );`);
+    c.addPass(bloom);
     c.addPass(new OutputPass());
     this.composer = c;
   }
@@ -1150,6 +1162,10 @@ export class Game {
       this.zoom(1);
     } else if (a === 'drive') {
       this.setAutoDrive(!this.autoDrive);
+    } else if ((a === 'land' || a === 'labels') && this.heli) {
+      if (this.heli.phase === 'landed') this.heli.takeOff();
+      else this.heli.land();
+      this.audio.click(1300);
     } else if (a === 'labels' && this.features) {
       this.features.setEnabled(!this.features.enabled);
       this.toast(t(this.features.enabled ? 'labelsOn' : 'labelsOff'));
@@ -2167,7 +2183,8 @@ export class Game {
     }
     if (!this.roverMark) {
       const d = document.createElement('div');
-      d.style.cssText = 'position:fixed;z-index:60;pointer-events:none;transform:translate(-50%,-100%);font:600 14px/1.2 system-ui,sans-serif;color:#ffd27a;background:rgba(20,14,8,0.72);padding:3px 8px;border-radius:10px;white-space:nowrap;text-align:center';
+      d.id = 'rover-mark';
+      d.style.cssText = 'position:fixed;z-index:4;pointer-events:none;transform:translate(-50%,-100%);font:600 14px/1.2 system-ui,sans-serif;color:#ffd27a;background:rgba(20,14,8,0.72);padding:3px 8px;border-radius:10px;white-space:nowrap;text-align:center';
       document.body.appendChild(d);
       this.roverMark = d;
     }
@@ -2196,18 +2213,29 @@ export class Game {
     m.textContent = `${t('heliRover')} · ${Math.round(dist)} ${t('hM')} ${arrow}`;
   }
 
+  /** The helicopter's last message shown. */
+  private heliSaid = '';
   private updateHeliHud(): void {
     this.updateRoverMark();
-    const h = this.heli, el = this.heliHud;
+    const h = this.heli, el = this.heliHud?.querySelector('.hbody');
     if (!h || !el) return;
     const sp = Math.hypot(h.vel.x, h.vel.z);
+    const label = document.querySelector('#hp-land span'), word = t(h.phase === 'landed' ? 'hpTakeoff' : 'hpLand');
+    if (label && label.textContent !== word) label.textContent = word;
+    if (this.heliHud!.parentElement!.classList.contains('folded')) {
+      // One line; what the helicopter has to say comes as a passing message.
+      if (h.status !== this.heliSaid && h.status) this.toast(t(h.status));
+      this.heliSaid = h.status;
+      el.innerHTML = `<b>${h.agl.toFixed(1)}</b> ${t('hM')} · <b>${sp.toFixed(1)}</b> ${t('hMs')} · ${t('hBatt')} <b>${Math.round(h.battery * 100)}</b>%`;
+      return;
+    }
+    this.heliSaid = h.status;
     el.innerHTML =
       `<b>INGENUITY</b> · ${t(`heliPhase_${h.phase}`)}<br>` +
       `${t('heliAlt')} <b>${h.agl.toFixed(1)}</b> ${t('hM')} · ${t('heliSpeed')} <b>${sp.toFixed(1)}</b> ${t('hMs')} · ↕ <b>${h.vel.y.toFixed(1)}</b><br>` +
       `${t('heliRotor')} <b>${Math.round(h.rpm)}</b> ${t('hRpm')} · ${t('hBatt')} <b>${Math.round(h.battery * 100)}</b>% (${Math.round(h.endurance)} ${t('hS')})<br>` +
       `${t('heliFlights')} <b>${h.flights}</b> · ${t('heliTime')} <b>${Math.round(h.flightTime)}</b> ${t('hS')}` +
-      (h.status ? `<div class="hs">${t(h.status)}</div>` : '') +
-      `<div class="hk">${t('heliKeys')}</div>`;
+      (h.status ? `<div class="hs">${t(h.status)}</div>` : '');
   }
 
   private updateFeatures(dt: number): void {

@@ -179,7 +179,7 @@ export class Helicopter {
   startAuto(): void {
     if (this.phase === 'crashed') return;
     if (this.endurance < 40) {
-      this.status = 'heliLowBatt';
+      this.status = this.phase === 'landed' ? 'heliNeedSun' : 'heliLowBatt';
       return;
     }
     // Waypoints: x, z and the height above the ground (y), held with the laser altimeter.
@@ -201,13 +201,42 @@ export class Helicopter {
     if (this.agl < 0.3) this.flights++;
   }
 
+  /** Any command on the ground: spin up and climb to 3 m, then hover and wait. */
+  takeOff(): void {
+    if (this.phase !== 'landed') return;
+    if (this.endurance < 15) {
+      // Down to the reserve (kept for the night-time heaters): no take-off until it is charged.
+      this.status = 'heliNeedSun';
+      return;
+    }
+    this.flights++;
+    this.route = [new THREE.Vector3(this.pos.x, 3, this.pos.z)];
+    this.wp = 0;
+    this.hold = 0;
+    this.phase = 'spinup';
+    this.status = 'heliTakeoff';
+  }
+
+  /** Straight down onto the ground below; any command takes over again. */
+  land(): void {
+    if (this.phase !== 'manual' && this.phase !== 'auto') return;
+    this.route = [new THREE.Vector3(this.pos.x, 0, this.pos.z)];
+    this.wp = 0;
+    this.hold = 0;
+    this.phase = 'auto';
+    this.status = 'heliLanding';
+  }
+
+  /** Back on the pad beside the rover, which charges the battery there (a liberty: the real one had only its panel). */
   reset(): void {
+    this.battery = 1;
+    this.route = [];
     this.pos.copy(this.pad);
     this.vel.set(0, 0, 0);
     this.tilt.set(0, 0);
     this.phase = 'landed';
     this.rpm = 0;
-    this.status = '';
+    this.status = 'heliReset';
   }
 
   /** Sunlight on the solar panel (0..1, set by the game): no charging in shadow or in a cave. */
@@ -225,24 +254,13 @@ export class Helicopter {
     const rho = world().airDensity;
     const ground = this.groundAt(this.pos.x, this.pos.z, this.pos.y);
     const manualInput = active && (Math.abs(cmd.fwd) > 0.05 || Math.abs(cmd.lift) > 0.05 || Math.abs(cmd.yaw) > 0.05);
-    if (manualInput && this.phase === 'auto') this.status = 'heliManual';
-    if (manualInput && this.phase === 'auto' && this.route.length > 1) {
+    const mayTake = this.route.length > 1 || this.status === 'heliLanding';
+    if (manualInput && this.phase === 'auto' && mayTake) {
+      this.status = 'heliManual';
       this.phase = 'manual';
       this.route = [];
     }
-    if (manualInput && this.phase === 'landed' && cmd.lift >= -0.05 && this.endurance < 15) {
-      // Down to the reserve (kept for the night-time heaters): no take-off until the
-      // panel has charged it in sunlight.
-      this.status = 'heliNeedSun';
-    } else if (manualInput && this.phase === 'landed' && cmd.lift >= -0.05) {
-      // Any command on the ground: spin up and climb to 3 m, then hover and wait.
-      this.flights++;
-      this.route = [new THREE.Vector3(this.pos.x, 3, this.pos.z)];
-      this.wp = 0;
-      this.hold = 0;
-      this.phase = 'spinup';
-      this.status = 'heliTakeoff';
-    }
+    if (manualInput && cmd.lift >= -0.05) this.takeOff();
 
     // Rotor spin-up / spin-down (~10 s, as before each real flight).
     const flying = this.phase === 'manual' || this.phase === 'auto' || this.phase === 'spinup';

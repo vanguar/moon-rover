@@ -58,7 +58,27 @@
       </div>
     </div>
 
-    <div id="heli-hud" class="hidden"></div>
+    <!-- Ingenuity (on the Moon the first box shows the astronaut on foot): instruments and controls. On a computer one
+         panel with the keys on its buttons; on a phone a strip at the top and buttons between the joystick and Up / Down. -->
+    <div id="heli-dock">
+      <div id="heli-hud" class="hidden"><i class="hfold" data-i18n-title="hpFold"></i><div class="hbody"></div></div>
+      <div id="heli-pad" class="hidden">
+        <div class="hp-fly">
+          <button class="hp" data-key="KeyA"><kbd>A</kbd><span data-i18n="hpLeft"></span></button>
+          <button class="hp" data-key="KeyW"><kbd>W</kbd><span data-i18n="hpFwd"></span></button>
+          <button class="hp" data-key="KeyS"><kbd>S</kbd><span data-i18n="hpBack"></span></button>
+          <button class="hp" data-key="KeyD"><kbd>D</kbd><span data-i18n="hpRight"></span></button>
+          <button class="hp" data-key="Space"><kbd>Space</kbd><span data-i18n="hpUp"></span></button>
+          <button class="hp" data-key="ShiftLeft"><kbd>Shift</kbd><span data-i18n="hpDown"></span></button>
+        </div>
+        <div class="hp-acts">
+          <button class="hp main" data-act="land" id="hp-land"><kbd>L</kbd><span></span></button>
+          <button class="hp" data-act="auto"><kbd>T</kbd><span data-i18n="hpAuto"></span></button>
+          <button class="hp" data-act="reset"><kbd>R</kbd><span data-i18n="hpReset"></span></button>
+          <button class="hp" data-act="eva"><kbd>E</kbd><span data-i18n="hpRover"></span></button>
+        </div>
+      </div>
+    </div>
     <div id="mission" class="hidden"></div>
     <div id="navarrow" class="hidden"><svg viewBox="0 0 100 120"><path d="M50 4 L94 104 L50 80 L6 104 Z" /></svg><span></span></div>
     <div id="radio" class="hidden"></div>
@@ -166,8 +186,8 @@
     <div id="touch" class="hidden">
       <div id="joy"><div class="knob"></div></div>
       <div id="pedals">
-        <div id="brake" class="pedal"><span data-i18n="brake">ТОРМОЗ</span></div>
-        <div id="gas" class="pedal"><span data-i18n="gas">ГАЗ</span></div>
+        <div id="brake" class="pedal"><span data-i18n="brake">ТОРМОЗ</span><span class="fly"><i>▼</i><b data-i18n="hpDown"></b></span></div>
+        <div id="gas" class="pedal"><span data-i18n="gas">ГАЗ</span><span class="fly"><i>▲</i><b data-i18n="hpUp"></b></span></div>
       </div>
     </div>
 
@@ -344,7 +364,7 @@
             </section>
           </div>
           <p class="credit" data-i18n="credit"></p>
-          <p class="author sky-promo"><a id="sky-promo" href="https://vanguar.github.io/sky_app/" target="_blank" rel="noopener" data-i18n="skyPromo"></a></p>
+          <p class="author sky-promo"><a id="sky-promo" href="https://t.me/AstroPointSkyBot" target="_blank" rel="noopener" data-i18n="skyPromo"></a></p>
           <p class="author"><span data-i18n="authorLabel">Автор и разработчик</span>: <b>Volodymyr Zadorozhnyi</b> · <a target="_blank" rel="noopener" href="mailto:obivan.ua@gmail.com">obivan.ua@gmail.com</a></p>
         </div>
       </div>
