@@ -18,6 +18,9 @@ const ARC = THREE.MathUtils.degToRad(220);
 /** Wall height, m (billow tops vary around it). */
 const HEIGHT = 2200;
 const BOLT_SEGS = 480;
+/** Columns of the wall; how far below the ground under the camera its own zero height lies, m. */
+const COLS = 96;
+const SUNK = 60;
 
 /** Return-stroke times of one flash, s: 3-5 strokes 30-80 ms apart (typical of cloud-to-ground lightning). */
 function strokes(rnd: () => number): number[] {
@@ -43,6 +46,8 @@ interface Flash {
 export class StormFront {
   readonly group = new THREE.Group();
   private wall: THREE.Mesh;
+  /** Per vertex: how far down it is drawn out to stand on the ground there, m; its distance against the mean. */
+  private foot = new Float32Array((COLS + 1) * 2 * 2);
   /** Lightning channel: one camera-facing quad per segment (a 1-px line is lost in the haze). */
   private bolt: THREE.Mesh;
   private boltPos = new Float32Array(BOLT_SEGS * 4 * 3);
@@ -60,31 +65,35 @@ export class StormFront {
       ...shared,
       uTime: { value: 0 },
       uAmount: { value: 0 },
+      uZero: { value: 0 },
       uDist: { value: 4000 },
       /** Direction the front comes from (world angle of its centre, rad). */
       uCenter: { value: 0 },
       /** Lightning inside the cloud: angle (rad, world), height (m), intensity. */
       uFlash: { value: new THREE.Vector3(0, 1000, 0) },
     };
-    const geo = new THREE.CylinderGeometry(1, 1, 1, 96, 1, true, 0, ARC);
+    const geo = new THREE.CylinderGeometry(1, 1, 1, COLS, 1, true, 0, ARC);
     geo.translate(0, 0.5, 0);
+    geo.setAttribute('aFoot', new THREE.BufferAttribute(this.foot, 2).setUsage(THREE.DynamicDrawUsage));
     const mat = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
       vertexShader: /* glsl */ `
         uniform float uDist;
+        attribute vec2 aFoot;
         varying vec2 vUv;
         varying vec3 vW;
         void main() {
           vUv = uv;
           // The head of a gravity current leans forward: the top stands ~8 % nearer.
           vec3 pos = position;
-          pos.xz *= 1.0 - 0.08 * pos.y;
+          pos.xz *= (1.0 - 0.08 * pos.y) * aFoot.y;
           vec4 w = modelMatrix * vec4(pos, 1.0);
+          w.y -= aFoot.x;
           vW = w.xyz;
           gl_Position = projectionMatrix * viewMatrix * w;
         }`,
       fragmentShader: /* glsl */ `
-        uniform float uTime, uAmount, uDist, uCenter, uFogDensity;
+        uniform float uZero, uTime, uAmount, uDist, uCenter, uFogDensity;
         uniform vec3 uLight, uAmb, uSun, uFogColor, uFlash;
         varying vec2 vUv;
         varying vec3 vW;
@@ -116,7 +125,8 @@ export class StormFront {
           float ang = ${(-ARC / 2).toFixed(4)} + vUv.x * ${ARC.toFixed(4)};
           // Metres along the front at its real distance, metres above the ground.
           float s = ang * uDist;
-          float y = vUv.y * ${HEIGHT.toFixed(1)};
+          // (From the true height: where the ground falls away the wall reaches down to it, below its zero.)
+          float y = vW.y - uZero;
           float t = uTime;
           // Motion in metres per second, as in a real gust front: the dust boils up at
           // ~8 m/s, lobes slide along the front, ~400 m eddies renew in ~50 s. Seen from
@@ -128,7 +138,7 @@ export class StormFront {
           float lobe = n3(vec3(s / 1400.0, 0.0, t * 0.006));
           float cleft = smoothstep(0.62, 0.9, n3(vec3(s / 700.0 + 40.0, 0.0, t * 0.01)));
           float top = 0.42 + 0.42 * lobe - 0.22 * cleft + 0.3 * (b - 0.5);
-          float yn = vUv.y;
+          float yn = y / ${HEIGHT.toFixed(1)};
           // Toward its ends the front sinks and breaks up into billows (a fade by angle alone
           // stood in the sky as a ruled vertical edge).
           float endD = min(vUv.x, 1.0 - vUv.x);
@@ -241,9 +251,9 @@ export class StormFront {
 
   /**
    * dist: front distance from the camera, m; center: world angle the front comes from;
-   * amount: wall opacity 0..1; groundY: ground height below the camera.
+   * amount: wall opacity 0..1; ground: height of the ground at a point.
    */
-  update(dt: number, cam: THREE.Vector3, groundY: number, dist: number, center: number, amount: number, rnd: () => number): void {
+  update(dt: number, cam: THREE.Vector3, ground: (x: number, z: number) => number, dist: number, center: number, amount: number, rnd: () => number): void {
     this.time += dt;
     const u = this.uniforms;
     u.uTime.value = this.time;
@@ -258,7 +268,10 @@ export class StormFront {
       return;
     }
     // The wall is centred on the camera; its middle faces the incoming storm.
-    this.wall.position.set(cam.x, groundY - 60, cam.z);
+    const zero = ground(cam.x, cam.z) - SUNK;
+    u.uZero.value = zero;
+    this.wall.position.set(cam.x, zero, cam.z);
+    this.stand(cam, ground, zero, Math.max(dist, 60), center);
     this.wall.scale.set(Math.max(dist, 60), HEIGHT, Math.max(dist, 60));
     // A CylinderGeometry vertex at θ lies at world angle atan2(z, x) = π/2 − θ − rotation.y:
     // put the middle of the arc (θ = ARC/2) on `center`. Then angle = center − ang (shader).
@@ -296,8 +309,28 @@ export class StormFront {
     this.flash = lvl;
     if (best) (u.uFlash.value as THREE.Vector3).set(best.ang, best.h, lvl);
     else (u.uFlash.value as THREE.Vector3).z = 0;
-    if (best?.ground) this.drawBolt(best, cam, groundY, dist, best.at ? 1 : amount);
+    if (best?.ground) this.drawBolt(best, cam, ground, dist, best.at ? 1 : amount);
     else this.bolt.geometry.setDrawRange(0, 0);
+  }
+
+  /**
+   * The foot of the wall stands on the ground wherever that is: a level rim hung in the air over falling
+   * ground, a ruled line with the plain showing under it. Its distance varies too, as lobes of a real front do.
+   */
+  private stand(cam: THREE.Vector3, ground: (x: number, z: number) => number, zero: number, dist: number, center: number): void {
+    const n = COLS + 1, F = this.foot, drop: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = center + ARC / 2 - (i / COLS) * ARC, t = this.time;
+      const f = 1 + 0.06 * Math.sin(a * 3.1 + 1 + t * 0.01) + 0.045 * Math.sin(a * 7.7 + 4 - t * 0.017) + 0.03 * Math.sin(a * 17.3 + 2 + t * 0.03) + 0.015 * Math.sin(a * 41 + t * 0.04);
+      const r = dist * f;
+      // (Down to the lowest ground near it, a little under it: far ground is drawn coarser and sinks with the curvature.)
+      let low = Infinity;
+      for (const k of [0.96, 1, 1.05]) low = Math.min(low, ground(cam.x + Math.cos(a) * r * k, cam.z + Math.sin(a) * r * k));
+      drop.push(Math.max(0, zero - low + 6 + r * 0.008));
+      F[i * 2 + 1] = F[(n + i) * 2 + 1] = f;
+    }
+    for (let i = 0; i < n; i++) F[(n + i) * 2] = Math.max(drop[Math.max(0, i - 1)], drop[i], drop[Math.min(n - 1, i + 1)]);
+    this.wall.geometry.getAttribute('aFoot').needsUpdate = true;
   }
 
   /**
@@ -354,11 +387,11 @@ export class StormFront {
    * the branches only with the first stroke (later strokes follow the main channel);
    * between strokes the continuing current keeps it faintly lit.
    */
-  private drawBolt(f: Flash, cam: THREE.Vector3, groundY: number, dist: number, amount: number): void {
+  private drawBolt(f: Flash, cam: THREE.Vector3, ground: (x: number, z: number) => number, dist: number, amount: number): void {
     if (!f.segs) {
       const d = Math.max(dist - 150, 100);
       const ox = f.at ? f.at.x : cam.x + Math.cos(f.ang) * d, oz = f.at ? f.at.z : cam.z + Math.sin(f.ang) * d;
-      const gy = f.at ? f.at.gy : groundY;
+      const gy = f.at ? f.at.gy : ground(ox, oz);
       const top = new THREE.Vector3(ox + (Math.sin(f.h) * 0.25) * f.h, gy + f.h, oz + (Math.cos(f.h) * 0.25) * f.h);
       f.segs = this.buildChannel(top, new THREE.Vector3(ox, gy - 2, oz), Math.floor((f.ang * 1000 + f.h) * 7919));
     }

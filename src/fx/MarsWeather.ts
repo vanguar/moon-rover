@@ -713,7 +713,7 @@ export class MarsWeather {
     // The front: fades in far out, fades as it passes over (inside, the storm haze takes over).
     const approaching = this.stormPhase === 'approach';
     const wallAmt = approaching ? (1 - THREE.MathUtils.smoothstep(this.frontDist, FRONT_START - 600, FRONT_START)) * THREE.MathUtils.smoothstep(this.frontDist, -100, 250) * Math.min(1, this.stormT / 15) : 0;
-    this.front.update(dt, cam, this.terrain.height(cam.x, cam.z), Math.max(this.frontDist, 1), this.frontAng, wallAmt, this.rnd);
+    this.front.update(dt, cam, (x, z) => this.terrain.height(x, z), Math.max(this.frontDist, 1), this.frontAng, wallAmt, this.rnd);
     // Inside the front zone (its leading 350 m and the first ~40 s of the storm) lightning
     // strikes the ground around the rover - now and then the rover itself.
     const inFront = (approaching && Math.abs(this.frontDist) < 350) || (this.stormPhase === 'peak' && this.stormT < 40);
