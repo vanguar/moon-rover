@@ -53,6 +53,9 @@
       #mission .bar { height: 6px; margin: 4px 0; border-radius: 3px; background: #2a180899; overflow: hidden; }
       #m-heat { height: 100%; width: 0; border-radius: 3px; background: #ffc83d; transition: width 0.3s linear; }
       #m-heat.hot { background: #ff6a3d; }
+      #m-drives { height: 100%; width: 0; border-radius: 3px; background: #ffc83d; transition: width 0.3s linear; }
+      #m-drives.hot { background: #ff6a3d; }
+      #drives.hot { font-weight: 700; }
       #mark { position: fixed; left: -8px; top: -8px; width: 12px; height: 12px; border: 2px solid #ffe9c8; border-radius: 3px; rotate: 45deg; box-shadow: 0 0 6px #0008; opacity: 0; pointer-events: none; }
       #mark.on { opacity: 0.85; }
       /* Where to go: the same arrow on the ground ahead as on the Moon and Mars. */
@@ -66,9 +69,9 @@
       .pano #navarrow { display: none; }
       .touch #mission { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 48px); width: min(250px, calc(100vw - 24px)); left: calc(12px + env(safe-area-inset-left)); font-size: 13px; }
       .touch.mission #info b, .touch.mission #info .note { display: none; }
-      .touch.mission #info { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 92px); }
-      .touch.mission #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 196px); }
-      @media (max-height: 520px) { .touch.mission #mission { top: calc(var(--top, 8px) + env(safe-area-inset-top)); } .touch.mission #info { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 36px); font-size: 11px; line-height: 1.3; } }
+      .touch.mission #info { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 118px); }
+      .touch.mission #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 222px); }
+      @media (max-height: 520px) { .touch.mission #mission { top: calc(var(--top, 8px) + env(safe-area-inset-top)); } .touch.mission #info { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 104px); width: 250px; font-size: 11px; line-height: 1.3; } }
       @media (max-height: 520px) { .touch.mission #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 48px); left: auto; right: calc(12px + env(safe-area-inset-right)); transform: none; width: min(400px, calc(100vw - 300px)); } }
       #paywall { position: fixed; inset: 0; z-index: 9; display: none; place-items: center; padding: 16px; background: #0c0602b8; }
       #story, #choice { position: fixed; inset: 0; z-index: 8; display: none; place-items: center; padding: 16px; background: #0c060266; }
@@ -87,7 +90,7 @@
       .voice #tale-map { display: block; width: 116px; height: 116px; margin-top: 8px; border-radius: 10px; border: 1.5px solid #ffe9c866; opacity: 0.88; }
       .touch.voice #tale-map { width: 96px; height: 96px; }
       .touch.voice #info { display: none; }
-      .touch.voice #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 276px); }
+      .touch.voice #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 302px); }
       @media (max-height: 520px) {
         .voice #tale-map, .touch.voice #tale-map { position: fixed; width: 104px; height: 104px; margin: 0; right: calc(12px + env(safe-area-inset-right)); top: calc(var(--top, 12px) + env(safe-area-inset-top) + 46px); }
         .touch.voice #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 48px); right: calc(128px + env(safe-area-inset-right)); width: min(400px, calc(100vw - 420px)); }
@@ -115,6 +118,7 @@
       <div id="m-step"></div>
       <div class="bar"><div id="m-heat"></div></div>
       <div class="line"><span id="m-temp"></span><span id="m-clock"></span></div>
+      <div id="drives"><div class="line"><span id="drives-name"></span><span id="drives-temp"></span></div><div class="bar"><div id="m-drives"></div></div></div>
       <div id="sig"><span id="sig-name"></span><div class="bar"><div id="m-sig"></div></div></div>
       <div id="m-data"></div>
       <canvas id="tale-map" width="232" height="232"></canvas>

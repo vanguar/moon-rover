@@ -7,6 +7,7 @@ import type { Rockfall } from './rockfall';
 import { stoneMaterial } from './shaders';
 import { T } from './texts';
 import type { Walker } from './walker';
+import { drives } from './drives';
 import { painted } from './walkermodel';
 
 /**
@@ -104,6 +105,7 @@ export class Mission {
     this.walker.crouch = 0;
     Object.assign(this, { state: 'run', minutes: 0, heat: 0, got: 0, sent: 0, step: 0, work: 0, beaten: false, quake: -1, hint: 0, fade: 0, crashed: false, sos: null });
     this.done.clear();
+    drives.reset();
     this.say(T('station1'), 9);
   }
   stroll(): void {
@@ -192,7 +194,7 @@ export class Mission {
     if (this.state !== 'run') return;
     const w = this.walker, v = Math.hypot(w.vel.x, w.vel.z), still = v < 0.16;
     this.minutes += dt * PACE;
-    this.heat += dt * (IDLE + WALK * (v / 0.75) ** 2.2);
+    this.heat += dt * (IDLE + WALK * drives.load);
     if (!this.beaten && this.minutes >= RECORD) {
       this.beaten = true;
       this.say(T('beaten'), 10);

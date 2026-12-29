@@ -9,7 +9,7 @@ import { caveDist, floorAt, riverD, rockD, topAt } from './riverplan';
  */
 const CELL = 2, HALF = 100, N = HALF * 2 + 1, DEPTH = 2, NONE = -1e9;
 /** Steepest way it takes, and the slope that begins to cost. */
-const STEEP = 0.85, EASY = 0.2;
+const STEEP = 0.75, EASY = 0.18;
 type P2 = [number, number];
 const AROUND: P2[] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
@@ -139,7 +139,7 @@ export class Autopilot {
           if (h[q] === NONE || done[q]) continue;
           const l = CELL * len(a, b), s = Math.abs(h[q] - h[k]) / l;
           if (s > STEEP) continue;
-          const e = cost[k] + l * (1 + 5 * Math.max(0, s - EASY) + 6 * this.tight[q] ** 2 + 9 * Math.max(0, this.rough[q] - 0.35)) + (this.bad.get(q) ?? 0);
+          const e = cost[k] + l * (1 + 10 * Math.max(0, s - EASY) + 6 * this.tight[q] ** 2 + 9 * Math.max(0, this.rough[q] - 0.35)) + (this.bad.get(q) ?? 0);
           if (e >= cost[q]) continue;
           cost[q] = e;
           back[q] = k;

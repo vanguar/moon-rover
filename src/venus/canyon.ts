@@ -6,7 +6,7 @@ import { AREA, BOULDERS, CAVES, caveDist, caveLight, type Cave, caveOf, floorAt,
 import { Formations } from './formations';
 import { cliffMaterial, FIGURES, stoneMaterial } from './shaders';
 import { skinning, type V3 } from './skin';
-import { chip } from './stones';
+import { chip, HEAVY, heavy, lay } from './stones';
 
 /**
  * The rock of the dry river: walls of bedded limestone with a lid of lava, the passages through it, and boulders.
@@ -279,7 +279,7 @@ export class Canyon {
 
   /** Gravel and broken rock along the walls and on the floor of the passages. */
   private gravel(): void {
-    const KINDS = 6, r = rng(21, 4, 960), lists: THREE.Matrix4[][] = Array.from({ length: KINDS * 2 }, () => []), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const KINDS = 6, r = rng(21, 4, 960), lists: THREE.Matrix4[][] = Array.from({ length: KINDS * 3 }, () => []), q = new THREE.Quaternion(), e = new THREE.Euler();
     for (let n = TOUCH ? 9000 : 20000; n > 0; n--) {
       const x = -190 + 220 * r(), z = -188 + 104 * r(), a = r(), b = r(), kind = Math.floor(r() * KINDS), tall = topAt(x, z) - floorAt(x, z), d = riverD(x, z), c = caveDist(x, z);
       if (tall < 1.5) continue;
@@ -288,14 +288,15 @@ export class Canyon {
       const heap = smooth(0.35, 0.7, noise2(x / 6, z / 6, 961));
       if (a > (0.12 + 0.9 * heap) * Math.exp(-Math.max(0, side) / (1 + 1.2 * heap)) + 0.03) continue;
       const s = Math.min(c < 0 ? 0.26 : 0.55, 0.055 * (1 - b * 0.99) ** -0.58) * (side > 2 ? 0.55 : 1);
-      e.set(r() * 6.28, r() * 6.28, r() * 6.28);
+      e.set((r() - 0.5) * 1.1, r() * 6.28, (r() - 0.5) * 1.1);
       q.setFromEuler(e);
-      lists[kind + (s < 0.16 ? KINDS : 0)].push(new THREE.Matrix4().compose(new THREE.Vector3(x, this.height(x, z) + s * (0.3 * r() - 0.05), z), q, new THREE.Vector3(s, s * (0.65 + 0.4 * r()), s)));
+      const sink = lay(this.height, x, z, s, q);
+      lists[kind + (s < 0.16 ? KINDS : s > HEAVY ? KINDS * 2 : 0)].push(new THREE.Matrix4().compose(new THREE.Vector3(x, this.height(x, z) - sink + s * (0.2 * r() - 0.1), z), q, new THREE.Vector3(s, s * (0.65 + 0.4 * r()), s)));
     }
     const mat = stoneMaterial();
     lists.forEach((l, k) => {
       if (!l.length) return;
-      const m = new THREE.InstancedMesh(chip(9100 + k, k < KINDS ? 1 : 0, 0.75, k % 3 > 0), mat, l.length);
+      const m = new THREE.InstancedMesh(k >= KINDS * 2 ? heavy(9100 + k, 0.75) : chip(9100 + k, k < KINDS ? 1 : 0, 0.75, k % 3 > 0), mat, l.length);
       l.forEach((t, i) => m.setMatrixAt(i, t));
       this.group.add(m);
     });

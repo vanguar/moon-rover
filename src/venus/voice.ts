@@ -1,3 +1,4 @@
+import { drives } from './drives';
 import * as THREE from 'three';
 import type { Ground } from './ground';
 import type { Mission } from './mission';
@@ -33,7 +34,7 @@ const FINDS = [
   { id: 'hole', x: HOLE[0], z: HOLE[1], r: 6 },
 ] as const;
 /** Heat gained per second: standing, at a walk, and by the lamp. */
-const IDLE = 1 / 3000, WALK = 1 / 3800, LAMP = 1 / 2800;
+const IDLE = 1 / 5600, WALK = 1 / 4800, LAMP = 1 / 4600;
 /** The probe's clock, s. */
 const BEAT = 1.7;
 /** Seconds without anything new before the arrow helps out. */
@@ -128,8 +129,7 @@ export class Voice {
     private say: (text: string, seconds: number) => void, private lamp: () => boolean,
     private ping: (strength: number, dx: number, dz: number, second: boolean) => void,
   ) {
-    // (Until it has been played through to every end: only with ?voice in the address.)
-    if (new URLSearchParams(location.search).has('voice')) mission.other = { label: T('voiceTitle'), open: () => this.intro() };
+    mission.other = { label: T('voiceTitle'), open: () => this.intro() };
     mission.leave = () => this.quit();
     mission.intro();
     for (const id of ['take', 'leave', 'stay'] as const) this.el(id).addEventListener('click', () => this.choose(id));
@@ -147,6 +147,7 @@ export class Voice {
   start(): void {
     this.mission.stroll(); // (which ends whatever was under way, this story too)
     this.phase = sun.phase;
+    drives.reset();
     this.walker.place(3.6, 5.2, Math.PI + 0.5);
     Object.assign(this, { state: 'run', stage: 'bear', heat: 0, got: 0, sent: 0, idle: 0, hold: 0, listened: 0, told: false, end: null, fade: 0, crashed: false, hint: 20, nextFall: 6 });
     this.bearings.length = 0;
@@ -289,7 +290,7 @@ export class Voice {
     }
     this.night(dt);
     const w = this.walker, v = Math.hypot(w.vel.x, w.vel.z), still = v < 0.16;
-    this.heat += dt * (IDLE + WALK * (Math.min(v, 3) / 0.75) ** 2.2 + (this.lamp() ? LAMP : 0));
+    this.heat += dt * (IDLE + WALK * drives.load + (this.lamp() ? LAMP : 0));
     this.idle += dt;
     this.hint -= dt;
     if (w.falling) return;
@@ -298,7 +299,7 @@ export class Voice {
     const u = this.under();
     if (this.stage === 'way' && u) this.go('find', 'voiceIn', 11);
     if (this.stage === 'back') this.back(dt, still);
-    else if (u && this.far(...PROBE) < 3.6) this.listen(dt, still);
+    else if (u && this.far(...PROBE) < 4.8) this.listen(dt, still);
     if (this.heat >= 1) {
       this.heat = 1;
       this.state = 'dying';

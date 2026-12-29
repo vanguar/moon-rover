@@ -6,7 +6,7 @@ const args = process.argv.slice(2), end = args.find((a) => ['take', 'leave', 'st
 const out = `raw_data/venus/voice/${end}${phone ? '-phone' : ''}`;
 mkdirSync(out, { recursive: true });
 const ctx = await chromium.launchPersistentContext(`raw_data/venus/voice-profile-${end}${phone ? '-phone' : ''}`, {
-  headless: true, channel: 'chrome', viewport: phone ? { width: 412, height: 870 } : { width: 1280, height: 720 }, isMobile: phone, hasTouch: phone,
+  headless: true, channel: 'chrome', viewport: phone ? { width: 412, height: 870 } : { width: 1280, height: 720 }, isMobile: phone, hasTouch: phone, ...(phone && { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36' }),
   args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist', '--mute-audio', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost', '--disable-extensions', '--disable-background-networking', '--no-first-run'],
 });
 let bad = 0;
@@ -15,8 +15,8 @@ try {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => fail(e.message));
   page.on('crash', () => fail('the tab crashed'));
-  await page.goto('http://localhost:5195/venus.html?voice=1');
-  await page.evaluate(() => localStorage.setItem('moon-rover-settings', '{"lang":"ru"}'));
+  await page.goto('http://localhost:5195/venus.html');
+  await page.evaluate(() => { localStorage.removeItem('venus-voice'); localStorage.setItem('moon-rover-settings', '{"lang":"ru"}'); });
   await page.reload();
   await page.waitForFunction(() => window.venus?.isReady(), null, { timeout: 90000 });
   const snap = (n) => page.screenshot({ path: `${out}/${n}.jpg`, type: 'jpeg', quality: 86 });
@@ -39,6 +39,15 @@ try {
     const struck = S.struck.bind(S); S.struck = (h) => { st.hits++; struck(h); };
     let k = 0, last = performance.now(), fell = false;
     const near = (l) => { while (k < l.length - 1 && Math.hypot(l[k][0] - w.pos.x, l[k][1] - w.pos.z) < 3) k++; return { x: l[k][0], z: l[k][1] }; };
+    // (Between the heights round the steep banks, by the way the autopilot would take.)
+    let way = [], goal = '', at = 0;
+    const round = (t) => {
+      if (Math.hypot(t.x - w.pos.x, t.z - w.pos.z) < 7) return { x: t.x, z: t.z, last: true };
+      const id = `${t.x},${t.z}`;
+      if (id !== goal || performance.now() - at > 8000) { goal = id; at = performance.now(); way = V.autopilot.plan(w.pos.x, w.pos.y, w.pos.z, t.x, t.z) ?? []; }
+      while (way.length > 1 && Math.hypot(way[0][0] - w.pos.x, way[0][1] - w.pos.z) < 2.6) way.shift();
+      return way.length ? { x: way[0][0], z: way[0][1] } : { x: t.x, z: t.z };
+    };
     let was = '';
     const f = (now) => {
       const dt = now - last; last = now; st.frames++; st.sum += dt; st.long = Math.max(st.long, dt); if (dt > 50) st.over50++;
@@ -47,7 +56,7 @@ try {
       const u = V.riverPlan.caveDist(w.pos.x, w.pos.z) < 1.5 && w.pos.y < V.riverPlan.floorAt(w.pos.x, w.pos.z) + 3;
       if (S.stage !== was) { was = S.stage; k = 0; }
       let to = null, stop = 0;
-      if (S.stage === 'bear') { to = S.target; stop = 4; } else if (S.stage === 'trail') to = near(trace); else if (S.stage === 'way') to = near(down);
+      if (S.stage === 'bear') { to = S.target && round(S.target); stop = to === null || to.last ? 4 : 0; } else if (S.stage === 'trail') to = near(trace); else if (S.stage === 'way') to = near(down);
       else if (S.stage === 'find') { to = S.toward; stop = Math.hypot(S.toward.x + 165.3, S.toward.z + 125.7) < 0.1 ? 2.9 : 0; } else if (S.stage === 'back') { to = S.target; stop = u ? 0 : 5; }
       if (to && S.alive) {
         const dx = to.x - w.pos.x, dz = to.z - w.pos.z, d = Math.hypot(dx, dz);
