@@ -8,7 +8,20 @@ export interface SiteConfig {
   /** Data directory under public/ (terrain.json, heightmap.bin, ortho*.jpg, ...). */
   dataDir: string;
   /** The site has a photo of its horizon (pano.webp). */
-  panorama?: boolean;
+  panorama?: PanoramaSpec;
+}
+
+/** Horizon photo of a site, as made by tools/prepare_pano.py (the same numbers stand there). */
+export interface PanoramaSpec {
+  /** Where it was taken, game metres (default: the landing point), and the camera's height. */
+  at?: [x: number, z: number];
+  mast: number;
+  /** Elevations of the strip's edges, degrees. */
+  el: [low: number, high: number];
+  /** Largest distance its alpha can tell, km. */
+  far: number;
+  /** Colour strip with hills beyond the DTM, drawn on a ring of their own; otherwise brightness and weight. */
+  ring?: boolean;
 }
 
 export interface WorldConfig {
@@ -38,8 +51,8 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     id: 'moon', gravity: 1.62, radius: 1737400, commonDir: 'data/', atmosphere: false, airDensity: 0,
     solarFactor: 1, rockDensity: 1,
     sites: [
-      { id: 'apollo15', dataDir: 'data/' },
-      { id: 'apollo17', dataDir: 'data/apollo17/' },
+      { id: 'apollo15', dataDir: 'data/', panorama: { at: [529, -1613], mast: 1.5, el: [-1, 14], far: 45 } },
+      { id: 'apollo17', dataDir: 'data/apollo17/', panorama: { at: [633, 187], mast: 1.5, el: [-1, 14], far: 45 } },
     ],
   },
   mars: {
@@ -47,9 +60,9 @@ export const WORLDS: Record<WorldId, WorldConfig> = {
     id: 'mars', gravity: 3.721, radius: 3389500, commonDir: 'data/mars/', atmosphere: true, airDensity: 0.017,
     solarFactor: 0.38, rockDensity: 1.5,
     sites: [
-      { id: 'jezero', dataDir: 'data/mars/', panorama: true },
+      { id: 'jezero', dataDir: 'data/mars/', panorama: { mast: 2, el: [-1.2, 5.2], far: 25, ring: true } },
       { id: 'pavonis', dataDir: 'data/pavonis/' },
-      { id: 'gale', dataDir: 'data/gale/' },
+      { id: 'gale', dataDir: 'data/gale/', panorama: { at: [-1074, -62], mast: 2, el: [-5.5, 13], far: 45 } },
     ],
   },
 };

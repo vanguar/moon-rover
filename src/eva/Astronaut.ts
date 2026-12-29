@@ -361,7 +361,7 @@ export class Astronaut {
    * every few frames while the astronaut is seen up close.
    */
   private visorRT = new THREE.WebGLCubeRenderTarget(96, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-  private visorCam = new THREE.CubeCamera(0.3, 30000, this.visorRT);
+  private visorCam = new THREE.CubeCamera(0.3, 60000, this.visorRT);
   private visor!: THREE.Mesh;
   private visorFrame = 0;
 

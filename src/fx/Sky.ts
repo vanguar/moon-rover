@@ -146,6 +146,9 @@ export class Sky {
     stars?: Float32Array,
     extras: { constellations?: Float32Array; galaxy?: { pole: number[]; center: number[] }; milkyWay?: THREE.Texture; icrfToGame0?: THREE.Matrix4 } = {},
   ) {
+    // Everything below is laid out within 9.5 km; the massifs reach 40 km. At its own size the star
+    // sphere stood in front of the farthest ones, and the Milky Way shone through them.
+    this.group.scale.setScalar(5.5);
     this.sunDir = azElToDir(sunAz, sunEl);
     // Earth from Hadley Rille (26.1 N, 3.6 E): az ≈ 188°, el ≈ 64° (librations ignored).
     this.earthDir = earthPos ? azElToDir(earthPos.azimuth, earthPos.elevation) : azElToDir(188, 63.8);

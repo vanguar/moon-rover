@@ -2,12 +2,11 @@ import * as THREE from 'three';
 import { shadowMix } from '../render/ShadowBaker';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
 import { MARS_SOIL_GLSL } from '../render/marsSoil';
+import type { PanoramaSpec } from '../world';
 import type { TerrainData } from './TerrainData';
 
-/** Elevations (degrees) of the photo strip's edges: as in tools/prepare_pano.py. */
-const PANO_EL0 = -1.2, PANO_EL1 = 5.2;
 /** Ring of the hills beyond the DTM: segments, radius (m; past the DTM's farthest corner). */
-const RING = 256, RING_R = 26000, R_MARS = 3389500;
+const RING = 256, RING_R = 26000;
 
 /**
  * The real landscape beyond the near-terrain chunks: SLDEM2015 (LOLA + Kaguya)
@@ -21,7 +20,9 @@ export class FarTerrain {
   private pano = { uPano: { value: null as THREE.Texture | null }, uPanoAt: { value: new THREE.Vector3() }, uPanoOn: { value: 0 } };
   private uniforms = { uNearR: { value: 3000 }, uFarShadow: { value: null as THREE.Texture | null }, uFarK: { value: 1 } };
 
-  constructor(terrain: TerrainData, farShadow: THREE.Texture | undefined, mobile: boolean, farAlbedo?: THREE.Texture, ortho?: THREE.Texture, panorama = false) {
+  constructor(terrain: TerrainData, farShadow: THREE.Texture | undefined, mobile: boolean, farAlbedo?: THREE.Texture, ortho?: THREE.Texture, panorama?: PanoramaSpec) {
+    const R = terrain.meta.body === 'mars' ? 3389500 : 1737400;
+    const [EL0, EL1] = panorama?.el ?? [0, 1], ring = !!panorama?.ring;
     const f = terrain.far!;
     // Grid lines: every sample of the data. On phones only round the middle (the hills on
     // the player's horizon), then ever sparser outward - a uniformly halved grid made the
@@ -34,8 +35,11 @@ export class FarTerrain {
     ticks.push(f.n - 1);
     const n = ticks.length;
     // Where a horizon photo exists: a ring beyond the DTM that carries the hills it does not cover.
-    const lm = terrain.meta.landing, at = this.pano.uPanoAt.value, total = n * n + (panorama ? (RING + 1) * 2 : 0);
-    if (panorama) at.set(lm.x, terrain.height(lm.x, lm.z) + 2, lm.z);
+    const lm = terrain.meta.landing, at = this.pano.uPanoAt.value, total = n * n + (ring ? (RING + 1) * 2 : 0);
+    if (panorama) {
+      const [x, z] = panorama.at ?? [lm.x, lm.z];
+      at.set(x, terrain.height(x, z) + panorama.mast, z);
+    }
     const pos = new Float32Array(total * 3);
     const nor = new Float32Array(total * 3);
     const uv = new Float32Array(total * 2);
@@ -57,7 +61,7 @@ export class FarTerrain {
         uv[k * 2 + 1] = ticks[j] / (f.n - 1);
       }
     }
-    const idx = new Uint32Array((n - 1) * (n - 1) * 6 + (panorama ? RING * 6 : 0));
+    const idx = new Uint32Array((n - 1) * (n - 1) * 6 + (ring ? RING * 6 : 0));
     let o = 0;
     for (let j = 0; j < n - 1; j++) {
       for (let i = 0; i < n - 1; i++) {
@@ -66,12 +70,12 @@ export class FarTerrain {
         idx[o++] = c; idx[o++] = b; idx[o++] = d;
       }
     }
-    for (let i = 0; panorama && i <= RING; i++) {
+    for (let i = 0; ring && i <= RING; i++) {
       const a = (i / RING) * Math.PI * 2, sx = Math.sin(a), sz = -Math.cos(a), v = n * n + i * 2;
       const x = at.x + sx * RING_R, z = at.z + sz * RING_R;
       for (let j = 0; j < 2; j++) {
         // (Lifted by the planet's curvature, which the vertex shader takes off again.)
-        pos.set([x, at.y + RING_R * Math.tan((j ? PANO_EL0 : PANO_EL1) * Math.PI / 180) + (RING_R * RING_R) / (2 * R_MARS), z], (v + j) * 3);
+        pos.set([x, at.y + RING_R * Math.tan((j ? EL0 : EL1) * Math.PI / 180) + (RING_R * RING_R) / (2 * R), z], (v + j) * 3);
         // A slope of ~25 degrees facing the middle of the crater.
         nor.set([-sx * 0.42, 0.907, -sz * 0.42], (v + j) * 3);
         uv.set([THREE.MathUtils.clamp(0.5 + x / (2 * half), 0, 1), THREE.MathUtils.clamp(0.5 + z / (2 * half), 0, 1)], (v + j) * 2);
@@ -106,7 +110,7 @@ export class FarTerrain {
         uFarShadow: u.uFarShadow, uShadowMix: shadowMix, uNearR: u.uNearR, uHasShadow: { value: farShadow ? 1 : 0 }, uFarAlb: { value: farAlbedo ?? null },
         uOrtho: { value: ortho ?? null }, uMapSize: { value: new THREE.Vector2(terrain.meta.sizeX, terrain.meta.sizeZ) }, uFarK: u.uFarK,
       });
-      shader.defines = { ...(shader.defines ?? {}), FAR_ALB: farAlbedo ? 1 : 0, ORTHO: ortho && !mars ? 1 : 0, PANO: panorama ? 1 : 0, FAR_DUST: mars && ortho && !farAlbedo ? 1 : 0 };
+      shader.defines = { ...(shader.defines ?? {}), FAR_ALB: farAlbedo ? 1 : 0, ORTHO: ortho && !mars ? 1 : 0, PANO: ring ? 1 : panorama ? 2 : 0, FAR_DUST: mars && ortho && !farAlbedo ? 1 : 0 };
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nvarying vec2 vFarUv;\nvarying vec3 vWN;')
         .replace('#include <uv_vertex>', '#include <uv_vertex>\nvFarUv = uv;')
@@ -133,18 +137,26 @@ uniform float uPanoOn;
 vec4 panorama(vec3 p, bool onRing) {
   vec3 d = p - uPanoAt;
   float r = length(d.xz);
-  float el = degrees(atan(d.y - r * r / ${(2 * R_MARS).toFixed(1)}, r));
+  float el = degrees(atan(d.y - r * r / ${(2 * R).toFixed(1)}, r));
   // (Two branches of the angle: the one without a jump here gives clean mip levels.)
   float az = atan(d.x, -d.z) / 6.2831853, az2 = fract(az);
-  vec2 uv = vec2(fwidth(az) <= fwidth(az2) ? az : az2, (${PANO_EL1.toFixed(1)} - el) / ${(PANO_EL1 - PANO_EL0).toFixed(1)});
+  vec2 uv = vec2(fwidth(az) <= fwidth(az2) ? az : az2, (${EL1.toFixed(1)} - el) / ${(EL1 - EL0).toFixed(1)});
   vec4 t = texture2D(uPano, uv);
+#if PANO == 2
+  // Brightness and weight (soft at the frame's edges, at people and machines cut out of it).
+  float cover = t.b;
+  t.rgb = vec3(t.r);
+#endif
   t.rgb *= 255.0 / 128.0;
   if (onRing) return vec4(t.rgb, smoothstep(0.6, 0.9, t.a));
   // Is this the surface the camera saw there, or one hidden behind a nearer ridge?
-  float seen = 1000.0 * exp((textureLod(uPano, uv, 0.0).a * 255.0 - 1.0) / 127.0 * 3.2189);
+  float seen = 1000.0 * exp((textureLod(uPano, uv, 0.0).a * 255.0 - 1.0) / 127.0 * ${Math.log(panorama?.far ?? 25).toFixed(4)});
   float w = t.a > 0.004 && t.a < 0.52 ? 1.0 - smoothstep(0.08, 0.22, abs(log(r / seen))) : 0.0;
   // Seen from far aside the picture would be drawn out into streaks: it fades there.
   w *= smoothstep(0.55, 0.85, dot(normalize(p.xz - cameraPosition.xz), d.xz / r));
+#if PANO == 2
+  w *= cover;
+#endif
   return vec4(t.rgb, w * smoothstep(0.0, 0.03, uv.y) * smoothstep(1.0, 0.97, uv.y));
 }
 #endif
@@ -184,10 +196,14 @@ vec2 farCraters(vec2 p, float cell, float px, float keep) {
         .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
 if (length(vWP.xz - cameraPosition.xz) < uNearR) discard;
 #if PANO > 0
+#if PANO == 1
 bool onRing = length(vWP.xz - uPanoAt.xz) > ${(RING_R * 0.97).toFixed(1)};
 vec4 pan = panorama(vWP, onRing) * vec4(1.0, 1.0, 1.0, uPanoOn);
 // A picture of a horizon holds near the ground only: gone when looking from high up.
 if (onRing && pan.a * (1.0 - smoothstep(300.0, 700.0, cameraPosition.y - uPanoAt.y)) < 0.5) discard;
+#else
+vec4 pan = panorama(vWP, false) * vec4(1.0, 1.0, 1.0, uPanoOn);
+#endif
 #endif`)
         .replace('#include <map_fragment>', `// Highland vs mare albedo: brighter at altitude (anorthositic massifs), mottled.
 vec3 nA = lnoised(vWP.xz * 0.0016);
@@ -236,11 +252,25 @@ float edgeA = textureLod(uOrtho, clamp(mUv, 0.02, 0.98), 9.0).r;
 float farA = mix(edgeA, oMean * 1.6, smoothstep(0.0, 1500.0, outD));
 float oA = mix(farA, texture2D(uOrtho, clamp(mUv, 0.0, 1.0)).r, wWin);
 float var = (0.9 + 0.14 * nA.x + 0.1 * nB.x) * (1.0 + 0.12 * (1.0 - smoothstep(0.75, 0.95, normalize(vWN).y)));
+#if PANO == 2
+// The photo shows the slope's own craters, ledges and bright patches: they replace the made-up ones.
+var = mix(var, 1.0, 0.8 * pan.a);
+#endif
 diffuseColor.rgb = vec3(1.0, 0.985, 0.965) * 1.5 * oA * mix(var, 1.0, wWin);
+#if PANO == 2
+diffuseColor.rgb *= mix(1.0, pan.r, pan.a);
+#endif
 #elif FAR_DUST > 0
 // Mars without a far mosaic (Pavonis): the dust mantle simply goes on, at the mean albedo of
 // the near photo. (The lunar grey used here before drew a white rim along the horizon.)
-diffuseColor.rgb = textureLod(uOrtho, vec2(0.5), 12.0).r * 0.9 * (0.94 + 0.12 * nB.x) * mix(vec3(0.58, 0.585, 0.575), vec3(1.08, 0.86, 0.69), 0.5) * 1.9 * marsSoil(vWP.xz, length(fwidth(vWP.xz)));
+diffuseColor.rgb = textureLod(uOrtho, vec2(0.5), 12.0).r * 0.9 * (0.94 + 0.12 * nB.x) * mix(vec3(0.58, 0.585, 0.575), vec3(1.08, 0.86, 0.69), 0.5) * 1.9;
+#if PANO == 2
+// (Curiosity's panorama is coarse, 0.12 degrees a pixel: the fine grain of the soil stays, subdued.)
+vec3 soilF = marsSoil(vWP.xz, length(fwidth(vWP.xz)));
+diffuseColor.rgb *= mix(soilF, mix(vec3(1.0), soilF, 0.45) * pan.r, pan.a);
+#else
+diffuseColor.rgb *= marsSoil(vWP.xz, length(fwidth(vWP.xz)));
+#endif
 #else
 diffuseColor.rgb *= (0.8 + 0.12 * alt) * (0.88 + 0.18 * nA.x + 0.1 * nB.x);
 #endif
@@ -257,11 +287,16 @@ vec2 fgrad = nA.yz * 0.0016 * 120.0 + nB.yz * 0.011 * 25.0;
   fgrad += (h1.yz * 0.045 * 3.0 * (1.0 - smoothstep(4.0, 12.0, px)) + h2.yz * 0.16 * 0.8 * (1.0 - smoothstep(1.5, 4.0, px))) * 4.0;
   float steep = 1.0 - smoothstep(0.8, 0.93, normalize(vWN).y);
   vec3 fr = lnoised(vWP.xz * 0.006 + 17.0);
-  diffuseColor.rgb *= 1.0 + 0.22 * steep * smoothstep(0.55, 0.8, fr.x) + 0.06 * (h1.x - 0.5);
+  float made = 1.0;
+#if PANO == 2
+  made = 1.0 - 0.85 * pan.a;
+#endif
+  fgrad *= made;
+  diffuseColor.rgb *= 1.0 + made * (0.22 * steep * smoothstep(0.55, 0.8, fr.x) + 0.06 * (h1.x - 0.5));
 }
 #endif
 float farSun = uHasShadow > 0.5 ? smoothstep(0.02, 0.98, mix(texture2D(uFarShadow, vFarUv).r, texture2D(uFarShadow, vFarUv).g, uShadowMix)) : 1.0;
-#if PANO > 0
+#if PANO == 1
 if (onRing) farSun = 1.0;
 #endif`)
         .replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
