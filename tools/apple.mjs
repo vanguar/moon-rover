@@ -135,16 +135,25 @@ const look = async () => {
   return { gpu: e && gl.getParameter(e.UNMASKED_RENDERER_WEBGL), lost: gl.isContextLost(), err: gl.getError(), level: g.q.level, px: [r.domElement.width, r.domElement.height], fps: Math.round(g.stats?.fps ?? 0), rows };
 };
 
-/** In the page: one frame, nothing heavy. */
+/** In the page: is it drawn at all? Nothing heavy. */
 const first = async () => {
-  const g = window.game, el = g.renderer.domElement, c = document.createElement('canvas'), x = c.getContext('2d');
-  c.width = 160; c.height = 90;
-  g.render();
-  x.drawImage(el, 0, 0, 160, 90);
-  const d = x.getImageData(0, 0, 160, 90).data;
-  let n = 0;
-  for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 24) n++;
-  return { lit: Math.round((n / 14400) * 100), lost: g.renderer.getContext().isContextLost(), level: g.quality.level, px: [el.width, el.height], fps: Math.round(g.stats?.fps ?? 0), log: window.__log };
+  const g = window.game, el = g.renderer.domElement, gl = g.renderer.getContext(), box = el.parentElement, c = document.createElement('canvas'), x = c.getContext('2d');
+  let frames = 0;
+  const tick = () => { frames++; requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  await new Promise((ok) => setTimeout(ok, 2000));
+  const v = { frames, hidden: document.visibilityState, full: !!document.fullscreenElement, win: [innerWidth, innerHeight, devicePixelRatio], box: [box.clientWidth, box.clientHeight], canvas: [el.width, el.height, el.style.width, el.style.height], buffer: [gl.drawingBufferWidth, gl.drawingBufferHeight], max: gl.getParameter(gl.MAX_RENDERBUFFER_SIZE), lost: gl.isContextLost(), err: gl.getError(), level: g.quality.level, paused: g.paused, ratio: g.renderer.getPixelRatio(), pace: g.pace?.scale };
+  try {
+    c.width = 160; c.height = 90;
+    g.render();
+    x.drawImage(el, 0, 0, 160, 90);
+    const d = x.getImageData(0, 0, 160, 90).data;
+    let n = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 24) n++;
+    v.lit = Math.round((n / 14400) * 100);
+  } catch (e) { v.lit = String(e); }
+  v.log = window.__log;
+  return v;
 };
 
 let bad = 0;
