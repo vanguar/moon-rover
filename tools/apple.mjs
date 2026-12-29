@@ -135,6 +135,18 @@ const look = async () => {
   return { gpu: e && gl.getParameter(e.UNMASKED_RENDERER_WEBGL), lost: gl.isContextLost(), err: gl.getError(), level: g.q.level, px: [r.domElement.width, r.domElement.height], fps: Math.round(g.stats?.fps ?? 0), rows };
 };
 
+/** In the page: one frame, nothing heavy. */
+const first = async () => {
+  const g = window.game, el = g.renderer.domElement, c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = 160; c.height = 90;
+  g.render();
+  x.drawImage(el, 0, 0, 160, 90);
+  const d = x.getImageData(0, 0, 160, 90).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] > 24) n++;
+  return { lit: Math.round((n / 14400) * 100), lost: g.renderer.getContext().isContextLost(), level: g.quality.level, px: [el.width, el.height], fps: Math.round(g.stats?.fps ?? 0), log: window.__log };
+};
+
 let bad = 0;
 for (const [name, dev, path, quality] of CASES) {
   console.log(name);
@@ -146,6 +158,8 @@ for (const [name, dev, path, quality] of CASES) {
     if (quality) {
       await p.run(`async () => { for (let i = 0; i < 600; i++) { const s = document.querySelector('#start'); if (s && s.offsetParent) return; await new Promise((k) => setTimeout(k, 500)); } throw new Error('the menu did not open'); }`);
       await p.run(`async () => { document.querySelector('#start').click(); await new Promise((k) => setTimeout(k, 2000)); document.querySelector('#b-ok').click(); await new Promise((k) => setTimeout(k, 6000)); }`);
+      await p.shot(`${out}/${name}-start.jpg`);
+      console.log('    at the start', JSON.stringify(await p.run(first)));
       const v = await p.run(look);
       if (typeof v === 'string') throw new Error(v);
       const { rows, ...info } = v;
