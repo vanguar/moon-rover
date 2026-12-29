@@ -523,8 +523,11 @@ export class MarsWeather {
   }
 
   /** Light colours for the dust (sun-lit and sky-lit parts), linear. */
+  /** Colour of dust raised near the ground, lit as it is now. */
+  readonly dustLight = new THREE.Color(0.5, 0.4, 0.3);
   setLighting(sun: THREE.Color, amb: THREE.Color, fog: THREE.Color, fogDensity: number): void {
     (this.devilU.uLight.value as THREE.Color).copy(sun);
+    this.dustLight.setRGB(1.12, 0.9, 0.7).multiply(sun.clone().multiplyScalar(0.55).add(amb));
     this.feet.setLight(new THREE.Color(0.92, 0.66, 0.46).multiply(sun.clone().multiplyScalar(0.55).add(amb)));
     // Basaltic sand is darker than the dust.
     // Sunlit grains catch the light: a little brighter than the shaded ground between them.

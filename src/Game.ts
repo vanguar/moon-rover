@@ -1357,8 +1357,12 @@ export class Game {
       // The solar panel needs the Sun: none at night, in a cave, under the pit's rim.
       const sunUp = THREE.MathUtils.smoothstep(this.sunDir.y, 0.02, 0.15);
       this.heli.sunlight = sunUp * (this.cave ? this.cave.lightAt(this.heli.pos, this.sunDir).sun : 1);
-      // Its dust is lit by the Sun and sky only (no lamps on Ingenuity).
-      ((this.heli.dustObject as THREE.Points).material as THREE.ShaderMaterial).uniforms.uLight.value = Math.max(0.03, THREE.MathUtils.smoothstep(this.sunDir.y, -0.12, 0.25));
+      // Its dust is lit as all dust near the ground is; in the cave by what falls in through the opening.
+      if (this.weather) {
+        const hole = this.cave && this.cave.depth(this.heli.pos) > 0 ? this.cave.lightAt(this.heli.pos, this.sunDir) : null;
+        this.heli.dust.setLight(this.weather.dustLight, hole ? Math.max(0.03, 0.5 * (hole.sun + hole.sky)) : 1);
+      }
+      this.heli.enclosed = !!this.cave && this.cave.depth(this.heli.pos) > 0;
       this.heli.update(dt, { fwd: d.throttle - d.brake, yaw: d.steer, lift: this.input.lift }, true);
       // Under the cave roof the helicopter cannot climb through the rock.
       const hp = this.heli.pos;

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { markRange } from '../render/upload';
 import type { TerrainData } from '../terrain/TerrainData';
 import { buildIngenuity } from '../rover/models/nasa';
 import { world } from '../world';
 import { disposeTree } from '../render/dispose';
+import { HeliDust } from './HeliDust';
+import { RotorBlur } from './RotorBlur';
 
 /**
  * Ingenuity Mars Helicopter (NASA/JPL, 2021).
@@ -15,10 +16,11 @@ import { disposeTree } from '../render/dispose';
  * flew 72 times, up to 24 m high, 10 m/s, 17 km in total. All flights were autonomous:
  * the radio delay to Earth (5–20 min) rules out remote piloting.
  *
- * Flight model: thrust along the rotor axis, attitude tilts to accelerate (as a
- * multirotor does), aerodynamic drag in the real air density, wind from the
- * weather, ground effect below ~0.6 m, hard landing above 1.2 m/s. Manual control
- * is a game liberty; T engages the autopilot that flies the real-style profile.
+ * Flight model, in steps of 1/240 s: the rotors' thrust along the mast, the craft leaning to accelerate and to
+ * hold against the wind; the attitude answers like a springy inner loop, the thrust with a short lag; ground
+ * effect; four springy legs that stand on the real slope, bounce a little and slide. With the sticks let go the
+ * autopilot holds height and place, and it climbs ahead of rising ground. Manual control is a game liberty;
+ * T engages the autopilot that flies the real-style profile.
  */
 const MASS = 1.8;
 const HOVER_W = 350;
@@ -28,32 +30,24 @@ const RPM = 2537;
 const MAX_TILT = THREE.MathUtils.degToRad(22);
 const VMAX = 10;
 const ALT_MAX = 30;
+const STEP = 1 / 240;
+/** Centre of mass over the footpads, m; moment of inertia about a level axis, kg m2 (estimates). */
+const COM = 0.24;
+const INERTIA = 0.045;
+/** One leg: stiffness, N/m, and damping, N s/m; friction of the pads. */
+const LEG_K = 1500;
+const LEG_C = 18;
+const GRIP = 0.7;
+/** Attitude loop: natural frequency, rad/s, and damping. */
+const ATT_W = 9;
+const ATT_D = 0.72;
+/** Speeds change no faster than this, m/s2 (along, up). */
+const SLEW = 1.4;
+const SLEW_UP = 2.2;
+/** Pull of the air on the turning rotors, 1/s per m/s of airspeed. */
+const AIR = 0.035;
 
 type Phase = 'landed' | 'spinup' | 'manual' | 'auto' | 'crashed';
-
-interface DustP {
-  p: THREE.Vector3;
-  v: THREE.Vector3;
-  life: number;
-  age: number;
-  size: number;
-}
-
-/** Soft dust puffs: round, growing and fading (not square sprites). */
-function dustMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    uniforms: { uColor: { value: new THREE.Color(0.42, 0.27, 0.17) }, uScale: { value: 600 }, uLight: { value: 1 } },
-    vertexShader: `attribute float aSize; attribute float aAlpha; varying float vA; uniform float uScale;
-      void main() { vA = aAlpha; vec4 mv = modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = aSize * uScale / max(-mv.z, 0.1); gl_Position = projectionMatrix * mv; }`,
-    fragmentShader: `uniform vec3 uColor; uniform float uLight; varying float vA;
-      void main() { vec2 d = gl_PointCoord - 0.5; float r = dot(d, d) * 4.0; if (r > 1.0) discard;
-        // Dust only scatters the light there is: dark at night (it is not self-lit).
-        gl_FragColor = vec4(uColor * uLight, vA * (1.0 - r) * (1.0 - r) * (0.3 + 0.7 * uLight)); }`,
-    transparent: true,
-    depthWrite: false,
-  });
-}
 
 export class Helicopter {
   readonly object = new THREE.Group();
@@ -68,14 +62,34 @@ export class Helicopter {
   readonly pad = new THREE.Vector3();
   /** Rotor-axis tilt (visual + thrust direction). */
   private tilt = new THREE.Vector2();
-  private rotors: [THREE.Object3D, THREE.Object3D] | null = null;
-  private discs: THREE.Mesh[] = [];
+  private tiltRate = new THREE.Vector2();
+  private yawRate = 0;
+  /** Thrust now, N; the speeds the flight software asks for, and the push that balances the wind. */
+  private thrust = 0;
+  private goV = new THREE.Vector2();
+  private goUp = 0;
+  private trim = new THREE.Vector2();
+  /** Height and place it holds with the sticks let go; metres it keeps over rising ground. */
+  private holdY: number | null = null;
+  private holdAt: THREE.Vector2 | null = null;
+  private keep = 1.5;
+  /** Smoothed ground height for the autopilot's altimeter. */
+  private below: number | null = null;
+  /** Footpads (body axes) and the ground under each. */
+  private feet = [[0.23, 0.23], [0.23, -0.23], [-0.23, 0.23], [-0.23, -0.23]].map(([x, z]) => ({ x, z, g: 0 }));
+  private touching = 0;
+  private touchFor = 0;
+  private quiet = 0;
+  private rest = false;
+  private acc = 0;
+  private time = 0;
+  /** Wrecked: how far it has toppled, 0..1. */
+  private topple = 0;
+  private rotors: RotorBlur[] = [];
   private route: THREE.Vector3[] = [];
   private wp = 0;
   private hold = 0;
-  private dust: DustP[] = [];
-  private dustMesh: THREE.Points;
-  private dustGeo: THREE.BufferGeometry;
+  readonly dust = new HeliDust();
   private audio: { osc: OscillatorNode[]; gain: GainNode } | null = null;
   readonly camAnchor = new THREE.Object3D();
   flightTime = 0;
@@ -90,19 +104,7 @@ export class Helicopter {
     const m = buildIngenuity();
     if (m) {
       this.object.add(m.root);
-      this.rotors = m.rotors;
-      // Motion-blurred rotor discs (the blades are a blur at 42 rev/s).
-      for (const y of [0.41, 0.31]) {
-        const disc = new THREE.Mesh(
-          new THREE.RingGeometry(0.06, 0.6, 48),
-          // Lit like the rest of the craft (a blur of real blades), not self-lit: dark at night.
-          new THREE.MeshLambertMaterial({ color: 0x6a645c, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }),
-        );
-        disc.rotation.x = -Math.PI / 2;
-        disc.position.y = y;
-        this.object.add(disc);
-        this.discs.push(disc);
-      }
+      this.rotors = [new RotorBlur(m.rotors[0], m.root, 1), new RotorBlur(m.rotors[1], m.root, -1)];
     } else {
       const b = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.15, 0.2), new THREE.MeshStandardMaterial({ color: 0x888888 }));
       b.position.y = 0.2;
@@ -112,21 +114,16 @@ export class Helicopter {
     this.camAnchor.position.set(0, 0.06, 0.12);
     this.camAnchor.rotation.set(-0.38, Math.PI, 0);
     this.object.add(this.camAnchor);
-    this.dustGeo = new THREE.BufferGeometry();
-    this.dustGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(600 * 3), 3));
-    this.dustGeo.setAttribute('aSize', new THREE.BufferAttribute(new Float32Array(600), 1));
-    this.dustGeo.setAttribute('aAlpha', new THREE.BufferAttribute(new Float32Array(600), 1));
-    this.dustMesh = new THREE.Points(this.dustGeo, dustMaterial());
-    this.dustMesh.frustumCulled = false;
-    this.object.updateMatrixWorld();
+    this.settle();
+    this.pose();
   }
 
   get dustObject(): THREE.Object3D {
-    return this.dustMesh;
+    return this.dust.mesh;
   }
 
   get agl(): number {
-    return this.pos.y - this.groundAt(this.pos.x, this.pos.z, this.pos.y);
+    return Math.max(0, this.pos.y - this.groundAt(this.pos.x, this.pos.z, this.pos.y));
   }
 
   /** Remaining flight time to the reserve, s. */
@@ -160,8 +157,8 @@ export class Helicopter {
   /** Stop the rotor sound and free the audio nodes (vehicle switched). */
   dispose(): void {
     disposeTree(this.object);
-    this.dustGeo.dispose();
-    (this.dustMesh.material as THREE.Material).dispose();
+    this.dust.dispose();
+    for (const r of this.rotors) r.dispose();
     if (!this.audio) return;
     for (const o of this.audio.osc) {
       try {
@@ -232,12 +229,16 @@ export class Helicopter {
     this.battery = 1;
     this.route = [];
     this.pos.copy(this.pad);
-    this.vel.set(0, 0, 0);
-    this.tilt.set(0, 0);
     this.phase = 'landed';
     this.rpm = 0;
+    this.topple = 0;
+    this.settle();
+    this.pose();
     this.status = 'heliReset';
   }
+
+  /** In a cave or its shaft. */
+  enclosed = false;
 
   /** Sunlight on the solar panel (0..1, set by the game): no charging in shadow or in a cave. */
   sunlight = 1;
@@ -249,10 +250,41 @@ export class Helicopter {
     this.route = [];
   }
 
+  /** Standing still on its legs, as the ground under them lies. */
+  private settle(): void {
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
+    let sum = 0, tx = 0, tz = 0, n = 0;
+    for (const f of this.feet) {
+      const x = c * f.x + s * f.z, z = -s * f.x + c * f.z;
+      f.g = this.groundAt(this.pos.x + x, this.pos.z + z, this.pos.y + 0.3);
+      sum += f.g;
+      tx -= f.g * x;
+      tz -= f.g * z;
+      n += (x * x + z * z) / 2;
+    }
+    this.tilt.set(Math.atan(tx / n), Math.atan(tz / n));
+    this.pos.y = sum / 4 - (MASS * world().gravity) / 4 / LEG_K;
+    this.vel.set(0, 0, 0);
+    for (const a of [this.tiltRate, this.trim, this.goV]) a.set(0, 0);
+    this.goUp = this.thrust = this.yawRate = 0;
+    this.holdY = this.below = null;
+    this.holdAt = null;
+    this.rest = true;
+  }
+
   update(dt: number, cmd: { fwd: number; yaw: number; lift: number }, active: boolean): void {
-    const g = world().gravity;
-    const rho = world().airDensity;
     const ground = this.groundAt(this.pos.x, this.pos.z, this.pos.y);
+    // The ground it is about to reach: it must not fly into a rising slope.
+    let ahead = ground;
+    // (Where it is steeper than it can climb at this speed it slows down in time.)
+    let ease = 1;
+    for (const s of [0.8, 1.6, 2.6, 4, 6]) {
+      const y = this.groundAt(this.pos.x + this.vel.x * s, this.pos.z + this.vel.z * s, this.pos.y);
+      if (this.enclosed && y > this.pos.y) continue; // (rock beside it, not a rise of the ground)
+      if (s < 4.5) ahead = Math.max(ahead, y);
+      ease = Math.min(ease, (1.7 * s) / Math.max(1e-3, y + this.keep - this.pos.y));
+    }
+    this.below = this.below === null || Math.abs(ground - this.below) > 4 ? ground : this.below + (ahead - this.below) * (1 - Math.exp(-dt * 2.5));
     const manualInput = active && (Math.abs(cmd.fwd) > 0.05 || Math.abs(cmd.lift) > 0.05 || Math.abs(cmd.yaw) > 0.05);
     const mayTake = this.route.length > 1 || this.status === 'heliLanding';
     if (manualInput && this.phase === 'auto' && mayTake) {
@@ -278,12 +310,25 @@ export class Helicopter {
       const aglNow = this.pos.y - ground;
       if (vzT < 0) vzT = Math.max(vzT, -THREE.MathUtils.lerp(0.7, 2.5, THREE.MathUtils.clamp((aglNow - 2) / 4, 0, 1)));
       const f = new THREE.Vector2(Math.sin(this.yaw), Math.cos(this.yaw));
-      vT.copy(f).multiplyScalar(cmd.fwd * VMAX);
+      vT.copy(f).multiplyScalar(cmd.fwd * VMAX * Math.max(0.12, Math.min(1, ease)));
       yawRate = -cmd.yaw * 1.2;
       if (this.pos.y - ground > ALT_MAX && vzT > 0) vzT = 0;
+      // Sticks let go: it stays where it is, at the height it has.
+      if (Math.abs(cmd.lift) > 0.05) this.holdY = null;
+      else {
+        if (this.holdY === null) {
+          this.holdY = this.pos.y + this.vel.y * 0.35;
+          this.keep = THREE.MathUtils.clamp(aglNow, 0.5, 2);
+        }
+        this.holdY = Math.max(this.holdY, ahead + this.keep);
+        vzT = THREE.MathUtils.clamp((this.holdY - this.pos.y) * 1.2, -1, 2.5);
+      }
+      if (Math.abs(cmd.fwd) > 0.05) this.holdAt = null;
+      else if (!this.holdAt && Math.hypot(this.vel.x, this.vel.z) < 0.35) this.holdAt = new THREE.Vector2(this.pos.x, this.pos.z);
+      if (this.holdAt) vT.set(this.holdAt.x - this.pos.x, this.holdAt.y - this.pos.z).multiplyScalar(0.7).clampLength(0, 1);
     } else if (this.phase === 'auto') {
       const w = this.route[this.wp];
-      const target = new THREE.Vector3(w.x, ground + w.y, w.z);
+      const target = new THREE.Vector3(w.x, (w.y > 0 ? this.below : ground) + w.y, w.z);
       const d = new THREE.Vector3().subVectors(target, this.pos);
       const dh = Math.hypot(d.x, d.z);
       vzT = THREE.MathUtils.clamp(d.y * 0.8, -1, 1);
@@ -293,7 +338,7 @@ export class Helicopter {
         const want = Math.atan2(d.x, d.z);
         yawRate = THREE.MathUtils.clamp(THREE.MathUtils.euclideanModulo(want - this.yaw + Math.PI, Math.PI * 2) - Math.PI, -1, 1) * 1.2;
       }
-      if (dh < 0.6 && Math.abs(d.y) < 0.4) {
+      if (w.y > 0 && dh < 0.6 && Math.abs(d.y) < 0.4) { // (the last point is reached by standing on it)
         this.hold += dt;
         if (this.hold > (this.wp === 0 && this.route.length > 1 ? 4 : 1.0)) {
           this.wp++;
@@ -310,62 +355,16 @@ export class Helicopter {
       // waypoint made the rate fade to zero just above the ground: it hovered there).
       if (this.wp === this.route.length - 1 && w.y === 0) vzT = Math.max(-0.8, Math.min(vzT, -0.5));
     }
-    // The landing waypoint (height 0) is reached when the legs touch: the rotor stops then
-    // (it kept spinning, the craft "hovering" on the ground, after a reserve landing).
-    if (this.phase === 'auto' && this.route.length && this.route[this.route.length - 1].y === 0 && this.wp >= this.route.length - 1 && this.pos.y - ground < 0.06) {
-      this.phase = 'landed';
-      this.route = [];
-      this.status = 'heliLanded';
+    if (this.phase !== 'manual') {
+      this.holdY = null;
+      this.holdAt = null;
     }
-    if (this.phase === 'crashed' || this.phase === 'landed') vzT = 0;
+    const ends = this.phase === 'auto' && this.route.length > 0 && this.route[this.route.length - 1].y === 0 && this.wp >= this.route.length - 1;
+    this.fly(dt, vT, vzT, yawRate, ends || (this.phase === 'manual' && cmd.lift < -0.05));
 
-    // Attitude: tilt toward the velocity error, limited, first-order servo.
-    const vh = new THREE.Vector2(this.vel.x, this.vel.z);
-    const aWant = vT.sub(vh).multiplyScalar(1.6);
-    const aMax = g * Math.tan(MAX_TILT);
-    if (aWant.length() > aMax) aWant.setLength(aMax);
-    const tiltT = new THREE.Vector2(Math.atan(aWant.x / g), Math.atan(aWant.y / g));
-    this.tilt.lerp(tiltT, 1 - Math.exp(-dt * 6));
-    this.yaw += yawRate * dt;
-
-    // Thrust (rotor speed is fixed; collective sets it), drag in the real air density, wind.
-    const spin = this.rpm / RPM;
-    const lift = spin * spin;
-    const groundEffect = 1 + 0.12 * Math.max(0, 1 - (this.pos.y - ground) / 0.6);
-    // Vertical thrust component must carry the weight: divide by cos(tilt).
-    const tNeed = (MASS * (g + THREE.MathUtils.clamp((vzT - this.vel.y) * 2.5, -g, g * 0.6))) / Math.cos(this.tilt.length());
-    const T = this.phase === 'landed' || this.phase === 'crashed' ? 0 : Math.min(tNeed / Math.max(groundEffect, 1e-3), MASS * g * 1.45) * lift * groundEffect;
-    const ax = Math.sin(this.tilt.x), az = Math.sin(this.tilt.y);
-    const acc = new THREE.Vector3((T * ax) / MASS, (T * Math.cos(this.tilt.length())) / MASS - g, (T * az) / MASS);
-    const rel = new THREE.Vector3().subVectors(this.vel, this.wind());
-    const drag = 0.5 * rho * rel.lengthSq() * 1.0 * 0.12; // Cd·A ≈ 0.12 m² (body, legs, rotor hubs)
-    if (rel.lengthSq() > 1e-6) acc.addScaledVector(rel.normalize(), -drag / MASS);
-    const onGround = this.pos.y <= ground + 0.001;
-    if (!(onGround && acc.y < 0)) {
-      this.vel.addScaledVector(acc, dt);
-      this.pos.addScaledVector(this.vel, dt);
-    }
-
-    // Ground contact.
-    if (this.pos.y < ground) {
-      const vy = this.vel.y;
-      this.pos.y = ground;
-      if (vy < -3 || this.vel.length() > 5) {
-        this.phase = 'crashed';
-        this.status = 'heliCrash';
-      } else if (this.phase !== 'crashed' && (this.phase !== 'spinup')) {
-        if (vzT <= 0 && this.phase !== 'landed') {
-          this.phase = 'landed';
-          this.route = [];
-          this.status = this.status === 'heliCrash' ? this.status : 'heliLanded';
-        }
-      }
-      this.vel.set(0, 0, 0);
-    }
-
-    // Battery: ~350 W in hover (more when climbing / fast), recharge on the pad from the solar panel
-    // (in reality ~ one sol; accelerated in the game).
-    const power = flying ? HOVER_W * (1 + 0.15 * Math.max(0, this.vel.y) + 0.01 * this.vel.lengthSq()) * spin : 0;
+    const spin = this.rpm / RPM, load = this.thrust / (MASS * world().gravity);
+    // Battery: ~350 W in hover, more in a climb and at speed, less with the blades flat on the ground.
+    const power = flying ? HOVER_W * (0.35 + 0.65 * Math.max(0, load) ** 1.5 + 0.12 * Math.max(0, this.vel.y) + 0.01 * this.vel.lengthSq()) * spin ** 3 : 0;
     this.battery -= (power * dt) / 3600 / BATTERY_WH;
     // Charging from the solar panel (accelerated in the game: in reality about a sol per flight).
     if (this.phase === 'landed') this.battery = Math.min(1, this.battery + dt * 0.02 * this.sunlight);
@@ -378,94 +377,146 @@ export class Helicopter {
     }
     if (flying) this.flightTime += dt;
 
-    // Visual pose.
+    if (this.phase === 'crashed' && this.pos.y - ground < 0.3) this.topple = Math.min(1, this.topple + dt * (0.4 + 3 * this.topple));
+    this.pose();
+    for (const r of this.rotors) r.update(this.rpm, dt);
+    this.dust.update(dt, this.pos, this.pos.y - ground, spin * Math.sqrt(Math.max(0.12, Math.min(1.2, load))), this.wind(), this.groundAt);
+    if (this.audio) {
+      // (Under load the blades slap louder.)
+      this.audio.gain.gain.value = 0.08 * spin * (0.55 + 0.45 * Math.min(1.4, load));
+      for (const [i, o] of this.audio.osc.entries()) o.frequency.value = (84.6 * (i + 1) * this.rpm) / RPM + 1;
+    }
+  }
+
+  /** The flight itself: forces and moments in short steps. */
+  private fly(dt: number, vT: THREE.Vector2, vzT: number, yawT: number, landing: boolean): void {
+    if (this.rest && (this.phase === 'landed' || this.phase === 'spinup')) return;
+    this.rest = false;
+    const g = world().gravity, W = MASS * g, wind = this.wind(), p = this.pos, v = this.vel, t = this.tilt, o = this.tiltRate;
+    this.acc = Math.min(this.acc + dt, 0.1);
+    const near = p.y - this.groundAt(p.x, p.z, p.y) < 1.5, lim = g * Math.tan(MAX_TILT), windy = Math.hypot(wind.x, wind.z);
+    const ease = (a: number, b: number, d: number) => a + Math.max(-d, Math.min(d, b - a));
+    for (let k = 0; this.acc >= STEP; this.acc -= STEP, k++) {
+      this.time += STEP;
+      const now = this.time, s = Math.sin(this.yaw), c = Math.cos(this.yaw), rotor = this.phase === 'manual' || this.phase === 'auto';
+      if (near && k % 4 === 0) for (const f of this.feet) f.g = this.groundAt(p.x + c * f.x + s * f.z, p.z - s * f.x + c * f.z, p.y + 0.3);
+      const floor = near ? (this.feet[0].g + this.feet[1].g + this.feet[2].g + this.feet[3].g) / 4 : -1e9, h = p.y - floor;
+
+      // --- What the software asks for: speeds that change smoothly, then a lean and a thrust.
+      const dx = vT.x - this.goV.x, dz = vT.y - this.goV.y, dl = Math.hypot(dx, dz), q = dl > SLEW * STEP ? (SLEW * STEP) / dl : 1;
+      this.goV.x += dx * q;
+      this.goV.y += dz * q;
+      this.goUp = ease(this.goUp, vzT, SLEW_UP * STEP);
+      const ex = this.goV.x - v.x, ez = this.goV.y - v.z;
+      if (rotor && !this.touching) {
+        this.trim.x = THREE.MathUtils.clamp(this.trim.x + ex * 0.6 * STEP, -0.8, 0.8);
+        this.trim.y = THREE.MathUtils.clamp(this.trim.y + ez * 0.6 * STEP, -0.8, 0.8);
+      }
+      let ax = ex * 1.7 + this.trim.x, az = ez * 1.7 + this.trim.y;
+      const al = Math.hypot(ax, az);
+      if (al > lim) {
+        ax *= lim / al;
+        az *= lim / al;
+      }
+      const lean = Math.cos(Math.min(1.2, t.length()));
+      const ask = rotor ? Math.min(1.45 * W, Math.max(0.35 * W, (MASS * (g + (this.goUp - v.y) * 4)) / lean)) : 0;
+      this.thrust += (ask * (this.rpm / RPM) ** 2 - this.thrust) * Math.min(1, STEP / 0.07);
+
+      // --- The air: the wind with its gusts, the craft's own churned-up outflow near the ground.
+      const churn = near ? 0.5 * Math.max(0, 1 - h / 1.5) * (this.thrust / W) : 0, rough = 0.07 * windy + churn;
+      const n1 = Math.sin(now * 1.9) + Math.sin(now * 4.7 + 1.3) + Math.sin(now * 11.3 + 0.7), n2 = Math.sin(now * 2.3 + 2.1) + Math.sin(now * 5.3) + Math.sin(now * 9.7 + 4);
+      const rx = v.x - wind.x - rough * n1, rz = v.z - wind.z - rough * n2, ry = v.y - 0.3 * rough * (n1 - n2);
+      const air = MASS * AIR + 0.5 * world().airDensity * Math.hypot(rx, ry, rz) * 0.12;
+      const push = this.thrust * (1 + 0.12 * Math.max(0, 1 - h / 0.6));
+      let Fx = push * Math.sin(t.x) - air * rx, Fy = push * lean - W - air * ry, Fz = push * Math.sin(t.y) - air * rz;
+
+      // --- Lean: the loop holds it as far as there is thrust to work with.
+      const hold = Math.min(1, this.thrust / W), shake = hold * (0.15 + 0.6 * rough);
+      let mx = hold * (ATT_W * ATT_W * (Math.atan(ax / g) - t.x) - 2 * ATT_W * ATT_D * o.x) + shake * n2;
+      let mz = hold * (ATT_W * ATT_W * (Math.atan(az / g) - t.y) - 2 * ATT_W * ATT_D * o.y) + shake * n1;
+
+      // --- The legs.
+      let on = 0;
+      if (h < 0.4)
+        for (const f of this.feet) {
+          const x = c * f.x + s * f.z, z = -s * f.x + c * f.z, deep = f.g - (p.y - Math.sin(t.x) * x - Math.sin(t.y) * z);
+          if (deep <= 0) continue;
+          const vy = v.y - o.x * x - o.y * z;
+          if (!on && !this.touching && this.phase !== 'crashed' && (vy < -3 || Math.hypot(v.x, v.z) > 5)) this.crash('heliCrash');
+          on++;
+          const N = Math.max(0, LEG_K * deep - LEG_C * vy), sx = v.x - o.x * COM, sz = v.z - o.y * COM, sl = Math.hypot(sx, sz), grip = (N * GRIP * Math.min(1, sl / 0.08)) / (sl || 1);
+          Fy += N;
+          Fx -= grip * sx;
+          Fz -= grip * sz;
+          mx += (COM * grip * sx - N * (x - COM * Math.sin(t.x))) / INERTIA;
+          mz += (COM * grip * sz - N * (z - COM * Math.sin(t.y))) / INERTIA;
+        }
+      this.touching = on;
+      o.x += mx * STEP;
+      o.y += mz * STEP;
+      t.x += o.x * STEP;
+      t.y += o.y * STEP;
+      v.x += (Fx / MASS) * STEP;
+      v.y += (Fy / MASS) * STEP;
+      v.z += (Fz / MASS) * STEP;
+      p.addScaledVector(v, STEP);
+      this.yawRate = ease(this.yawRate, on ? 0 : yawT, 4 * STEP);
+      if (!on) this.yaw += this.yawRate * STEP;
+
+      if (this.phase === 'crashed') {
+        // (It is laid on its side by pose.)
+        o.multiplyScalar(0.98);
+        t.clampLength(0, 0.7);
+        if (p.y < floor - 0.05) {
+          p.y = floor - 0.05;
+          v.set(0, 0, 0);
+        }
+      } else if (on && t.length() > 0.9) this.crash('heliCrash');
+      // Down: at least two feet have stood for a moment, and it is told to land.
+      this.touchFor = on > 1 ? this.touchFor + STEP : 0;
+      if (rotor && landing && this.phase !== 'crashed' && this.touchFor > 0.12 && Math.abs(v.y) < 0.4) {
+        this.phase = 'landed';
+        this.route = [];
+        this.status = 'heliLanded';
+      }
+      if (this.phase !== 'landed') continue;
+      this.quiet = v.length() < 0.03 && o.length() < 0.05 && on > 2 && this.thrust < 0.05 * W ? this.quiet + STEP : 0;
+      if (this.quiet < 0.3) continue;
+      this.quiet = this.thrust = this.goUp = 0;
+      this.rest = true;
+      v.set(0, 0, 0);
+      for (const a of [o, this.trim, this.goV]) a.set(0, 0);
+      break;
+    }
+    // A blade that touches the ground breaks.
+    if (near && (this.phase === 'manual' || this.phase === 'auto'))
+      for (let i = 0; i < 6; i++) {
+        const a = (i * Math.PI) / 3, x = Math.sin(a) * 0.6, z = Math.cos(a) * 0.6;
+        if (p.y + 0.31 - Math.sin(t.x) * x - Math.sin(t.y) * z > this.groundAt(p.x + x, p.z + z, p.y + 0.3)) continue;
+        this.crash('heliCrash');
+        break;
+      }
+  }
+
+  /** Put the model where the craft is. */
+  private pose(): void {
     this.object.position.copy(this.pos);
     // The tilt vector is in world axes: express it as pitch about the body's lateral
     // axis and roll about its longitudinal axis (heading = yaw, nose along +z).
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
-    const tFwd = this.tilt.x * sy + this.tilt.y * cy;
-    const tSide = this.tilt.x * cy - this.tilt.y * sy;
-    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tFwd, this.yaw, -tSide, 'YXZ'));
-    if (this.phase === 'crashed') {
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.tilt.x * sy + this.tilt.y * cy, this.yaw, -(this.tilt.x * cy - this.tilt.y * sy), 'YXZ'));
+    if (this.topple > 0) {
       // Toppled on its side: lying on two legs and the rotor tips, body clear of the ground.
-      q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 1.1));
-      this.object.position.y += 0.28;
+      const k = THREE.MathUtils.smoothstep(this.topple, 0, 1);
+      q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 1.1 * k));
+      this.object.position.y += 0.28 * k;
     }
     this.object.quaternion.copy(q);
-    if (this.rotors) {
-      // Shown at an alias-free rate; the blur discs carry the true speed.
-      const vis = Math.min(this.rpm / 60, 7) * Math.PI * 2 * dt;
-      this.rotors[0].rotation.y += vis;
-      this.rotors[1].rotation.y -= vis;
-      for (const d of this.discs) (d.material as THREE.MeshLambertMaterial).opacity = 0.32 * THREE.MathUtils.smoothstep(this.rpm, 300, 2000);
-    }
-    this.updateDust(dt, ground, spin);
-    if (this.audio) {
-      this.audio.gain.gain.value = 0.08 * spin;
-      for (const [i, o] of this.audio.osc.entries()) o.frequency.value = (84.6 * (i + 1) * this.rpm) / RPM + 1;
-    }
+    this.object.updateMatrixWorld();
   }
 
   /** Audibility falls with distance from the listener (thin air: −20 dB at ~30 m). */
   setListener(dist: number): void {
     if (this.audio) this.audio.gain.gain.value *= 1 / (1 + (dist / 8) ** 2);
-  }
-
-  /**
-   * Rotor downwash raises dust near the ground. The jet turns outward along the
-   * surface (a wall jet): dust leaves in a ring, spreading and slowing, then the thin
-   * CO2 wind carries it and the fine fraction (~10 µm) settles slowly.
-   */
-  private updateDust(dt: number, ground: number, spin: number): void {
-    const h = this.pos.y - ground;
-    if (spin > 0.6 && h < 3 && this.dust.length < 600) {
-      const rate = (3 - h) * 40 * spin * spin;
-      const n = Math.floor(rate * dt) + (Math.random() < (rate * dt) % 1 ? 1 : 0);
-      for (let i = 0; i < n; i++) {
-        const a = Math.random() * Math.PI * 2;
-        const r = 0.3 + Math.random() * 0.6;
-        const x = this.pos.x + Math.cos(a) * r, z = this.pos.z + Math.sin(a) * r;
-        const sp = (1.5 + Math.random() * 3) * (1 - h / 3);
-        this.dust.push({
-          p: new THREE.Vector3(x, this.terrain.height(x, z) + 0.05, z),
-          v: new THREE.Vector3(Math.cos(a) * sp, 0.15 + Math.random() * 0.5, Math.sin(a) * sp),
-          life: 2.5 + Math.random() * 2.5,
-          age: 0,
-          size: 0.15 + Math.random() * 0.2,
-        });
-      }
-    }
-    const g = world().gravity;
-    const w = this.wind();
-    const pos = this.dustGeo.getAttribute('position') as THREE.BufferAttribute;
-    const sz = this.dustGeo.getAttribute('aSize') as THREE.BufferAttribute;
-    const al = this.dustGeo.getAttribute('aAlpha') as THREE.BufferAttribute;
-    let k = 0;
-    for (let i = this.dust.length - 1; i >= 0; i--) {
-      const d = this.dust[i];
-      d.age += dt;
-      // Drag toward the wind (Stokes time ~0.6 s for fine dust in Mars air), slow settling.
-      const kd = Math.min(1, dt * 1.6);
-      d.v.x += (w.x - d.v.x) * kd;
-      d.v.z += (w.z - d.v.z) * kd;
-      d.v.y += (-g * 0.05 - d.v.y * 1.5) * dt;
-      d.p.addScaledVector(d.v, dt);
-      const gy = this.terrain.height(d.p.x, d.p.z);
-      if (d.p.y < gy + 0.02) d.p.y = gy + 0.02;
-      if (d.age >= d.life) {
-        this.dust.splice(i, 1);
-        continue;
-      }
-      const t = d.age / d.life;
-      pos.setXYZ(k, d.p.x, d.p.y, d.p.z);
-      sz.setX(k, d.size * (1 + t * 5)); // the puff spreads as it mixes
-      al.setX(k, 0.22 * Math.min(1, d.age * 4) * (1 - t));
-      k++;
-    }
-    // Only the live puffs (packed at the front) go to the GPU.
-    markRange(pos, 0, k * 3);
-    markRange(sz, 0, k);
-    markRange(al, 0, k);
-    this.dustGeo.setDrawRange(0, k);
   }
 }

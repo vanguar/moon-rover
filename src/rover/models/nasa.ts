@@ -320,12 +320,52 @@ function workLights(root: THREE.Object3D, mastHead: THREE.Vector3): { lights: TH
   };
 }
 
+/**
+ * As it stands in the photos from Mars: near-black blades (the model's carbon weave is far too coarse), a dull
+ * foil box, and fine tan dust on everything that faces up.
+ */
+function weathered(o: THREE.Object3D): void {
+  o.traverse((m) => {
+    const s = (m as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (!s?.isMeshStandardMaterial || s.userData.dusty) return;
+    s.userData.dusty = true;
+    if (s.name === 'blades') {
+      s.map = null;
+      s.color.set(0x171513);
+      s.roughness = 0.62;
+    }
+    const k = s.name === 'blades' ? 0.05 : s.name === 'chopper_sp' ? 0.22 : 0.42;
+    s.onBeforeCompile = (c) => {
+      c.vertexShader = c.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vOwn;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvOwn = position;');
+      c.fragmentShader = c.fragmentShader
+        .replace('#include <common>', `#include <common>
+          varying vec3 vOwn;
+          float grain(vec3 p) { return fract(sin(dot(p, vec3(12.99, 78.23, 37.72))) * 43758.5); }
+          float speck(vec3 p) {
+            vec3 i = floor(p), f = fract(p), e = vec3(1.0, 0.0, 0.0);
+            f = f * f * (3.0 - 2.0 * f);
+            return mix(mix(mix(grain(i), grain(i + e.xyy), f.x), mix(grain(i + e.yxy), grain(i + e.xxy), f.x), f.y),
+              mix(mix(grain(i + e.yyx), grain(i + e.xyx), f.x), mix(grain(i + e.yxx), grain(i + e.xxx), f.x), f.y), f.z);
+          }`)
+        .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+          float up = inverseTransformDirection(normalize(vNormal), viewMatrix).y * (gl_FrontFacing ? 1.0 : -1.0);
+          float film = ${k.toFixed(2)} * smoothstep(-0.5, 0.9, up) * (0.45 + 0.8 * speck(vOwn * 90.0) * (0.5 + speck(vOwn * 23.0)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.44, 0.30, 0.20), film);
+          roughnessFactor = mix(roughnessFactor, 0.95, film);
+          metalnessFactor *= 1.0 - film;`);
+    };
+    s.customProgramCacheKey = () => `ingenuity-${k}`;
+    s.needsUpdate = true;
+  });
+}
+
 /** Ingenuity: the two coaxial rotors are separate nodes and spin in opposite directions. */
 export function buildIngenuity(): { root: THREE.Object3D; rotors: [THREE.Object3D, THREE.Object3D] } | null {
   const g = nasaModel('ingenuity');
   if (!g) return null;
   const root = g.scene.clone(true);
   prepare(root);
+  weathered(root);
   // The rotor nodes carry their own tilted local frames: spin each one inside a pivot
   // aligned with the mast (the model's vertical axis through x = z = 0).
   root.updateMatrixWorld(true);
