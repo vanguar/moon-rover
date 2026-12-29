@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { len, noise2, smooth } from './noise';
 import { shade } from './cliffplan';
 import { LAKE, lakeR, lakeShade } from './lakeplan';
-import { carve, CAVE_END, CAVES, farRiver, riverShade } from './riverplan';
+import { carve, ENDS, farRiver, riverShade } from './riverplan';
 import { horizon, zone, type Zone } from './places';
 
 /**
@@ -54,10 +54,8 @@ export class Ground {
     }
     level -= 1.5;
     // Where a passage of the canyon comes out on the plain, its floor meets the ground.
-    CAVES.forEach((c, k) => {
-      const [x, z] = c.line[c.line.length - 1];
-      CAVE_END[k] = k === 1 ? octaves(x, z, BIG, 11) + zone(x, z).h - 0.3 : null;
-    });
+    ENDS.tube = octaves(-34, -70, BIG, 11) + zone(-34, -70).h - 0.3;
+    ENDS.maze = octaves(-138, -80, BIG, 11) + zone(-138, -80).h + 2.6; // (the land lies higher there than its largest waves say)
     const farther = farRiver((-FAR_N / 2) * FAR_CELL, (-FAR_N / 2) * FAR_CELL, FAR_CELL, FAR_N);
     const fill = (d: Float32Array, n: number, cell: number, fine: boolean) => {
       for (let j = 0, k = 0; j < n; j++)

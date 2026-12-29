@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { TOUCH } from './device';
 import { noise3, rock } from './lakeplan';
 import { hash2, len, noise2, rng, smooth } from './noise';
-import { AREA, BOULDERS, CAVES, caveDist, caveLight, caveOf, floorAt, riverD, riverOut, rockD, topAt } from './riverplan';
-import { cliffMaterial, stoneMaterial } from './shaders';
+import { AREA, BOULDERS, CAVES, caveDist, caveLight, type Cave, caveOf, floorAt, riverD, riverOut, rockD, topAt } from './riverplan';
+import { Formations } from './formations';
+import { cliffMaterial, FIGURES, stoneMaterial } from './shaders';
 import { skinning, type V3 } from './skin';
 import { chip } from './stones';
 
@@ -96,15 +97,23 @@ function hollow(x: number, y: number, z: number, up: number, c: number): number 
     // A tall cleft: widest near the floor, closing upward, shelves where the water stood.
     e = Math.max(c + 0.5 + 1.9 * v * v + 0.3 * Math.sin(u * 2.1 + s), (u - C.high * (0.85 + 0.4 * noise3(x / 4, s, z / 4))) * 0.8);
   } else if (C.kind === 1) {
-    // A worn tube.
+    // A lava tube: an even vault, benches along the sides where the last flows stood.
     const w = Math.max(0, 3 + c);
-    e = (Math.sqrt((w / 3) ** 2 + (Math.max(0, u - 1.1) / (C.high - 1.1)) ** 2) - 1) * 2.4 + 0.25;
+    e = (Math.sqrt((w / 3) ** 2 + (Math.max(0, u - 1.1) / (C.high - 1.1)) ** 2) - 1) * 2.4 + 0.15 + 0.28 * smooth(1.05, 0.85, u) + 0.12 * Math.exp(-(((u - 1.7) / 0.14) ** 2));
+    return finishHollow(e + 0.5 * noise3(x / 3.4 + s, y / 3.2, z / 3.4) + 0.12 * noise3(x / 0.8, y / 0.5 + s, z / 0.8), C, x, y, z, up);
+  } else if (C.kind === 3) {
+    // Dissolved along a crack in the gypsum: straight sides, notched where the water stood, narrowing to a slot above.
+    e = Math.max(c + 0.1 + 0.16 * Math.max(0, u - 1.7) ** 2 - 0.22 * Math.exp(-(((u - 0.9) / 0.3) ** 2)), (u - C.high * (0.9 + 0.4 * noise3(x / 4, s, z / 4))) * 0.8);
+    return finishHollow(e + 0.55 * noise3(x / 2.4 + s, y / 2.4, z / 2.4) + 0.2 * noise3(x / 0.8, y / 0.8 + s, z / 0.8) + 0.1 * noise3(x / 0.35, y / 0.35, z / 0.35), C, x, y, z, up);
   } else {
     // Low and wide under a flat bed; the sides taper to a crack.
     e = Math.max(c - 0.5 * smooth(1.6, 0.4, Math.abs(u - 1.3)) - 0.1, (u - C.high * (0.92 + 0.3 * noise3(x / 5, s, z / 5)) + 0.12 * Math.max(0, c + 1) ** 2) * 0.9);
   }
   bedAt(bedOf(x, y, z));
-  e += 0.75 * noise3(x / 2.7 + s, y / 2.2, z / 2.7) + 0.3 * noise3(x / 0.95, y / 0.95 + s, z / 0.95) + 0.4 * bed.out * (C.kind === 1 ? 0.5 : 1) + 0.1 * noise3(x * 2.8, y * 2.8, z * 2.8) + (C.kind === 1 ? 0.1 : 0.32) * broken(x / 1.2, y / 1.2, z / 1.2);
+  e += 0.75 * noise3(x / 2.7 + s, y / 2.2, z / 2.7) + 0.3 * noise3(x / 0.95, y / 0.95 + s, z / 0.95) + 0.4 * bed.out + 0.1 * noise3(x * 2.8, y * 2.8, z * 2.8) + (C.kind === 2 ? 0.12 : 0.32) * broken(x / 1.2, y / 1.2, z / 1.2);
+  return finishHollow(e, C, x, y, z, up);
+}
+function finishHollow(e: number, C: Cave, x: number, y: number, z: number, up: number): number {
   if (C.hole && up > 1.6) {
     const [hx, hz, r] = C.hole;
     e = Math.min(e, (len(x - hx, z - hz) - r * (0.8 + 0.16 * (up - 2)) + 0.9 * noise3(x / 1.4, y / 1.4, z / 1.4)) * 0.8);
@@ -121,7 +130,8 @@ export class Canyon {
   readonly group = new THREE.Group();
   private todo: Piece[] = [];
   private work: { p: Piece; steps: Generator<void, THREE.BufferGeometry | null> } | null = null;
-  private mat = cliffMaterial();
+  private mat = cliffMaterial(false, true);
+  readonly formations: Formations;
   /** Tops of the rock from above, for the feet. */
   private tnx = Math.ceil(AREA.nx / TOPS);
   private tnz = Math.ceil(AREA.nz / TOPS);
@@ -148,6 +158,9 @@ export class Canyon {
         if (hi > lo) this.todo.push({ x, z, y0: Math.floor((lo - 0.9) / CELL) * CELL, y1: hi + 0.9 }) // (one grid for all: the pieces meet);
       }
     this.gravel();
+    this.formations = new Formations(solid);
+    this.group.add(this.formations.group);
+    this.figures();
     this.group.traverse((o) => (o.renderOrder = -1));
   }
 
@@ -239,11 +252,36 @@ export class Canyon {
     return Math.min(1, caveLight(x, z) / 0.62);
   }
 
+  /**
+   * Places where the stains and the relief of a wall happen to look like something from afar. Each is a spot on
+   * the rock seen from the river (or from inside a passage), with the way along the wall.
+   */
+  private figures(): void {
+    // from x, z, height above the floor; looking toward x, z; size (half height), m
+    const spots = [[-157.5, -142.5, 5.5, -167.5, -159.8, 1.6], [-72.5, -142.5, 3.6, -89.8, -152.5, 1.2], [-105, -125, 4.3, -95, -107.7, 1.5], [-27.5, -155, 2.6, -17.5, -172.3, 1.25]]; // (smooth stretches of the wall)
+    spots.forEach(([x, z, up, tx, tz, size], k) => {
+      const l = len(tx - x, tz - z), dx = (tx - x) / l, dz = (tz - z) / l, y = floorAt(x, z) + up;
+      for (let t = 0; t < 22; ) {
+        const d = solid(x + dx * t, y, z + dz * t);
+        if (d < 0.05) {
+          const e = 1.2, nx = solid(x + dx * t + e, y, z + dz * t) - solid(x + dx * t - e, y, z + dz * t), nz = solid(x + dx * t, y, z + dz * t + e) - solid(x + dx * t, y, z + dz * t - e), n = len(nx, nz) || 1;
+          FIGURES.uFigAt.value[k].set(x + dx * t, y, z + dz * t, size);
+          FIGURES.uFigX.value[k].set(nz / n, 0, -nx / n);
+          this.spots.push([x + dx * t, y, z + dz * t, nx / n, nz / n]);
+          return;
+        }
+        t += Math.max(0.08, d * 0.6);
+      }
+    });
+  }
+  /** (For the checks.) */
+  readonly spots: number[][] = [];
+
   /** Gravel and broken rock along the walls and on the floor of the passages. */
   private gravel(): void {
     const KINDS = 6, r = rng(21, 4, 960), lists: THREE.Matrix4[][] = Array.from({ length: KINDS * 2 }, () => []), q = new THREE.Quaternion(), e = new THREE.Euler();
     for (let n = TOUCH ? 9000 : 20000; n > 0; n--) {
-      const x = -190 + 220 * r(), z = -182 + 98 * r(), a = r(), b = r(), kind = Math.floor(r() * KINDS), tall = topAt(x, z) - floorAt(x, z), d = riverD(x, z), c = caveDist(x, z);
+      const x = -190 + 220 * r(), z = -188 + 104 * r(), a = r(), b = r(), kind = Math.floor(r() * KINDS), tall = topAt(x, z) - floorAt(x, z), d = riverD(x, z), c = caveDist(x, z);
       if (tall < 1.5) continue;
       const side = Math.min(-d, c < 0 ? -c : 99) < 0 ? -Math.max(d, c) : c < 0 && d > 0 ? -c : -d; // (distance from the wall)
       if (side < -0.3 || Math.min(d, c) > 0.3) continue;
@@ -275,8 +313,18 @@ function paint(x: number, y: number, z: number, cap: number, open: number, ny: n
   const lid = cap > 0.5 ? 0 : smooth(1.7, 1.1, top - y + 1.4 * noise3(x / 3.5, 2, z / 3.5)) * smooth(4, 6.5, top - floor);
   const mix = (k: 0 | 1 | 2, l: number) => t * ((c0[k] * (1 - m) + c1[k] * m) * (1 - lid) + l * lid);
   const tint: V3 = [mix(0, 0.5), mix(1, 0.485), mix(2, 0.47)];
-  let light = open, foot = up;
-  if (cap > 0.5) light = open * Math.sqrt(Math.min(1, 0.05 + caveLight(x, z) / 0.62)), foot = Math.max(up, up > 0.5 ? 9 : 0); // (its own darkness, not that of the map)
+  let light = open, foot = up, layer = b - 60;
+  if (cap > 0.5) {
+    const kind = CAVES[caveOf(x, z).n].kind, v = t * (0.85 + 0.3 * noise2(x * 1.3, z * 1.3 + y, 972));
+    // (Along a vault the beds run level with it: no hard edges between them there.)
+    const flat = 0.75 * smooth(0.4, 0.85, Math.abs(ny));
+    for (let k = 0; k < 3; k++) tint[k] += (t * [0.84, 0.81, 0.76][k] - tint[k]) * flat;
+    // Basalt glaze, its flow lines level with the floor; pale calcite; paler gypsum with thin partings of clay.
+    if (kind === 1) tint.splice(0, 3, 0.42 * v, 0.4 * v, 0.39 * v), layer = up * 1.5 + 0.2 * noise3(x / 2, y, z / 2);
+    else if (kind === 2) tint.splice(0, 3, ...[1.12, 1.03, 0.88].map((k, i) => v * (0.45 * k + 0.55 * tint[i] / t)));
+    else if (kind === 3) { const clay = 0.6 * smooth(0.12, 0.4, Math.abs(noise2(3, b * 1.1, 973) - 0.5)); tint.splice(0, 3, v * (1.22 - 0.62 * clay), v * (1.16 - 0.62 * clay), v * (1.04 - 0.56 * clay)); }
+  }
+  if (cap > 0.5) light = open * Math.sqrt(Math.min(1, 0.05 + caveLight(x, z) / 0.62)), foot = up + 9 * smooth(0.25, 1.3, up); // (its own darkness, not that of the map)
   else if (ny > 0.6 && up > 2) foot = 20;
-  return { tint, info: [Math.max(0, foot), b - 60, light] };
+  return { tint, info: [Math.max(0, foot), layer, light] };
 }

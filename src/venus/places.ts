@@ -20,7 +20,9 @@ export const PLACES = [
   { id: 'lake', x: LAKE.x, z: LAKE.z, r: 27 },
   { id: 'river', x: 6, z: -137, r: 14 },
   { id: 'cave', x: -80, z: -141, r: 9 },
-  { id: 'cave2', x: -43, z: -96, r: 9 },
+  { id: 'cave2', x: -41, z: -93, r: 9 },
+  { id: 'drip', x: -54, z: -181, r: 8 },
+  { id: 'maze', x: -139, z: -130, r: 9 },
 ] as const;
 const [HILL, DUNES, BLOCKS] = PLACES;
 /** Collapse pits over a lava tube: centre, radius, depth. */

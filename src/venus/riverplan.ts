@@ -15,7 +15,7 @@ const COURSE: P[] = [
   [52, -130, 21], [36, -131, 17], [18, -134, 14.5], [-4, -141, 11.5], [-24, -150, 9.5], [-44, -158, 8.6], [-62, -157, 8.2], [-73, -146, 7.6], [-76, -133, 7.4], [-86, -123, 7.8], [-100, -123, 7.6],
   [-109, -134, 7.6], [-115, -149, 8.4], [-129, -159, 9.4], [-147, -156, 8.8], [-163, -144, 8.6], [-180, -137, 9.4], [-199, -143, 11], [-222, -160, 15], [-262, -172, 22],
 ];
-/** Passages through the rock: axis with half width and height of the vault, ends in the open. `kind` 0 tall cleft, 1 round, 2 low and wide. */
+/** Passages through the rock: axis with half width and height of the vault, ends in the open. `kind` 0 tall cleft in limestone, 1 lava tube, 2 dripstone hall, 3 gypsum maze. */
 export interface Cave { line: P[]; high: number; kind: number; hole?: [number, number, number]; end?: number; seed: number }
 export const CAVES: Cave[] = [
   // Across the neck of the loop: the water once took the short way.
@@ -23,8 +23,21 @@ export const CAVES: Cave[] = [
   // From the canyon up to the plain, with a place where the roof has come down.
   { line: [[-32, -147, 3.6], [-35, -140, 2.9], [-31, -133, 2.7], [-33, -126, 3.3], [-41, -119, 3.4], [-44, -111, 2.8], [-40, -103, 2.9], [-43, -95, 3.1], [-40, -86, 3.3], [-37, -78, 4.6], [-34, -70, 7]], high: 3.6, kind: 1, hole: [-37.6, -122, 2.1], seed: 11 },
   // Behind the south wall and out again.
-  { line: [[-36, -157, 4.2], [-39.5, -163.5, 3.7], [-46, -168.5, 3.4], [-55, -170, 3.8], [-62.5, -167, 3.4], [-65, -160, 4]], high: 3.5, kind: 2, seed: 23 },
+  { line: [[-34, -157, 4.2], [-36.5, -166, 3.8], [-40, -175, 3.3], [-49, -181, 4.4], [-59, -181.5, 4.8], [-68, -176, 3.4], [-70, -167, 3.6], [-68, -158, 4.2]], high: 4.3, kind: 2, seed: 23 },
+  // A maze: passages that follow two sets of cracks, as in the gypsum of Podolia (Optymistychna). Two mouths in the canyon, one on the plain.
+  ...([
+    [[-140, -155, 4], [-142, -146, 3.3], [-141, -139, 3.1], [-139, -130, 3.1], [-142, -119, 3.1], [-138, -108, 3.1], [-141, -97, 3.3], [-139, -87, 4.6], [-138, -78, 7]],
+    [[-141, -140, 3.1], [-135, -140.5, 3], [-129, -139, 3.1], [-121, -140.5, 3.2], [-112, -141.5, 4]],
+    [[-139, -130, 3.1], [-133, -128.5, 3], [-127, -129, 3.1], [-128, -134, 3], [-129, -139, 3.1]],
+    [[-139, -130, 3.1], [-146, -132, 3], [-152, -131.5, 3.1], [-154, -121, 3.1], [-148, -118.5, 3], [-142, -119, 3.1]],
+    [[-127, -129, 3.1], [-125, -119, 3], [-133, -117.5, 3], [-142, -119, 3.1]],
+    [[-152, -131.5, 3.1], [-158, -129.5, 3.1], [-164, -126.5, 4.3], [-165, -125.5, 4.3]],
+  ] as P[][]).map((line) => ({ line, high: 4.2, kind: 3, seed: 37 })),
 ];
+/** The blind chamber at the end of the maze. */
+export const CHAMBER: [number, number] = [-164, -126.5];
+/** Where daylight comes into the maze. */
+const MOUTHS = [[-141, -148], [-117, -141], [-141, -98]];
 
 interface Dot { x: number; z: number; w: number; s: number }
 /** Points along a course every `step` metres (Catmull-Rom). */
@@ -141,8 +154,8 @@ export function carve(x: number, z: number, h: number, bed: number): number {
   let floor = river;
   if (c < 7) {
     // The floor of a passage leads from the canyon's to wherever it comes out.
-    const { n, t } = caveOf(x, z), end = CAVE_END[n];
-    const way = end === null ? river : river + (end - river) * smooth(0.12, 0.95, t);
+    const { n, t } = caveOf(x, z), end = CAVES[n].kind === 3 ? ENDS.maze : n === 1 ? ENDS.tube : null;
+    const way = end === null ? river : river + (end - river) * (n === 1 ? smooth(0.12, 0.95, t) : smooth(-124, -92, z));
     floor = river + (way - river) * smooth(-2.5, 1.5, d);
     floor += 0.5 * (noise2(x / 3.1, z / 3.1, 926) - 0.5) * smooth(-1, 3, d);
   }
@@ -154,8 +167,8 @@ export function carve(x: number, z: number, h: number, bed: number): number {
   if (h < floor && W < 1) return h;
   return floor + (top - floor) * smooth(lo, hi, D);
 }
-/** Level where a passage comes out on the plain (set before the relief is made); null = back in the canyon. */
-export const CAVE_END: (number | null)[] = [null, null, null];
+/** Levels where passages come out on the plain (set before the relief is made). */
+export const ENDS = { tube: 0, maze: 0 };
 
 /** The same river in the coarse map, wider and deeper: land raised on both sides, a valley with steep flanks through it. */
 export function farRiver(x0: number, z0: number, cell: number, n: number): (k: number, h: number, bed: number) => number {
@@ -191,6 +204,7 @@ export function riverShade(x: number, z: number): number {
 export function caveLight(x: number, z: number): number {
   const { n, t } = caveOf(x, z), c = CAVES[n], l = LINES[n][LINES[n].length - 1].s;
   let e = Math.max(0, Math.min(t, 1 - t) * l - 4.5);
+  if (c.kind === 3) e = Math.max(0, Math.min(...MOUTHS.map(([a, b]) => len(x - a, z - b))) * 1.1 - 2);
   // (The roof ends where it meets the slope of the land.)
   if (topAt(x, z) - floorAt(x, z) < c.high + 0.6) return 0.75;
   if (c.hole) e = Math.min(e, Math.max(0, len(x - c.hole[0], z - c.hole[1]) - 1) * 1.15 + 1.5);

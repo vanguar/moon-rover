@@ -487,7 +487,7 @@ const LANDER = { x: 0, z: 0, s: 1.6 };
 function avoid(): void {
   const c = walker.cmd, y = walker.yaw, sy = Math.sin(y), cy = Math.cos(y);
   let vx = sy * c.fwd + cy * c.side, vz = cy * c.fwd - sy * c.side, hit = false;
-  for (const b of [LANDER, ...stones.blocks]) {
+  for (const b of [LANDER, ...stones.blocks, ...canyon.formations.posts]) {
     if (b.s < 0.5) continue;
     const dx = b.x - walker.pos.x, dz = b.z - walker.pos.z, d = Math.hypot(dx, dz) || 1e-3, gap = d - b.s * 0.85 - 0.6;
     const into = (vx * dx + vz * dz) / d;
@@ -669,12 +669,12 @@ function frame(now: number): void {
   view.x += (-Math.sin(view.yaw) * f + Math.cos(view.yaw) * s) * v;
   view.z += (-Math.cos(view.yaw) * f - Math.sin(view.yaw) * s) * v;
   // (The detailed relief reaches 190 m from the centre.)
-  view.x = Math.max(-180, Math.min(180, view.x));
-  view.z = Math.max(-180, Math.min(180, view.z));
+  view.x = Math.max(-200, Math.min(200, view.x));
+  view.z = Math.max(-200, Math.min(200, view.z));
   const dh = Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), pace1 = (run || keys.has('ShiftLeft') ? 1.3 : 0.75) * (turbo ? 2 : 1);
   // (Hull frame: +x is the walker's left.)
   walker.cmd = free || pano || pay.open || !mission.alive || walker.falling ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
-  if (Math.max(Math.abs(walker.pos.x), Math.abs(walker.pos.z)) > 180) walker.place(walker.pos.x * 0.97, walker.pos.z * 0.97, walker.yaw + Math.PI);
+  if (Math.max(Math.abs(walker.pos.x), Math.abs(walker.pos.z)) > 200) walker.place(walker.pos.x * 0.97, walker.pos.z * 0.97, walker.yaw + Math.PI, walker.pos.y + 0.6);
   stones.focus(walker.pos.x, walker.pos.z);
   avoid();
   walker.update(dt);
