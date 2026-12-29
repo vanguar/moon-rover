@@ -665,6 +665,9 @@ export const stoneMaterial = (fadeR = 0, own = false): THREE.ShaderMaterial =>
         flat varying mat3 vRot; flat varying float vKind; varying vec3 vM;
       #endif
       varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC; varying vec3 vL;
+      uniform highp sampler2D uNear;
+      // 0 for what stands on the roof of a passage: the map knows only the floor below, and the dark there.
+      float below(vec3 p) { return 1.0 - smoothstep(2.4, 3.2, p.y - texelFetch(uNear, ivec2(p.xz / ${NEAR_CELL.toFixed(2)}) + ${NEAR_N / 2}, 0).r); }
       void main() {
         vec3 toP = vP - cameraPosition;
         vec3 n = normalize(vN);
@@ -673,7 +676,7 @@ export const stoneMaterial = (fadeR = 0, own = false): THREE.ShaderMaterial =>
           if (!gl_FrontFacing) n = -n;
           vec2 vis = vec2(1.0);
           if (vP.y - uOccR.w < 0.35) vis = skyView(vP + n * 0.02);
-          vis *= 1.0 - 0.85 * texture2D(uZone, vP.xz / 512.0 + 0.5).b;
+          vis *= 1.0 - 0.85 * texture2D(uZone, vP.xz / 512.0 + 0.5).b * below(vP);
           vec3 v = normalize(toP), r = reflect(v, n);
           vec3 refl = r.y > 0.0 ? sky(r) : LIGHT * uDay.rgb * SOIL * 1.4;
           float fr = pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 4.0);
@@ -773,7 +776,7 @@ export const stoneMaterial = (fadeR = 0, own = false): THREE.ShaderMaterial =>
         // The broken edge faces the ground as much as the sky.
         vis *= mix(0.62, 1.0, smoothstep(0.1, 0.7, an.y));
         // Walls of the cliff hide the sky, less so toward their top.
-        vis *= 1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b * (1.0 - smoothstep(0.0, 9.0, vI.x));
+        vis *= 1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b * (1.0 - smoothstep(0.0, 9.0, vI.x)) * below(vP);
         gl_FragColor = finish(haze(alb * (lit(n, vis) + arc(vP, n)), toP));
         #endif
       }`,

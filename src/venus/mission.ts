@@ -61,6 +61,12 @@ export class Mission {
   private redraw = 0;
   readonly drill: THREE.Mesh;
   private el = (id: string) => document.getElementById(id)!;
+  /** What the first button of the panel does, and the second. */
+  private action = () => this.start();
+  private second = () => {};
+  /** The other story one may choose instead (voice.ts), and how to leave it. */
+  other: { label: string; open: () => void } | null = null;
+  leave: () => void = () => {};
 
   constructor(private walker: Walker, private ground: Ground, private falls: Rockfall, private say: (text: string, seconds: number) => void) {
     // A core drill under the belly: a tube with a flute, let down to take a sample.
@@ -69,32 +75,39 @@ export class Mission {
     this.drill = new THREE.Mesh(mergeGeometries(parts), stoneMaterial());
     this.drill.visible = false;
     this.drill.layers.set(1);
-    this.el('go').addEventListener('click', () => this.start());
+    this.el('go').addEventListener('click', () => this.action());
+    this.el('go2').addEventListener('click', () => this.second());
     this.el('stroll').addEventListener('click', () => this.stroll());
     this.intro();
   }
 
-  private panel(title: string, text: string, go: string): void {
+  panel(title: string, text: string, go: string, action = () => this.start(), other = this.other): void {
+    this.action = action;
+    this.second = other?.open ?? (() => {});
+    this.el('go2').textContent = other?.label ?? '';
+    this.el('go2').hidden = !other;
     this.el('story-title').textContent = title;
     this.el('story-text').textContent = text;
     this.el('go').textContent = go;
     this.el('stroll').textContent = T('stroll');
     this.el('story').classList.add('on');
   }
-  private intro(): void {
+  intro(): void {
     this.panel(T('storyTitle'), `${T('storyText')}${best() ? ` ${T('best')} ${best()} ${T('min')}` : ''}`, T('go'));
   }
 
   start(): void {
+    this.leave();
     this.el('story').classList.remove('on');
     document.body.classList.add('mission');
-    if (this.state !== 'off' || this.minutes || this.walker.wrecked) this.walker.place(3.6, 5.2, 0.5);
+    if (this.state !== 'off' || this.minutes || this.walker.wrecked || Math.hypot(this.walker.pos.x, this.walker.pos.z) > 12) this.walker.place(3.6, 5.2, 0.5);
     this.walker.crouch = 0;
     Object.assign(this, { state: 'run', minutes: 0, heat: 0, got: 0, sent: 0, step: 0, work: 0, beaten: false, quake: -1, hint: 0, fade: 0, crashed: false, sos: null });
     this.done.clear();
     this.say(T('station1'), 9);
   }
   stroll(): void {
+    this.leave();
     this.el('story').classList.remove('on');
     document.body.classList.remove('mission');
     this.state = 'off';

@@ -16,6 +16,8 @@ const KINDS = 5, PER = TOUCH ? 26 : 44, PUFFS = TOUCH ? 36 : 70;
 interface Stone {
   p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3;
   r: number; flat: number; at: number; wait: number; live: boolean; lies: boolean; whole: boolean;
+  /** Not off the cliff: it knows nothing of its face. */
+  free: boolean;
 }
 interface Puff { x: number; y: number; z: number; vx: number; vy: number; vz: number; size: number; grow: number; age: number; life: number; dense: number; foot: number; seed: number }
 
@@ -48,6 +50,7 @@ export class Rockfall {
   private puffs: Puff[] = [];
   private dust: THREE.InstancedMesh;
   private nextPuff = 0;
+  private roof: { x: number; y: number; z: number; t: number; size: number } | null = null;
   private trickle: { i: number; y: number; t: number; size: number } | null = null;
   private m = new THREE.Matrix4();
   private s = new THREE.Vector3();
@@ -65,7 +68,7 @@ export class Rockfall {
       return m;
     });
     for (let i = 0; i < KINDS * PER; i++)
-      this.stones.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), r: 0, flat: 1, at: 0, wait: 0, live: false, lies: false, whole: false });
+      this.stones.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), q: new THREE.Quaternion(), w: new THREE.Vector3(), r: 0, flat: 1, at: 0, wait: 0, live: false, lies: false, whole: false, free: false });
     const fog = new THREE.ShaderMaterial({
       uniforms: { ...shared },
       // The matrix carries: position, size [0], ground level [1], density [5], seed [10].
@@ -129,6 +132,25 @@ export class Rockfall {
     this.start(i, size);
   }
 
+  /** The ground shakes, nothing more. */
+  jolt(size: number): void {
+    this.shake = Math.max(this.shake, size);
+    this.on.tremor(size);
+  }
+  /** A piece of a roof gives way over x, z: grit first, a second later the rest. size 0..1. */
+  drop(x: number, y: number, z: number, size: number): void {
+    this.roof = { x, y, z, t: 1.4, size };
+    for (let k = 0; k < 9; k++) this.shed(x, y, z, 0.01 + 0.025 * Math.random() ** 2, Math.random() * 1.1, 0.5);
+    this.puff(x, y - 0.4, z, 0, -0.5, 0, 0.35, 0.3);
+  }
+  private shed(x: number, y: number, z: number, r: number, wait: number, wide: number): void {
+    const s = this.stones[this.next], a = Math.random() * 6.28, d = wide * Math.sqrt(Math.random());
+    this.launch(1, y, r, wait, 0);
+    s.p.set(x + Math.cos(a) * d, y - 0.3 * Math.random(), z + Math.sin(a) * d);
+    s.v.set((Math.random() - 0.5) * 0.4, 0, (Math.random() - 0.5) * 0.4);
+    s.free = true;
+  }
+
   private launch(i: number, y: number, r: number, wait: number, wide: number): void {
     const step = this.cliffs.step, at = Math.max(1, Math.min(this.cliffs.line.length - 2, i + Math.round(((Math.random() - 0.5) * 2 * wide) / step)));
     const s = this.stones[this.next];
@@ -141,7 +163,7 @@ export class Rockfall {
     s.v.set(l.nx * push - l.nz * side, 0, l.nz * push + l.nx * side);
     s.w.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(5);
     s.q.setFromAxisAngle(s.w.clone().normalize(), Math.random() * 6.28);
-    Object.assign(s, { r, flat: 0.7 + 0.5 * Math.random(), at, wait, live: true, lies: false, whole: r > 0.24 });
+    Object.assign(s, { r, flat: 0.7 + 0.5 * Math.random(), at, wait, live: true, lies: false, whole: r > 0.24, free: false });
   }
 
   puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, dense: number, life = 14 + 16 * Math.random()): void {
@@ -170,6 +192,14 @@ export class Rockfall {
       const at = this.cliffs.face(t.i, t.y), l = this.cliffs.line[t.i];
       for (let k = 0; k < 4 + 7 * t.size; k++) this.puff(at.x + (Math.random() - 0.5) * wide, at.y - Math.random() * 1.5, at.z + (Math.random() - 0.5) * wide, l.nx * 0.8, -1.2, l.nz * 0.8, 0.8 + 0.7 * Math.random(), 0.45);
       this.on.slide(at, t.size);
+    }
+    const o = this.roof;
+    if (o && (o.t -= dt) < 0) {
+      this.roof = null;
+      const n = Math.round((TOUCH ? 9 : 15) * (0.6 + o.size));
+      for (let k = 0; k < n; k++) this.shed(o.x, o.y, o.z, k ? Math.min(0.1 + 0.2 * o.size, 0.035 * (1 - 0.99 * Math.random()) ** -0.6) : 0.12 + 0.2 * o.size, Math.random() ** 2 * 0.7, 0.9);
+      for (let k = 0; k < 4; k++) this.puff(o.x + Math.random() - 0.5, o.y - Math.random(), o.z + Math.random() - 0.5, 0, -1, 0, 0.6, 0.4);
+      this.on.slide(new THREE.Vector3(o.x, o.y, o.z), 0.35 * o.size);
     }
     // (Short steps: a stone at 12 m/s must not pass through a ledge.)
     const steps = Math.max(1, Math.ceil(dt / 0.012)), h = dt / steps;
@@ -201,7 +231,7 @@ export class Rockfall {
     const line = this.cliffs.line;
     for (const k of [s.at - 1, s.at + 1]) if (line[k] && len(line[k].x - p.x, line[k].z - p.z) < len(line[s.at].x - p.x, line[s.at].z - p.z)) s.at = k;
     const l = line[s.at], out = (p.x - l.x) * l.nx + (p.z - l.z) * l.nz;
-    if (out < 1.9 + s.r && p.y < l.foot + l.top) {
+    if (!s.free && out < 1.9 + s.r && p.y < l.foot + l.top) {
       const f = this.cliffs.face(s.at, p.y), gap = out - ((f.x - l.x) * l.nx + (f.z - l.z) * l.nz) - s.r * 0.7;
       if (gap < 0) {
         p.x -= l.nx * gap;
@@ -252,6 +282,7 @@ export class Rockfall {
             const r = s.r * (0.2 + 0.25 * Math.random());
             this.launch(s.at, l.foot + 1, r, 0, 0.2);
             const c = this.stones[(this.next + this.stones.length - 1) % this.stones.length], a = Math.random() * 6.28;
+            c.free = s.free;
             c.p.copy(p).add(this.s.set(Math.cos(a) * s.r, 0.1, Math.sin(a) * s.r));
             c.v.set(Math.cos(a) * 1.8 + l.nx, 1 + 1.4 * Math.random(), Math.sin(a) * 1.8 + l.nz);
           }

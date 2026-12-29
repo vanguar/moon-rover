@@ -229,6 +229,28 @@ export class VenusSound {
     this.fall(14.1, 8.8, 0.9, 0.9 * size, 0, 0);
   }
 
+  /** The call of the lost probe as the receiver gives it out: two soft low notes. second: the walker's own answer, lower. */
+  ping(strength: number, pan: number, second: boolean): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const p = ctx.createStereoPanner(), f = ctx.createBiquadFilter(), t = ctx.currentTime + 0.01, v = 0.025 + 0.3 * strength ** 1.5;
+    p.pan.value = Math.max(-0.8, Math.min(0.8, pan));
+    f.type = 'lowpass';
+    f.frequency.value = 420 + 700 * strength; // (what comes from the side comes muffled)
+    f.connect(p).connect(this.feetNear);
+    for (const [at, hz] of second ? [[0, 196], [0.26, 247]] : [[0, 392], [0.26, 294]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = hz;
+      g.gain.setValueAtTime(0, t + at);
+      g.gain.linearRampToValueAtTime(v, t + at + 0.035);
+      g.gain.setTargetAtTime(0, t + at + 0.09, 0.075);
+      o.connect(g).connect(f);
+      o.start(t + at);
+      o.stop(t + at + 0.7);
+    }
+  }
+
   /** A pad slides off a stone: a short dry rub. */
   scrape(pan: number, dist: number): void {
     this.fall(6.05 + 2 * Math.random(), 0.45, 1.1, 0.2, pan, dist);

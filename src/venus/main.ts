@@ -15,12 +15,14 @@ import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyM
 import { Footprints } from './footprints';
 import { Stones } from './stones';
 import { Mission } from './mission';
+import { Voice } from './voice';
+import { Autopilot } from './autopilot';
 import { setupPaywall } from './paywall';
 import { PLACES, zone } from './places';
 import { Rockfall } from './rockfall';
 import { VenusSound } from './sound';
 import { T } from './texts';
-import { Walker } from './walker';
+import { PATIENCE, Walker } from './walker';
 
 /**
  * Trial patch of Venus (venus.html): soil, slabs, sky and light at the Venera 13 site,
@@ -44,20 +46,25 @@ bakeGrit(renderer);
 
 // Nested square grids around the camera, each twice as coarse as the one inside it.
 const HALF = TOUCH ? 40 : 48, CELL0 = 0.12, LEVELS = 12;
-const grid = new THREE.BufferGeometry();
+const grid = new THREE.BufferGeometry(), frameGrid = new THREE.BufferGeometry();
 {
-  const n = HALF * 2 + 1, pos = new Float32Array(n * n * 3), idx: number[] = [];
+  const n = HALF * 2 + 1, pos = new Float32Array(n * n * 3), idx: number[] = [], outer: number[] = [];
+  // (The rings but the innermost have a hole where the finer one lies: drawn there, each would be worked out only to be thrown away.)
+  const hole = HALF / 2 - 3, inside = (i: number) => Math.min(Math.abs(i - HALF), Math.abs(i + 1 - HALF)) < hole && Math.max(Math.abs(i - HALF), Math.abs(i + 1 - HALF)) <= hole;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) pos.set([i - HALF, 0, j - HALF], (j * n + i) * 3);
   for (let j = 0; j < n - 1; j++)
     for (let i = 0; i < n - 1; i++) {
       const a = j * n + i;
       idx.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
+      if (!inside(i) || !inside(j)) outer.push(a, a + n, a + 1, a + 1, a + n, a + n + 1);
     }
   grid.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   grid.setIndex(idx);
+  frameGrid.setAttribute('position', grid.getAttribute('position'));
+  frameGrid.setIndex(outer);
 }
 const rings = Array.from({ length: LEVELS }, (_, l) => {
-  const m = new THREE.Mesh(grid, groundMaterial());
+  const m = new THREE.Mesh(l ? frameGrid : grid, groundMaterial());
   m.frustumCulled = false;
   const u = (m.material as THREE.ShaderMaterial).uniforms;
   u.uCell.value = CELL0 * 2 ** l;
@@ -157,14 +164,20 @@ const falls = new Rockfall(cliffs, ground, {
   hit: (p, hard) => sound.rock(hard, ...heard(p)),
   slide: (p, size) => sound.slide(size, ...heard(p)),
   tremor: (s) => sound.rumble(s),
-  walker: (hard) => mission.struck(hard),
+  walker: (hard) => tale().struck(hard),
 });
 stones.extra = falls.fallen;
 const mission: Mission = new Mission(walker, ground, falls, (text, seconds) => {
   fact.textContent = text;
   factFor = seconds;
 });
-scene.add(falls.group, mission.drill);
+const voice: Voice = new Voice(walker, ground, stones, falls, mission, (text, seconds) => {
+  fact.textContent = text;
+  factFor = seconds;
+}, () => lampOn, (strength, dx, dz, second) => sound.ping(strength, rightward(dx, dz) / (Math.hypot(dx, dz) + 0.5), second));
+/** The story under way. */
+const tale = (): Mission | Voice => (voice.state === 'off' ? mission : voice);
+scene.add(falls.group, mission.drill, voice.group);
 walker.perch = () => {
   const { x, y, z } = walker.pos, d = rockD(x, z);
   if (Math.abs(d) > 6) return null;
@@ -188,7 +201,7 @@ walker.wreck.onHit = (p, speed) => {
   if (speed > 2) falls.puff(p.x, p.y + 0.06, p.z, 0, 0.15, 0, 0.12 + 0.03 * speed, Math.min(0.4, 0.07 * speed));
 };
 walker.wreck.onLeak = (p) => falls.puff(p.x, p.y, p.z, (Math.random() - 0.5) * 0.9, 0.7, (Math.random() - 0.5) * 0.9, 0.09, 0.3);
-walker.onFallen = (worst, wrecked) => mission.fell(worst, wrecked);
+walker.onFallen = (worst, wrecked) => tale().fell(worst, wrecked);
 /** The player has touched the controls: sound may start, the trial counts from here. */
 let begun = false;
 function begin(): void {
@@ -224,7 +237,7 @@ function renderOcc(x: number, z: number): void {
   occCam.updateProjectionMatrix();
   occCam.projectionMatrix.elements[0] *= -1;
   occCam.projectionMatrixInverse.copy(occCam.projectionMatrix).invert();
-  const hidden = [...scene.children, cliffs.walls, lake.rocks].filter((c) => c === skyMesh || c === cliffs.walls || c === lake.rocks || c === canyon.group || (c as THREE.Mesh).geometry === grid);
+  const hidden = [...scene.children, cliffs.walls, lake.rocks].filter((c) => c === skyMesh || c === cliffs.walls || c === lake.rocks || c === canyon.group || (c as THREE.Mesh).geometry === grid || (c as THREE.Mesh).geometry === frameGrid);
   for (const c of hidden) c.visible = false;
   scene.overrideMaterial = occMat;
   renderer.setRenderTarget(occTarget);
@@ -315,6 +328,8 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') mute.click();
   if (e.code === 'KeyX') twice.click();
   if (e.code === 'KeyL') lampButton.click();
+  if (e.code === 'KeyG') autoButton.click();
+  if (e.code === 'KeyV') alignButton.click();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -335,6 +350,7 @@ canvas.addEventListener('pointermove', (e) => {
     const was = Math.hypot(p.x - other.x, p.y - other.y), now = Math.hypot(e.clientX - other.x, e.clientY - other.y);
     orbit.dist = Math.max(1.6, Math.min(25, (orbit.dist * Math.max(was, 20)) / Math.max(now, 20)));
   } else if (!free) {
+    aligning = false;
     orbit.yaw -= dx * 0.005;
     orbit.pitch = Math.max(-0.05, Math.min(1.4, orbit.pitch + dy * 0.004));
   } else {
@@ -359,6 +375,54 @@ twice.addEventListener('click', () => {
   twice.setAttribute('aria-pressed', String(turbo));
   twice.blur();
 });
+// Behind the walker again, looking where it goes.
+let aligning = false;
+const alignButton = document.getElementById('align') as HTMLButtonElement;
+alignButton.title = T('alignButton');
+alignButton.setAttribute('aria-label', T('alignButton'));
+alignButton.addEventListener('click', () => {
+  if (free) setFree(false);
+  aligning = true;
+  orbit.yaw = Math.atan2(Math.sin(orbit.yaw), Math.cos(orbit.yaw)); // (the short way round)
+  alignButton.blur();
+});
+// The autopilot: to wherever the arrow points; any hand on the controls takes over.
+const autopilot = new Autopilot({ height: (x, z) => ground.height(x, z), room: (x, y, z) => (masses.near(x, z) ? Math.min(masses.dist(x, y + 0.38, z), masses.dist(x, y + 1, z)) : 9) });
+const autoButton = document.getElementById('auto') as HTMLButtonElement;
+autoButton.title = T('autoButton');
+autoButton.setAttribute('aria-label', T('autoButton'));
+function setAuto(on: boolean, why: 'apOn' | 'apOff' | 'apManual' | 'apArrived' | 'apStuck' | 'apNoTarget' | 'apNoWay'): void {
+  autopilot.set(on);
+  autoButton.classList.toggle('on', on);
+  autoButton.setAttribute('aria-pressed', String(on));
+  // (What the story has to say on arrival comes first.)
+  if (why === 'apArrived' && factFor > 0) return;
+  fact.textContent = T(why);
+  factFor = 4;
+}
+autoButton.addEventListener('click', () => {
+  autoButton.blur();
+  if (free || pano || walker.wrecked) return;
+  if (autopilot.on) setAuto(false, 'apOff');
+  else if (leadTo) setAuto(true, 'apOn');
+  else setAuto(false, 'apNoTarget');
+});
+// Lying after a fall: what is going on, how long yet, and a way not to wait.
+const lying = document.getElementById('lying')!, lyingText = lying.querySelector('span')!, raiseButton = lying.querySelector('button')!;
+raiseButton.textContent = T('raise');
+raiseButton.addEventListener('click', () => {
+  walker.raise();
+  raiseButton.blur();
+});
+let lyingSaid = '';
+function tellLying(): void {
+  const d = walker.down, on = d > 0 && !pano, left = Math.ceil(PATIENCE - d), say = !on ? '' : left > 0 ? `${T('lying')} ${left} ${T('sec')}` : T('lifting');
+  if (say === lyingSaid) return;
+  lyingSaid = say;
+  lying.classList.toggle('on', on);
+  if (on) lyingText.textContent = say;
+  raiseButton.hidden = left <= 0;
+}
 // The lamp: by itself it comes on in the dark; the button overrules it until the light around changes.
 const lampButton = document.getElementById('lamp') as HTMLButtonElement;
 let lampOn = false, lampWish: boolean | null = null, lampDark = false;
@@ -437,8 +501,11 @@ label();
 
 let last = performance.now(), ready = false, arriving = true;
 const lastAt = new THREE.Vector2(1e9, 0);
-/** Keep the pace: fewer pixels when frames come late, more again when there is room. */
-const pace = { t: 0, n: 0, fps: 60, good: 0 };
+/**
+ * Keep the pace: fewer pixels when frames come late, more again when there is room. Every change makes all the edges in
+ * the picture jump and costs a long frame, so after the first seconds it is slow to act, and does not try twice what failed.
+ */
+const pace = { t: 0, n: 0, fps: 60, good: 0, late: 0, age: 0, raised: 1e9, cap: 9 };
 let lock = false;
 function keepPace(dt: number): void {
   pace.t += dt;
@@ -446,18 +513,27 @@ function keepPace(dt: number): void {
   if (pace.t < 0.8) return;
   pace.fps = pace.n / pace.t;
   pace.t = pace.n = 0;
-  const max = RATIO_MAX;
+  const max = Math.min(RATIO_MAX, pace.cap), settling = (pace.age += 1) < 10;
   let r = ratio;
+  pace.late = pace.fps < (settling ? 52 : 47) ? pace.late + 1 : 0;
+  pace.good = pace.fps > 57 ? pace.good + 1 : 0;
+  pace.raised++;
   if (lock) r = ratio;
-  else if (pace.fps < 50) { r = Math.max(RATIO_MIN, ratio * Math.max(0.8, Math.sqrt(pace.fps / 58))); pace.good = 0; }
-  else if (pace.fps > 57 && ++pace.good > 6 && ratio < max) { r = Math.min(max, ratio * 1.08); pace.good = 0; }
+  else if (pace.late >= (settling ? 1 : 4) && ratio > RATIO_MIN) {
+    if (pace.raised < 60) pace.cap = ratio / 1.1; // (it was the last step up that was too much)
+    r = Math.max(RATIO_MIN, ratio * Math.max(0.75, Math.min(0.92, Math.sqrt(pace.fps / 60))));
+    pace.late = pace.good = 0;
+  } else if (pace.good > (settling ? 3 : 24) && ratio * 1.05 < max) {
+    r = Math.min(max, ratio * 1.12);
+    pace.good = pace.raised = 0;
+  }
   if (Math.abs(r - ratio) > 0.01) { ratio = r; renderer.setPixelRatio(r); panoDrawn = false; }
   const el = document.getElementById('num');
   if (el) el.textContent = `${walker.vel.length().toFixed(1)} ${T('speed')} ${walker.legs.filter((l, i) => !l.swing && !walker.wreck.lost[i]).length}/8 · ${pace.fps.toFixed(0)} ${T('fps')} ${(ratio * 100).toFixed(0)}%`;
 }
 /** The large arrow ahead: where it points now, and whether there is anywhere to go. */
 const navArrow = document.getElementById('navarrow')!, navFar = navArrow.querySelector('span')!;
-let leadTo: { x: number; z: number } | null = null;
+let leadTo: { x: number; z: number; r: number } | null = null;
 /** Angle to a place as seen by the camera: 0 ahead, to the right positive. */
 function bearing(dx: number, dz: number): number {
   const v = camera.getWorldDirection(goal);
@@ -492,9 +568,9 @@ function guide(dt: number): void {
   }
   const el = document.getElementById('goal');
   if (!el) return;
-  const to = mission.target;
+  const to = tale().target;
   mark.classList.toggle('on', !!to);
-  if (mission.state !== 'off') best = null;
+  if (tale().state !== 'off') best = null;
   const aim = (leadTo = to ?? best);
   if (!aim) {
     el.textContent = '';
@@ -510,7 +586,7 @@ const LANDER = { x: 0, z: 0, s: 1.6 };
 function avoid(): void {
   const c = walker.cmd, y = walker.yaw, sy = Math.sin(y), cy = Math.cos(y);
   let vx = sy * c.fwd + cy * c.side, vz = cy * c.fwd - sy * c.side, hit = false;
-  for (const b of [LANDER, ...stones.blocks, ...canyon.formations.posts]) {
+  for (const b of [LANDER, ...stones.blocks, ...canyon.formations.posts, ...(voice.state !== 'off' && walker.pos.y < floorAt(walker.pos.x, walker.pos.z) + 3 ? voice.posts : [])]) {
     if (b.s < 0.5) continue;
     const dx = b.x - walker.pos.x, dz = b.z - walker.pos.z, d = Math.hypot(dx, dz) || 1e-3, gap = d - b.s * 0.85 - 0.6;
     const into = (vx * dx + vz * dz) / d;
@@ -696,16 +772,34 @@ function frame(now: number): void {
   view.z = Math.max(-200, Math.min(200, view.z));
   const dh = Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), pace1 = (run || keys.has('ShiftLeft') ? 1.3 : 0.75) * (turbo ? 2 : 1);
   // (Hull frame: +x is the walker's left.)
-  walker.cmd = free || pano || pay.open || !mission.alive || walker.falling ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
+  walker.cmd = free || pano || pay.open || !tale().alive || walker.falling ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
+  if (autopilot.on) {
+    if (free || pano || walker.wrecked) setAuto(false, 'apOff');
+    else if (Math.abs(f) + Math.abs(s) + Math.abs(dh) > 0.15) setAuto(false, 'apManual');
+    else if (!leadTo) setAuto(false, 'apNoTarget');
+    else if (!pay.open && begun && tale().alive && !walker.falling) {
+      const go = autopilot.steer(dt, walker.pos, walker.yaw, leadTo);
+      if (typeof go === 'string') setAuto(false, go === 'arrived' ? 'apArrived' : go === 'stuck' ? 'apStuck' : 'apNoWay');
+      else walker.cmd = { fwd: go.fwd * pace1, side: 0, turn: go.turn * 0.55 };
+    }
+  }
+  if (aligning) {
+    const k = 1 - Math.exp(-dt * 5);
+    orbit.yaw -= orbit.yaw * k;
+    orbit.pitch += (0.3 - orbit.pitch) * k;
+    if (Math.abs(orbit.yaw) + Math.abs(orbit.pitch - 0.3) < 0.01) aligning = false;
+  }
   if (Math.max(Math.abs(walker.pos.x), Math.abs(walker.pos.z)) > 200) walker.place(walker.pos.x * 0.97, walker.pos.z * 0.97, walker.yaw + Math.PI, walker.pos.y + 0.6);
   stones.focus(walker.pos.x, walker.pos.z);
   avoid();
   walker.update(dt);
+  tellLying();
   if (!pano && !pay.open && begun) {
     falls.update(dt, walker);
     lake.update(dt, walker.pos);
     mission.update(dt);
-    sound.power = walker.wrecked ? 0 : mission.alive ? 1 : Math.max(0, 1 - walker.crouch);
+    voice.update(dt, canyon.built);
+    sound.power = walker.wrecked ? 0 : tale().alive ? 1 : Math.max(0, 1 - walker.crouch);
   }
   if (falls.settled) {
     falls.settled = false;
@@ -735,7 +829,7 @@ function frame(now: number): void {
   const was = sun.phase;
   shineOn(begun && !pay.open ? dt : 0, pano);
   for (const [at, text] of [[0.60, 'duskFact'], [0.70, 'nightFact'], [0.985, 'dawnFact']] as const)
-    if (was < at && sun.phase >= at && !pano) {
+    if (was < at && sun.phase >= at && !pano && (voice.state === 'off' || factFor <= 0)) {
       fact.textContent = T(text);
       factFor = 9;
     }
@@ -766,7 +860,7 @@ function frame(now: number): void {
     walker.vel.x += x * 6 * dt * 60 * 0.12;
     walker.vel.z += z * 6 * dt * 60 * 0.12;
   }
-  const to = mission.target;
+  const to = tale().target;
   if (to) {
     // The place to go, marked on the picture while it is in view.
     camera.updateMatrixWorld();
@@ -776,6 +870,7 @@ function frame(now: number): void {
   }
   const px = camera.position.x, pz = camera.position.z;
   placeRings(px, pz);
+  cliffs.detail(camera.position);
   // Long building steps only on arrival somewhere new; on the walk a little in every frame.
   if (Math.hypot(px - lastAt.x, pz - lastAt.y) > 15) arriving = true;
   lastAt.set(px, pz);
@@ -812,4 +907,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, voice, autopilot, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

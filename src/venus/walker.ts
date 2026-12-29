@@ -26,6 +26,7 @@ import { Wreck, type Blow } from './wreck';
  * lever the hull over the other side, then all gather under it, and it rises on its feet.
  */
 const N = 8;
+const UP = new THREE.Vector3(0, 1, 0), TURN = new THREE.Quaternion();
 const MASS = 720, G = 8.87, AIR = 65, VOLUME = 0.42, DRAG_AREA = 1.1;
 const INERTIA = [85, 120, 85];
 const HIP_R = 0.5, REACH = 1.42;
@@ -40,6 +41,8 @@ const ABYSS = 2.1;
 const BREAKS = 5.5;
 /** Joints of a leg (yaw, lift, bend): inertia seen by the motors, kg m2, and the largest torque, N m. */
 const ROTOR = [9, 9, 7], TORQUE = 2400;
+/** Seconds its own motors have to put it back on its feet; then it is raised (a liberty: a real one would be lost). */
+export const PATIENCE = 10;
 /** Reach of the joints, rad: yaw either way from its place, lift, bend of the knee. */
 const YAW = 1.1, LIFT = [-1.55, 3], BEND = [0.16, 2.75];
 /** Points of the hull that may touch the rock: belly, back, antenna, drill, cooler, and rings round it. */
@@ -73,7 +76,9 @@ interface Point {
   x: number; y: number; z: number; deep: number; J: Float64Array; aim: number; push: number; tx: number; ty: number; tz: number; shift: number;
 }
 interface Fall {
-  phase: 'fly' | 'roll' | 'gather';
+  phase: 'fly' | 'roll' | 'gather' | 'lift';
+  /** Seconds it has lain there. */
+  down: number;
   /** Hardest blow, m/s; seconds at rest, in all, in this phase, to the next sound. */
   worst: number; rest: number; time: number; t: number; knock: number;
   /** Side whose legs push (+1: the first four), tries so far. */
@@ -307,7 +312,7 @@ export class Walker {
     const along = ax * v.x + az * v.z;
     this.stuck = go > 0.2 && brink && along < 0.12 ? Math.min(4, this.stuck + STEP) : Math.max(0, this.stuck - STEP * (go > 0.2 ? 0.5 : 4));
     this.dare = go > 0.2 && this.stuck > 2 ? Math.max(1.2, this.dare + STEP) : brink && go > 0.2 && this.legs.some((l) => l.hangs && [0, 0.7, 1.4].some((k) => this.abyss(l.x + ax * k, l.z + az * k))) ? this.dare + STEP : Math.max(0, this.dare - STEP * 2);
-    const slow = Math.max(this.dare > 1.1 ? 0.9 : 0, 1 - THREE.MathUtils.smoothstep(strain, 0.92, 1.1)) * (this.rising ? 0.15 : 1) * (brink ? 0.45 : 1) * (1 - 0.45 * this.care);
+    const slow = Math.max(this.dare > 1.1 ? 0.9 : 0, 1 - THREE.MathUtils.smoothstep(strain, 0.92, 1.1)) * (this.rising ? 0.15 : 1) * (brink ? 0.45 : 1) * (1 - 0.45 * this.care) * (this.dare > 1.1 ? 1 : 1 - 0.75 * THREE.MathUtils.smoothstep(go, 0.8, 1.2) * this.steep);
     w.fwd = ease(w.fwd, c.fwd * slow, 1.1 + 0.6 * Math.max(0, go - 1.3));
     w.side = ease(w.side, c.side * slow, 1.1);
     w.turn = ease(w.turn, c.turn * slow, 1.6);
@@ -334,7 +339,8 @@ export class Walker {
       }
       // Stretched past its length it comes off, whatever the others do.
       if (Math.hypot(l.x - p.x - cy * l.hx - sy * l.hz, l.y - p.y, l.z - p.z + sy * l.hx - cy * l.hz) > 2.12 || l.y - p.y > 0.6) {
-        l.hangs = true;
+        // (Lifted and set down again like any other step, not dragged after the hull.)
+        this.lift(l, vx, vz, 0.3, stanceT);
         continue;
       }
       if (l.slip > 0) {
@@ -349,18 +355,7 @@ export class Walker {
       }
     }
     if (pick) {
-      pick.swing = true;
-      pick.t = 0;
-      pick.dur = (0.5 - 0.16 * Math.min(1, speed) - 0.1 * fast) * (1 + 0.35 * this.care);
-      pick.tries = 0;
-      pick.tap = -1;
-      pick.fx = pick.x; pick.fy = pick.y; pick.fz = pick.z;
-      pick.top = -1e9;
-      const [hx, hz] = this.home(pick, p.x, p.z);
-      pick.taps = 0;
-      this.footTarget(pick, hx + vx * (pick.dur + stanceT / 2), hz + vz * (pick.dur + stanceT / 2));
-      this.shallow(pick);
-      this.setTop(pick);
+      this.lift(pick, vx, vz, (0.5 - 0.16 * Math.min(1, speed) - 0.1 * fast) * (1 + 0.35 * this.care), stanceT);
     }
 
     // --- What the hull needs: hold the height and lean of the ground under the feet, follow the wanted speed.
@@ -378,6 +373,11 @@ export class Walker {
     }
     const det = sxx * szz - sxz * sxz, gx = (sxh * szz - szh * sxz) / det, gz = (szh * sxx - sxh * sxz) / det;
     if ((this.tick & 15) === 0) {
+      // A steep way down ahead: it brakes before it, or its own weight would run away with it.
+      let fallAway = 0;
+      if (go > 0.2) for (const d of [0, 0.8, 1.6, 2.4]) fallAway = Math.max(fallAway, (this.ground.surface(p.x + ax * (d - 0.5), p.z + az * (d - 0.5)) - this.ground.surface(p.x + ax * (d + 0.5), p.z + az * (d + 0.5))));
+      const s = THREE.MathUtils.smoothstep(fallAway, 0.3, 0.7);
+      this.steep += (s - this.steep) * (s > this.steep ? 0.5 : 0.08);
       // Uneven footholds, a brink, a slip a moment ago: with care.
       let rough = 0;
       for (const l of this.legs) if (!l.hangs) rough += ((l.swing ? l.ty : l.y) - my - gx * (l.x - p.x) - gz * (l.z - p.z)) ** 2;
@@ -438,6 +438,24 @@ export class Walker {
     this.collide(BODY.length, null);
   }
 
+  /** A leg begins a step to where it will be wanted while the hull goes on at (vx, vz). */
+  private lift(l: Leg, vx: number, vz: number, dur: number, stanceT: number): void {
+    l.swing = true;
+    l.hangs = false;
+    l.slip = 0;
+    l.t = 0;
+    l.dur = dur;
+    l.tries = l.taps = 0;
+    l.tap = -1;
+    l.fx = l.x; l.fy = l.y; l.fz = l.z;
+    l.top = -1e9;
+    l.px = l.py = l.pz = 0;
+    const [hx, hz] = this.home(l, this.pos.x, this.pos.z);
+    this.footTarget(l, hx + vx * (dur + stanceT / 2), hz + vz * (dur + stanceT / 2));
+    this.shallow(l);
+    this.setTop(l);
+  }
+
   /** Move the hull by its speeds. */
   private advance(vx: number, vy: number, vz: number, ox: number, oy: number, oz: number): void {
     this.pos.x += vx * STEP; this.pos.y += vy * STEP; this.pos.z += vz * STEP;
@@ -451,7 +469,7 @@ export class Walker {
    */
   private balance(x: number, z: number): THREE.Vector2 {
     const p = this.pos, out = HELD.set(x, z);
-    if (this.dare > 1.1) return out.multiplyScalar(1 + Math.min(3, (this.dare - 1.1) * 0.6)); // (driven over: it drags itself on)
+    if (this.dare > 1.1) return out.multiplyScalar(Math.min(1 + Math.min(3, (this.dare - 1.1) * 0.6), 0.8 / (out.length() || 1))); // (driven over: it creeps on, never with a rush)
     const a = this.legs.filter((l) => !l.swing && !l.hangs).map((l) => ({ x: l.x - p.x, z: l.z - p.z, a: Math.atan2(l.x - p.x, l.z - p.z) })).sort((u, v) => u.a - v.a);
     if (a.length < 3) return out.multiplyScalar(0.3);
     let gap = 0;
@@ -509,20 +527,22 @@ export class Walker {
     if (this.beyond(l.ty)) l.ty = this.pos.y - STAND - 0.15;
   }
 
-  /** Over the brink a leg hangs, feeling for ground. */
+  /** Over the brink a leg hangs, feeling for ground; where it finds some it goes straight down on it. */
   private dangle(l: Leg, x: number, z: number): void {
     [x, z] = this.within(l, x, z);
     const k = 1 - Math.exp(-STEP * (this.ground.surface(l.x, l.z) > l.y + 0.05 ? 24 : 6)); // (out of a bank at once)
     l.load = 0;
     l.px = l.py = l.pz = 0;
-    l.x += (x - l.x) * k;
-    l.z += (z - l.z) * k;
-    const h = this.ground.surface(l.x, l.z);
+    let h = this.ground.surface(l.x, l.z);
+    if (this.beyond(h)) {
+      l.x += (x - l.x) * k;
+      l.z += (z - l.z) * k;
+      h = this.ground.surface(l.x, l.z);
+    }
     if (this.beyond(h)) {
       l.y += (this.pos.y - STAND * 0.9 - l.y) * k;
       return;
     }
-    // Ground found: the foot goes to it at a leg's speed, it does not appear there.
     l.y += Math.min(3.5 * STEP, Math.max(-3.5 * STEP, h - l.y));
     if (Math.abs(l.y - h) > 0.02) return;
     l.hangs = false;
@@ -551,7 +571,7 @@ export class Walker {
       l.w.fill(0);
     }
     for (const c of this.points) c.qx = 1e9;
-    this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: 0 };
+    this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: 0, down: 0 };
     this.rising = false;
     Object.assign(this.want, { fwd: 0, side: 0, turn: 0 });
     return true;
@@ -564,7 +584,7 @@ export class Walker {
     for (const c of this.points) c.qx = 1e9;
     this.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 2.9));
     this.pos.y += 0.9;
-    this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: 0 };
+    this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: 0, down: 0 };
   }
 
   /** Caught on an upright face, high above its foot: the way out (unit x, z); else null. */
@@ -575,10 +595,20 @@ export class Walker {
   private away: [number, number] = [0, 0];
 
   private still = false;
+  /** How steep the way down ahead is, 0 .. 1. */
+  private steep = 0;
   private rising = false;
   /** How far the antenna on its back points up: 1 upright, -1 upside down. */
   get upright(): number {
     return 1 - 2 * (this.quat.x ** 2 + this.quat.z ** 2);
+  }
+  /** Seconds it has been lying there and trying to rise; 0 on its feet, or wrecked. */
+  get down(): number {
+    return this.wrecked ? 0 : this.fall?.down ?? 0;
+  }
+  /** Set on its feet without waiting any longer. */
+  raise(): void {
+    if (this.fall && !this.wrecked && this.fall.phase !== 'fly') this.fall.down = Math.max(this.fall.down, PATIENCE);
   }
   get falling(): boolean {
     return !!this.fall;
@@ -590,6 +620,13 @@ export class Walker {
     f.time += STEP;
     f.t += STEP;
     f.knock -= STEP;
+    if (f.phase !== 'fly' && !this.wrecked) f.down += STEP;
+    if (f.phase === 'lift') return this.hoist(f);
+    if (f.down > PATIENCE && this.loose <= 0) {
+      f.phase = 'lift';
+      f.t = 0;
+      return;
+    }
     v.y -= (1 - (AIR * VOLUME) / MASS) * G * STEP;
     v.multiplyScalar(1 - Math.min(0.5, ((0.5 * AIR * DRAG_AREA * v.length()) / MASS) * STEP));
     o.multiplyScalar(1 - (0.25 + 0.25 * o.length()) * STEP);
@@ -641,6 +678,27 @@ export class Walker {
       f.t = f.rest = 0;
     }
     this.feet();
+  }
+
+  /** Raised level and set on its feet, slowly, whatever it lies on. */
+  private hoist(f: Fall): void {
+    const p = this.pos, k = Math.min(1, f.t / 1.2);
+    let top = -1e9;
+    for (let a = 0; a < 7; a++) top = Math.max(top, this.ground.surface(p.x + (a && 0.45 * Math.cos(a * 1.047)), p.z + (a && 0.45 * Math.sin(a * 1.047))));
+    this.vel.set(0, 0, 0);
+    this.omega.set(0, 0, 0);
+    p.y += Math.min(0.9 * STEP, Math.max(-0.9 * STEP, top + STAND - p.y)) * k;
+    // (Which way it faces stays as it is, as far as it faces anywhere.)
+    const up = T2.set(0, 1, 0).applyQuaternion(this.quat), turn = up.angleTo(UP), axis = T3.crossVectors(up, UP);
+    if (axis.lengthSq() < 1e-4) axis.set(0, 0, 1).applyQuaternion(this.quat);
+    if (turn > 1e-3) this.quat.premultiply(TURN.setFromAxisAngle(axis.normalize(), Math.min(turn, 1.6 * STEP * k))).normalize();
+    for (const l of this.legs) {
+      const want = [l.az, 0.72, 1.79];
+      for (let j = 0; j < 3; j++) l.q[j] += Math.min(1.7 * STEP, Math.max(-1.7 * STEP, want[j] - l.q[j]));
+      l.w.fill(0);
+    }
+    this.feet();
+    if (turn < 0.02 && Math.abs(top + STAND - p.y) < 0.02 && f.t > 1.5) this.stand();
   }
 
   private report(f: Fall): void {
@@ -946,12 +1004,12 @@ export class Walker {
     l.t = Math.min(1, l.t + STEP / l.dur);
     const t = l.t;
     // Up first, across, then straight down: a quintic in time, no jerk at either end.
-    const s = THREE.MathUtils.smootherstep(t, 0.12, 0.9);
+    const s = THREE.MathUtils.smootherstep(t, 0.08, 0.78);
     l.x += (l.fx + (l.tx - l.fx) * s - l.x) * 0.35;
     l.z += (l.fz + (l.tz - l.fz) * s - l.z) * 0.35;
-    const rise = THREE.MathUtils.smootherstep(t, 0, 0.45), fall = THREE.MathUtils.smootherstep(t, 0.5, 1);
+    const rise = THREE.MathUtils.smootherstep(t, 0, 0.45), fall = THREE.MathUtils.smootherstep(t, 0.56, 1);
     // (No faster than a leg moves, should the goal change under way.)
-    const to = t < 0.48 ? l.fy + (l.top - l.fy) * rise : l.top + (l.ty - l.top) * fall, most = 6 * STEP;
+    const to = t < 0.5 ? l.fy + (l.top - l.fy) * rise : l.top + (l.ty - l.top) * fall, most = 6 * STEP;
     if (l.tap < 0) l.y += Math.min(most, Math.max(-most, to - l.y));
     if (l.tap < 0 && this.tick % 3 === 0) {
       // Never through what lies in the way.

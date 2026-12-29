@@ -214,7 +214,26 @@ export class Cliffs {
     g.setAttribute('aInfo', new THREE.Float32BufferAttribute(info, 3));
     g.setAttribute('aTint', new THREE.Float32BufferAttribute(tint, 3));
     g.setIndex(index);
+    // From afar every third point of the same net will do.
+    const m = i1 - i0 + 1, coarse: number[] = [], some = (last: number) => [...Array.from({ length: Math.ceil(last / 3) }, (_, k) => k * 3), last], I = some(m - 1), J = some(n - 1);
+    for (let a = 0; a < I.length - 1; a++) {
+      if (Math.max(this.line[i0 + I[a]].top, this.line[i0 + I[a + 1]].top) <= 0.2) continue;
+      for (let b = 0; b < J.length - 1; b++) {
+        const p = I[a] * n + J[b], q = I[a] * n + J[b + 1], u = I[a + 1] * n + J[b], w = I[a + 1] * n + J[b + 1];
+        coarse.push(p, q, u, u, q, w);
+      }
+    }
+    g.computeBoundingSphere();
+    this.nets.push({ g, near: g.getIndex()!, far: new THREE.BufferAttribute(new Uint32Array(coarse), 1) });
     return g;
+  }
+  private nets: { g: THREE.BufferGeometry; near: THREE.BufferAttribute; far: THREE.BufferAttribute }[] = [];
+  /** Parts far from the eye are drawn coarser. */
+  detail(eye: THREE.Vector3): void {
+    for (const q of this.nets) {
+      const s = q.g.boundingSphere!, d = eye.distanceTo(s.center) - s.radius, coarse = q.g.getIndex() === q.far;
+      if (coarse ? d < 50 : d > 58) q.g.setIndex(coarse ? q.near : q.far);
+    }
   }
 
   /** What has come down already: a heap along the foot, large pieces close in, small ones farther out. */

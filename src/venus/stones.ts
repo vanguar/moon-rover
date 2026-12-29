@@ -147,7 +147,7 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
       sites.push([x0 + ca * u - sa * v, z0 + sa * u + ca * v]);
     }
   const dipX = (r() - 0.5) * 0.07, dipZ = (r() - 0.5) * 0.07, lift = 0.02 + 0.06 * r() + 0.16 * o.ledge * hash2(ix, iz, 102); // (thick beds at a step)
-  const n = [46, 22, 10][lod], rings = [6, 2, 1][lod];
+  const n = [46, 22, 10, 6][lod], rings = [6, 2, 1, 1][lod];
   const tone0 = 0.82 + 0.3 * r();
   for (let k = 0; k < sites.length; k++) {
     const q1 = r(), q2 = r(), q3 = r(), q4 = r(), q5 = r();
@@ -431,8 +431,8 @@ export class Stones {
 
   constructor(private g: Ground) {
     this.scatters = [
-      new Scatter(g, (x, z) => this.slabTop(x, z), 501, 2, TOUCH ? 6.5 : 9.5, TOUCH ? 32 : 44, 0.008, 0.035, [3.2], [1, 0], 2600),
-      new Scatter(g, (x, z) => this.slabTop(x, z), 502, 4, TOUCH ? 32 : 44, TOUCH ? 1.1 : 1.5, 0.03, 0.2, TOUCH ? [4] : [5, 11], TOUCH ? [2, 0] : [4, 1, 0], 2200),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 501, 2, TOUCH ? 6.5 : 9.5, TOUCH ? 32 : 44, 0.008, 0.035, [1.8], [1, 0], 2600),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 502, 4, TOUCH ? 32 : 44, TOUCH ? 1.1 : 1.5, 0.03, 0.2, TOUCH ? [4] : [3.5, 9], TOUCH ? [2, 0] : [3, 1, 0], 2200),
       new Scatter(g, (x, z) => this.slabTop(x, z), 503, 8, TOUCH ? 56 : 90, 0.16, 0.17, 1.5, TOUCH ? [7, 18] : [9, 24], TOUCH ? [7, 3, 1] : [10, 3, 1], 500, true),
     ];
     for (const s of this.scatters) this.group.add(s.group);
@@ -541,8 +541,8 @@ export class Stones {
         const dx = Math.max(i * CHUNK - x, x - (i + 1) * CHUNK, 0), dz = Math.max(j * CHUNK - z, z - (j + 1) * CHUNK, 0), d = Math.hypot(dx, dz);
         if (d > REACH) continue;
         const k = `${i},${j}`, c = this.chunks.get(k);
-        let lod = d < (TOUCH ? 2.5 : 5) ? 0 : d < (TOUCH ? 16 : 26) ? 1 : 2;
-        if (c && c.lod < lod && d < [0, TOUCH ? 5 : 9, TOUCH ? 21 : 32][lod]) lod = c.lod; // no flicker at a border
+        let lod = d < (TOUCH ? 2.5 : 5) ? 0 : d < (TOUCH ? 16 : 26) ? 1 : d < (TOUCH ? 40 : 60) ? 2 : 3;
+        if (c && c.lod < lod && d < [0, TOUCH ? 5 : 9, TOUCH ? 21 : 32, TOUCH ? 48 : 70][lod]) lod = c.lod; // no flicker at a border
         if (!c || c.lod !== lod) want.push({ k, i, j, d, lod });
       }
     want.sort((a, b) => a.d - b.d);
