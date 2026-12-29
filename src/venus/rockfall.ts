@@ -86,9 +86,9 @@ export class Rockfall {
           // Ragged billows, never a disc.
           vec2 q = vQ * 1.6 + vK.z * 37.0;
           float n = nd(q * 1.1).x * 0.55 + nd(q * 2.7 + 5.0).x * 0.3 + nd(q * 6.1 + 11.0).x * 0.15;
-          float a = smoothstep(1.0, 0.1, length(vQ) + 0.75 * (0.5 - n)) * (0.45 + 0.9 * n) * vK.y;
+          float a = (1.0 - smoothstep(0.1, 1.0, length(vQ) + 0.75 * (0.5 - n))) * (1.0 - smoothstep(0.7, 1.0, length(vQ))) * (0.45 + 0.9 * n) * vK.y;
           a *= smoothstep(0.0, 0.35 * vK.w, vP.y - vK.x) * smoothstep(0.3, 2.2, distance(vP, cameraPosition));
-          if (a < 0.004) discard;
+          if (!(a >= 0.004)) discard;
           vec3 c = (LIGHT * uDay.rgb + 0.8 * arc(vP, normalize(cameraPosition - vP))) * vec3(0.30, 0.235, 0.17) * (0.62 + 0.3 * vQ.y + 0.25 * n);
           gl_FragColor = vec4(finish(haze(c, vP - cameraPosition)).rgb, min(a, 0.9));
         }`,
@@ -282,8 +282,7 @@ export class Rockfall {
     let n = 0;
     const e = this.m.elements;
     for (const p of this.puffs) {
-      if (!p || p.age > p.life) continue;
-      p.age += dt;
+      if (!p || (p.age += dt) >= p.life) continue; // (aged first: past its life the density below is no number, and the whole square shows)
       // The dense gas stops a cloud within a second; then it only spreads and sinks slowly, carried by the wind.
       const stop = Math.exp(-dt * 1.8);
       const vx = wind.vx * (0.25 + 0.75 * wind.open), vz = wind.vz * (0.25 + 0.75 * wind.open);

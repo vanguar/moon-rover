@@ -535,7 +535,7 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
           vis *= 1.0 - 0.85 * texture2D(uZone, vP.xz / 512.0 + 0.5).b;
           vec3 v = normalize(toP), r = reflect(v, n);
           vec3 refl = r.y > 0.0 ? sky(r) : LIGHT * uDay.rgb * SOIL * 1.4;
-          float fr = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
+          float fr = pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 4.0);
           float m = vI.z > 1.5 ? 0.02 : 0.30;
           // Metal dulled by the descent and hot dust, no mirror finish.
           float d1 = fbm(vL.xz * 9.0 + vL.y * 5.0, 0.0, 4, 0.6).x;
@@ -683,7 +683,7 @@ export const formationMaterial = (crystal: boolean): THREE.ShaderMaterial =>
         #ifdef CRYSTAL
           // Clear gypsum: veils and cleavage inside, faces that catch the lamp one by one.
           float veil = fbm(vec2(vL.y * 9.0, dot(vL.xz, vec2(40.0, 23.0))) + vR * 40.0, fp * 20.0, 3, 0.6).x;
-          float deep = pow(1.0 - abs(dot(n, v)), 2.0);
+          float deep = pow(1.0 - min(abs(dot(n, v)), 1.0), 2.0);
           vec3 alb = mix(vec3(0.21, 0.185, 0.15), vec3(0.46, 0.43, 0.38), smoothstep(0.35, 0.7, veil)) * (0.75 + 0.4 * vR);
           alb = mix(alb, vec3(0.30, 0.20, 0.11), 0.5 * smoothstep(0.05, 0.0, vL.y)); // (stained at the root)
           vec3 c = alb * (lit(n, vec2(day)) + arc(vP, n) + 0.55 * arc(vP, -n));

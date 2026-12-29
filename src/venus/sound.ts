@@ -60,7 +60,8 @@ export class VenusSound {
       if (this.ctx.state !== 'running' && !document.hidden) void this.ctx.resume();
       return;
     }
-    const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive' }));
+    // (The smallest buffer runs dry, and crackles, whenever a frame is long; 0.09 s is not heard as a delay.)
+    const ctx = (this.ctx = new AudioContext({ latencyHint: 0.09 }));
     const buf = (d: Samples, rate = RATE) => {
       const b = ctx.createBuffer(1, d.length, rate);
       b.copyToChannel(d, 0);
@@ -84,8 +85,17 @@ export class VenusSound {
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -16;
     comp.ratio.value = 4;
+    // The compressor lets the first milliseconds of a blow through: they bend here instead of being cut off flat.
+    const soft = ctx.createWaveShaper(), bend = new Float32Array(2049);
+    for (let i = 0; i < bend.length; i++) {
+      const x = (i / 1024 - 1) * 2, a = Math.abs(x);
+      bend[i] = Math.sign(x) * (a < 0.6 ? a : 0.6 + 0.35 * Math.tanh((a - 0.6) / 0.35));
+    }
+    soft.curve = bend;
+    const half = ctx.createGain(); // (the curve spans -2..2)
+    half.gain.value = 0.5;
     this.meter = ctx.createAnalyser();
-    comp.connect(this.meter).connect(ctx.destination);
+    comp.connect(half).connect(soft).connect(this.meter).connect(ctx.destination);
     this.master = gain(0, comp);
     this.master.gain.setTargetAtTime(this.quiet ? 0 : this.volume, ctx.currentTime, 0.4);
     const second = filter('lowpass', 900, 0.54, this.master), first = filter('lowpass', 900, 1.0, second);
@@ -164,10 +174,15 @@ export class VenusSound {
     f.type = 'lowpass';
     f.frequency.value = 1500 / (1 + 0.05 * dist);
     f.Q.value = 0.5;
-    g.gain.value = loud / (1 + dist / 9);
+    // Taken from the middle of a recording: eased in and out, or its ends click.
+    const v = loud / (1 + dist / 9), t = ctx.currentTime, end = t + length / rate, ease = Math.min(0.12, (0.3 * length) / rate);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(v, t + 0.006);
+    g.gain.setValueAtTime(v, end - ease);
+    g.gain.linearRampToValueAtTime(0, end);
     p.pan.value = Math.max(-0.8, Math.min(0.8, pan));
     s.connect(f).connect(g).connect(p).connect(this.master);
-    s.start(0, from, length);
+    s.start(t, from, length + 0.05);
   }
   /** A stone strikes, hard 0..1. */
   rock(hard: number, pan: number, dist: number): void {

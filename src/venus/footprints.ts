@@ -21,7 +21,7 @@ export class Footprints {
           // Ragged, never a clean circle.
           float r = length(vQ) + 0.22 * (nd(vP.xz * 24.0).x - 0.5) + 0.12 * (nd(vP.xz * 70.0).x - 0.5);
           float press = 1.0 - smoothstep(0.5, 0.62, r);
-          float lip = smoothstep(0.55, 0.66, r) * (1.0 - smoothstep(0.7, 0.95, r));
+          float lip = smoothstep(0.55, 0.66, r) * (1.0 - smoothstep(0.7, 0.95, r)) * (1.0 - smoothstep(0.85, 1.0, length(vQ)));
           float side = dot(normalize(vQ + 1e-4), uSunAz);
           float dark = press * (0.13 + 0.15 * smoothstep(0.25, 0.6, r)) - lip * 0.12 * side;
           float fade = exp(-length(vP - cameraPosition) * 0.05);
