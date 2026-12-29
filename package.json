@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && npm run build:venus",
     "build:venus": "vite build --config vite.venus.config.ts --outDir dist --emptyOutDir=false",
-    "build:itch": "tsc --noEmit && vite build --mode itch && node tools/check-itch.mjs dist-itch",
+    "build:itch": "tsc --noEmit && vite build --mode itch && vite build --mode itch --config vite.venus.config.ts --outDir dist-itch --emptyOutDir=false && node tools/check-itch.mjs dist-itch",
     "preview": "vite preview",
     "data": "python tools/prepare_terrain.py",
     "shots": "node tools/shots.mjs",

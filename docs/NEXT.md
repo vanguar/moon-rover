@@ -10,7 +10,6 @@
 
 1. Обвал на Венере, от которого можно спастись: промт в [PROMPT-EVENTS.md](PROMPT-EVENTS.md).
 2. Титан: сначала пробный участок, как было с Венерой.
-3. Венера в сборке для itch.io (сейчас её там нет: `src/ui/Garage.ts`, `build:itch`).
 
 ## Правила работы (просьбы автора проекта)
 
@@ -79,6 +78,7 @@
 
 - Сборка для itch: `npm run build:itch` → `dist-itch/` (`--mode itch`, `src/platform.ts`): относительные адреса, без
   service worker, PWA, Telegram и оплаты, без фоновой закачки других мест; лимиты — `tools/check-itch.mjs`.
+- С 30.12.2026 в сборке есть и Венера (`venus.html`): без Telegram и оплаты, ссылки на Луну и Марс с явным `index.html`.
 - Вручную в iframe на чужом домене: `node tools/itch-serve.mjs` → http://localhost:5190/. Автор проверил 26.12: Луна и
   Марс запускаются, W, клик и Esc работают. (`tools/dev/itch.mjs` — автотест, давал ложный отказ с фокусом.)
 - Загрузка: `.github/workflows/itch.yml`, только вручную; секрет `BUTLER_API_KEY` и переменная

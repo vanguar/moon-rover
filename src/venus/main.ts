@@ -1,5 +1,6 @@
 import { TOUCH } from './device';
 import * as THREE from 'three';
+import { ITCH } from '../platform';
 import { loadTelegram, setupWebApp } from '../telegram';
 import { Ground } from './ground';
 import { Crust } from './crust';
@@ -976,7 +977,7 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // Opened from the bot (t.me/RegolithRoverBot/play?startapp=venus).
-void loadTelegram().then((wa) => {
+if (!ITCH) void loadTelegram().then((wa) => {
   if (!wa) return;
   setupWebApp(wa);
   document.body.style.setProperty('--top', '84px'); // under Telegram's own buttons

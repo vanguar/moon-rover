@@ -1,4 +1,5 @@
 import { VENUS_STRINGS } from '../i18nVenus';
+import { ITCH } from '../platform';
 import { telegramLang } from '../telegram';
 
 /** Language chosen in the game's settings; this page speaks Russian or English for now. */
@@ -220,5 +221,5 @@ for (const el of document.querySelectorAll<HTMLElement>('#worlds [data-world]'))
   const w = el.dataset.world!;
   el.textContent = w === 'venus' ? document.title : WORLDS[w][RU ? 0 : 1];
   // (?world= also keeps the bot's ?startapp=venus from leading straight back here.)
-  if (el instanceof HTMLAnchorElement) el.href = `./?world=${w}${location.hash}`;
+  if (el instanceof HTMLAnchorElement) el.href = `./${ITCH ? 'index.html' : ''}?world=${w}${location.hash}`; // (itch.io serves no folder addresses)
 }
