@@ -779,7 +779,9 @@ function frame(now: number): void {
   // Long building steps only on arrival somewhere new; on the walk a little in every frame.
   if (Math.hypot(px - lastAt.x, pz - lastAt.y) > 15) arriving = true;
   lastAt.set(px, pz);
-  const st = stones.update(px, pz, arriving ? 40 : TOUCH ? 3 : 5);
+  // (From high up or looking steeply down the view takes in the ground all round.)
+  const look = camera.getWorldDirection(goal), level = Math.hypot(look.x, look.z), all = pano || (free && view.h > 6) || level < 0.75;
+  const st = stones.update(px, pz, arriving ? 40 : TOUCH ? 3 : 5, { yaw: Math.atan2(look.x, look.z), half: all ? 9 : Math.round(20 * Math.atan((Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) / 0.75)) / 20 });
   // The canyon grows a little in every frame, wherever the player is; arriving beside it, faster.
   const by = canyon.near(px, pz);
   if (!canyon.built && canyon.build(px, pz, arriving && by ? 60 : TOUCH ? 3 : 5)) occAt.x = 1e9;

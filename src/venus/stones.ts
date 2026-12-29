@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { mergeVertices, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Ground } from './ground';
 import { TOUCH } from './device';
 import { hash2, len, noise2, rng, smooth } from './noise';
+import { noise3 } from './lakeplan';
 import { cliffDist } from './cliffplan';
 import { zone } from './places';
 import { rockD } from './riverplan';
@@ -134,6 +136,7 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
   if (cliffDist(x0, z0) > -1.5 && cliffDist(x0, z0) < 6) return; // (an outcrop is up to 4.5 m wide)
   if (rockD(x0, z0) > -4.5 && rockD(x0, z0) < 11) return;
   if (o.lake > 0.45 || keep > 0.12 * (1 - o.dune) + 0.95 * g.bedrock(x0, z0)) return;
+  if (Math.abs(g.height(x0 + 1, z0) - g.height(x0 - 1, z0)) + Math.abs(g.height(x0, z0 + 1) - g.height(x0, z0 - 1)) > 1.1) return; // (no flags hang on a steep bank)
   const size = 0.5 + 1.0 * r() ** 1.6, R = 1.1 + 3.4 * r() ** 1.5;
   const turn = r() * 6.28, ca = Math.cos(turn), sa = Math.sin(turn), stretch = 1 + 0.7 * r();
   const m = Math.ceil(R / size) + 1;
@@ -200,7 +203,94 @@ export function chip(seed: number, detail: number, flat: number, sharp = false):
   return src;
 }
 
-export interface Block { x: number; y: number; z: number; /** Size (half width), m. */ s: number }
+/**
+ * Rocks of five kinds, in the order the shader draws them (rockFace in shaders.ts): 0 platy, 1 lava full of gas bubbles,
+ * 2 rubble grown together, 3 worn by blown sand, 4 split along veins. Shape follows the kind.
+ */
+export const ROCKS = [0, 1, 2, 3, 4, 1, 3, 0];
+/** A boulder of unit size: planes of breakage first, then what time has done to them. */
+export function boulder(seed: number, detail: number, flat: number, kind: number): THREE.BufferGeometry {
+  const r = rng(seed, 11, 307);
+  const src = new THREE.IcosahedronGeometry(1, detail);
+  const cuts = Array.from({ length: [15, 16, 16, 15, 18][kind] }, () => ({ n: new THREE.Vector3(r() * 2 - 1, (r() * 2 - 1) * (kind === 0 ? 0.35 : 1), r() * 2 - 1).normalize(), d: [0.46, 0.52, 0.52, 0.5, 0.4][kind] + 0.36 * r() }));
+  const round = [0.012, 0.025, 0.028, 0.032, 0.010][kind], sx = 0.8 + 0.45 * r(), sz = 0.65 + 0.45 * r(), o = 60 * r(), tilt = 0.35 * (r() - 0.5), bed = 0.13 + 0.08 * r();
+  const p = src.getAttribute('position'), v = new THREE.Vector3(), d = new THREE.Vector3(), n3 = (f: number, s: number) => noise3(d.x * f + o + s, d.y * f + s, d.z * f - o);
+  for (let i = 0; i < p.count; i++) {
+    d.fromBufferAttribute(p, i).normalize();
+    // Distance to the nearest plane along this direction; a soft minimum wears the arrises down.
+    let sum = Math.exp(-1.22 / round); // (hardly anything of the ball is left)
+    for (const c of cuts) {
+      const e = d.dot(c.n);
+      if (e > 0.05) sum += Math.exp(-Math.min(3, (c.d + 0.07 * n3(2.1, 3)) / e) / round);
+    }
+    let R = -round * Math.log(sum);
+    v.copy(d).multiplyScalar(R);
+    const grain = n3(3.1, 7), fine = n3(7.7, 19), chips = Math.abs(n3(4.6, 31)) - Math.abs(n3(4.6, 47));
+    if (kind === 0 || kind === 4) {
+      // Beds of unequal hardness: the soft ones recede, whole plates are gone here and there.
+      const b = (v.y + tilt * v.x + 0.05 * grain) / bed, k = Math.floor(b), t = b - k, hard = hash2(k + 50, seed, 311);
+      const in1 = (kind === 0 ? 0.10 : 0.05) * hard + 0.022 * (1 - smooth(0, 0.16, Math.min(t, 1 - t)));
+      const side = 1 - Math.abs(d.y) ** 3;
+      v.x *= 1 - in1 * side;
+      v.z *= 1 - in1 * side;
+      R = 1 + 0.05 * grain + 0.10 * chips + 0.03 * fine;
+    } else if (kind === 1) R = 1 + 0.08 * grain + 0.09 * chips - 0.07 * smooth(0.12, 0.4, n3(5.2, 71)) + 0.03 * fine;
+    else if (kind === 2) R = 1 + 0.08 * grain + 0.08 * chips + 0.045 * smooth(-0.1, 0.3, n3(4.2, 83)) + 0.03 * fine;
+    // Hollows drawn out along the wind, sharp rims between them.
+    else R = 1 + 0.07 * grain + 0.09 * chips - 0.10 * smooth(0.0, 0.42, noise3(d.x * 1.9 + o, d.y * 4.6, d.z * 4.6 + o)) + 0.015 * fine;
+    v.multiplyScalar(R);
+    p.setXYZ(i, v.x * sx, v.y * flat, v.z * sz);
+  }
+  const g = toCreasedNormals(src, 0.5), n = g.getAttribute('position').count, info = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) info[i * 3 + 1] = kind + 1; // (0: no kind of its own)
+  g.setAttribute('aInfo', new THREE.BufferAttribute(info, 3));
+  g.setAttribute('aTint', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.85 + 0.3 * r()), 3));
+  g.deleteAttribute('uv');
+  return mergeVertices(g, 1e-5); // (shared corners are worked out once: half the cost)
+}
+
+export interface Block {
+  x: number; y: number; z: number; /** Size (half width), m. */ s: number;
+  /** Its top as drawn: heights on a grid of TOPS x TOPS over 2.8 s, -1e9 beside it. */
+  top?: Float32Array;
+}
+const TOPS = 22, SPAN = 1.4;
+/** What is seen of a stone from above, drawn into a small height map. */
+function topOf(g: THREE.BufferGeometry, m: Float32Array, k: number, s: number): Float32Array {
+  const out = new Float32Array(TOPS * TOPS).fill(-1e9), a = g.getAttribute('position').array, idx = g.index!.array, n = a.length / 3, q = new Float32Array(n * 3), f = (TOPS - 1) / (2 * SPAN * s);
+  for (let i = 0; i < n; i++) {
+    const x = a[i * 3], y = a[i * 3 + 1], z = a[i * 3 + 2];
+    q[i * 3] = (m[k] * x + m[k + 4] * y + m[k + 8] * z + SPAN * s) * f;
+    q[i * 3 + 1] = m[k + 1] * x + m[k + 5] * y + m[k + 9] * z + m[k + 13];
+    q[i * 3 + 2] = (m[k + 2] * x + m[k + 6] * y + m[k + 10] * z + SPAN * s) * f;
+  }
+  for (let t = 0; t < idx.length; t += 3) {
+    const A = idx[t] * 3, B = idx[t + 1] * 3, C = idx[t + 2] * 3, bx = q[B] - q[A], bz = q[B + 2] - q[A + 2], cx = q[C] - q[A], cz = q[C + 2] - q[A + 2], area = bx * cz - bz * cx;
+    if (area > -1e-6) continue; // (faces down)
+    for (let j = Math.max(0, Math.ceil(Math.min(q[A + 2], q[B + 2], q[C + 2]))); j <= Math.min(TOPS - 1, Math.max(q[A + 2], q[B + 2], q[C + 2])); j++)
+      for (let i = Math.max(0, Math.ceil(Math.min(q[A], q[B], q[C]))); i <= Math.min(TOPS - 1, Math.max(q[A], q[B], q[C])); i++) {
+        const u = ((i - q[A]) * cz - (j - q[A + 2]) * cx) / area, v = (bx * (j - q[A + 2]) - bz * (i - q[A])) / area;
+        if (u < -1e-4 || v < -1e-4 || u + v > 1.0001) continue;
+        const o = j * TOPS + i;
+        out[o] = Math.max(out[o], q[A + 1] + u * (q[B + 1] - q[A + 1]) + v * (q[C + 1] - q[A + 1]));
+      }
+  }
+  return out;
+}
+/** Height of a stone at a point, or -Infinity. */
+function onTop(b: Block, x: number, z: number): number {
+  const f = (TOPS - 1) / (2 * SPAN * b.s), u = (x - b.x + SPAN * b.s) * f, v = (z - b.z + SPAN * b.s) * f, i = Math.floor(u), j = Math.floor(v);
+  if (i < 0 || j < 0 || i >= TOPS - 1 || j >= TOPS - 1) return -Infinity;
+  const t = b.top!, o = j * TOPS + i, p = u - i, q = v - j, a = t[o], c = t[o + 1], d = t[o + TOPS], e = t[o + TOPS + 1];
+  if (a < -1e8 || c < -1e8 || d < -1e8 || e < -1e8) return t[Math.round(v) * TOPS + Math.round(u)] > -1e8 ? t[Math.round(v) * TOPS + Math.round(u)] : -Infinity;
+  return (a * (1 - p) + c * p) * (1 - q) + (d * (1 - p) + e * p) * q;
+}
+
+/** Which way the camera looks: only stones in sight are drawn. half = half the width of the view, rad; 9 = all round. */
+export interface Sight { yaw: number; half: number }
+const turned = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+/** Nearer than this, m, every stone stays, seen or not: the map of light needs it (of the pebbles only the nearest). */
+const ALWAYS = 15, PEBBLES = 4.5;
 
 /** Loose stones of one size class around the camera, sown cell by cell. */
 const KINDS = 8;
@@ -208,20 +298,23 @@ class Scatter {
   readonly group = new THREE.Group();
   private meshes: THREE.InstancedMesh[] = [];
   private cells = new Map<string, Float32Array[]>();
+  /** Blocks whose tops have been worked out. */
+  private known = new Map<string, Block>();
   private at = '';
+  private seen: Sight = { yaw: 0, half: 9 };
 
   constructor(
     private g: Ground, /** Slab top above the soil at a point, 0 = none. */ private slabAt: (x: number, z: number) => number, private seed: number, private cell: number, private reach: number,
     private perM2: number, private rMin: number, private rMax: number,
-    /** Finer shapes nearer than this, m. */
-    private split: number, detail: number, max: number,
+    /** Up to these distances, m, a finer shape; how fine each is, the last one beyond them all. */
+    private split: number[], detail: number[], max: number,
     /** Blocks: only where rock has broken down, and chunkier. */
     private blocks = false,
   ) {
-    const mat = stoneMaterial(reach);
-    for (let i = 0; i < (split ? 2 : 1) * KINDS; i++) {
+    const mat = stoneMaterial(reach, perM2 < 5);
+    for (let i = 0; i < detail.length * KINDS; i++) {
       const k = i % KINDS;
-      const m = new THREE.InstancedMesh(chip(seed * 100 + k, i < KINDS ? detail : 0, (blocks ? 0.72 : 0.42) + 0.05 * (k % 5), blocks), mat, max);
+      const m = new THREE.InstancedMesh(perM2 < 5 ? boulder(seed * 100 + k, detail[Math.floor(i / KINDS)], (blocks ? 0.68 : 0.56) + 0.05 * (k % 5), ROCKS[k]) : chip(seed * 100 + k, detail[Math.floor(i / KINDS)], 0.42 + 0.05 * (k % 5)), mat, max);
       m.count = 0;
       m.frustumCulled = false;
       this.meshes.push(m);
@@ -235,7 +328,9 @@ class Scatter {
     const n = Math.round(this.perM2 * this.cell * this.cell * 1.6);
     for (let k = 0; k < n; k++) {
       const x = (ix + r()) * this.cell, z = (iz + r()) * this.cell;
-      const keep = r(), s0 = r(), yaw = r() * 6.28, a = r(), b = r(), c = r(), v = Math.floor(r() * KINDS);
+      const keep = r(), s0 = r(), yaw = r() * 6.28, a = r(), b = r(), c = r(), any = r();
+      // Mostly the rock of the neighbourhood, with strays.
+      const v = Math.floor(KINDS * (c > 0.45 ? Math.min(0.999, Math.max(0, 1.7 * noise2(x / 34, z / 34, 403) - 0.35 + 0.2 * (any - 0.5))) : any));
       const patch = smooth(0.25, 0.72, 0.6 * noise2(x / 1.7, z / 1.7, 401) + 0.4 * noise2(x / 6, z / 6, 402));
       const o = zone(x, z);
       if (o.wall || (o.cave && this.blocks)) continue;
@@ -248,7 +343,8 @@ class Scatter {
       // Where a slab lies the stone is on it, or (mostly) not there at all.
       const slab = this.slabAt(x, z);
       if (slab > 0 && b > (this.blocks ? 0.7 : 0.3)) continue;
-      const y = this.g.height(x, z) + slab + s * (this.blocks ? 0.22 * c - 0.1 : slab > 0 ? 0.16 : 0.02 + 0.2 * c); // (blocks sit deep: no overhang)
+      const y = this.g.height(x, z) + slab + s * (this.blocks ? 0.22 * c - 0.1 : slab > 0 ? 0.16 : 0.02 + 0.2 * c) // (blocks sit deep: no overhang, on a slope deeper still)
+        - (this.blocks && s > 0.25 ? 0.55 * Math.min(0.7 * s, Math.abs(this.g.height(x + s, z) - this.g.height(x - s, z)) / 2 + Math.abs(this.g.height(x, z + s) - this.g.height(x, z - s)) / 2) : 0);
       m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s * (0.75 + 0.5 * a), s));
       out[v].push(...m.elements);
     }
@@ -273,18 +369,27 @@ class Scatter {
     const out: Block[] = [], n = Math.ceil(r / this.cell), cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
     for (let j = -n; j <= n; j++)
       for (let i = -n; i <= n; i++)
-        for (const a of this.cells.get(`${cx + i},${cz + j}`) ?? [])
+        (this.cells.get(`${cx + i},${cz + j}`) ?? []).forEach((a, w) => {
           for (let k = 0; k < a.length; k += 16) {
             const s = Math.hypot(a[k], a[k + 1], a[k + 2]);
-            if (s > min && Math.hypot(a[k + 12] - x, a[k + 14] - z) < r + s) out.push({ x: a[k + 12], y: a[k + 13], z: a[k + 14], s });
+            if (s <= min || Math.hypot(a[k + 12] - x, a[k + 14] - z) >= r + s) continue;
+            const id = `${a[k + 12]},${a[k + 14]}`;
+            let b = this.known.get(id);
+            if (!b) this.known.set(id, (b = { x: a[k + 12], y: a[k + 13], z: a[k + 14], s, top: topOf(this.meshes[w + KINDS].geometry, a, k, s) }));
+            out.push(b);
           }
+        });
+    if (this.known.size > 400) this.known.clear();
     return out;
   }
 
-  update(x: number, z: number): boolean {
+  /** 0 nothing to do, 1 only the view has turned, 2 other stones. */
+  update(x: number, z: number, sight: Sight): number {
     const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell), key = `${cx},${cz}`;
-    if (key === this.at) return false;
+    const same = key === this.at;
+    if (same && sight.half === this.seen.half && turned(sight.yaw, this.seen.yaw) < 0.2) return 0;
     this.at = key;
+    this.seen = { ...sight };
     const n = Math.ceil(this.reach / this.cell);
     const count = this.meshes.map(() => 0), used = new Set<string>();
     for (let j = -n; j <= n; j++)
@@ -294,7 +399,9 @@ class Scatter {
         used.add(k);
         let c = this.cells.get(k);
         if (!c) this.cells.set(k, (c = this.sow(cx + i, cz + j)));
-        const far = this.split && Math.hypot(i, j) * this.cell > this.split ? KINDS : 0;
+        const d = Math.hypot(i, j) * this.cell;
+        if (d > (this.reach < ALWAYS ? PEBBLES : ALWAYS + this.cell) && sight.half < 3 && turned(Math.atan2(i, j), sight.yaw) > sight.half + 0.22 + (1.5 * this.cell) / d) continue;
+        const far = this.split.filter((s) => d > s).length * KINDS;
         c.forEach((a, w) => {
           const v = w + far, m = this.meshes[v], take = Math.min(m.instanceMatrix.count - count[v], a.length / 16);
           (m.instanceMatrix.array as Float32Array).set(a.subarray(0, take * 16), count[v] * 16);
@@ -304,9 +411,11 @@ class Scatter {
     for (const k of this.cells.keys()) if (!used.has(k)) this.cells.delete(k);
     this.meshes.forEach((m, v) => {
       m.count = count[v];
+      m.instanceMatrix.clearUpdateRanges();
+      m.instanceMatrix.addUpdateRange(0, Math.max(1, count[v]) * 16);
       m.instanceMatrix.needsUpdate = true;
     });
-    return true;
+    return same ? 1 : 2;
   }
 }
 
@@ -322,9 +431,9 @@ export class Stones {
 
   constructor(private g: Ground) {
     this.scatters = [
-      new Scatter(g, (x, z) => this.slabTop(x, z), 501, 2, TOUCH ? 6.5 : 9.5, TOUCH ? 32 : 44, 0.008, 0.035, 3.2, 1, 2600),
-      new Scatter(g, (x, z) => this.slabTop(x, z), 502, 4, TOUCH ? 32 : 44, TOUCH ? 1.1 : 1.5, 0.03, 0.2, 9, 2, 2200),
-      new Scatter(g, (x, z) => this.slabTop(x, z), 503, 8, TOUCH ? 56 : 90, 0.16, 0.17, 1.5, 22, TOUCH ? 2 : 3, 500, true),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 501, 2, TOUCH ? 6.5 : 9.5, TOUCH ? 32 : 44, 0.008, 0.035, [3.2], [1, 0], 2600),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 502, 4, TOUCH ? 32 : 44, TOUCH ? 1.1 : 1.5, 0.03, 0.2, TOUCH ? [4] : [5, 11], TOUCH ? [2, 0] : [4, 1, 0], 2200),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 503, 8, TOUCH ? 56 : 90, 0.16, 0.17, 1.5, TOUCH ? [7, 18] : [9, 24], TOUCH ? [7, 3, 1] : [10, 3, 1], 500, true),
     ];
     for (const s of this.scatters) this.group.add(s.group);
   }
@@ -372,8 +481,8 @@ export class Stones {
     }
     for (const b of this.blocks) {
       const q = ((x - b.x) ** 2 + (z - b.z) ** 2) / (b.s * b.s);
-      if (q > 0.7) continue;
-      const top = b.y + 0.5 * b.s * Math.sqrt(1 - q);
+      if (q > (b.top ? 2 * SPAN * SPAN : 0.7)) continue;
+      const top = b.top ? onTop(b, x, z) : b.y + 0.5 * b.s * Math.sqrt(1 - q);
       if (top > y) {
         y = top;
         this.onRock = true;
@@ -415,11 +524,14 @@ export class Stones {
   }
 
   /** Build what is missing around (x, z), at most `budget` ms; changed = something new near the camera. */
-  update(x: number, z: number, budget: number): { changed: boolean; done: boolean } {
+  update(x: number, z: number, budget: number, sight: Sight = { yaw: 0, half: 9 }): { changed: boolean; done: boolean } {
     let changed = false;
     const t0 = performance.now();
     // (Nothing to look for until the camera has moved a little.)
-    if (this.full && Math.abs(x - this.at[0]) + Math.abs(z - this.at[1]) < 0.4) return { changed, done: true };
+    if (this.full && Math.abs(x - this.at[0]) + Math.abs(z - this.at[1]) < 0.4) {
+      for (const s of this.scatters) s.update(this.at[0], this.at[1], sight);
+      return { changed, done: true };
+    }
     this.full = false;
     this.at = [x, z];
     const cx = Math.floor(x / CHUNK), cz = Math.floor(z / CHUNK), n = Math.ceil(REACH / CHUNK);
@@ -474,7 +586,7 @@ export class Stones {
     }
     // (Loose stones after the slabs they may lie on.)
     for (const s of this.scatters)
-      if (s.update(x, z)) {
+      if (s.update(x, z, sight) === 2) {
         changed = true;
         this.blocksAt[0] = 1e9;
         if (this.settled) return { changed, done: true }; // (the next kind in the next frame: no hitch)

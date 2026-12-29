@@ -94,6 +94,8 @@ interface Leg {
   tx: number; ty: number; tz: number;
   top: number;
   rock: boolean;
+  /** How far the place it stands on is beyond the leg's length, m. */
+  over: number;
   /** Nothing to stand on within reach: it hangs. */
   hangs: boolean;
   sink: number;
@@ -166,7 +168,7 @@ export class Walker {
       const az = side * THREE.MathUtils.degToRad([32, 70, 110, 148][i % 4]);
       this.legs.push({
         hx: Math.sin(az) * HIP_R, hz: Math.cos(az) * HIP_R * 1.15, az, x: 0, y: 0, z: 0, load: 1, swing: false, t: 0, dur: 0.4,
-        fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, top: 0, q: [az, 0.7, 1.5], w: [0, 0, 0], goal: [az, 0.7, 1.5], touch: false, rock: false, hangs: false, sink: 0, slip: 0, sv: 0, taps: 0, tap: -1, tries: 0, px: 0, py: 0, pz: 0,
+        fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, top: 0, q: [az, 0.7, 1.5], w: [0, 0, 0], goal: [az, 0.7, 1.5], touch: false, rock: false, over: 0, hangs: false, sink: 0, slip: 0, sv: 0, taps: 0, tap: -1, tries: 0, px: 0, py: 0, pz: 0,
       });
     }
     const point = (at: Point['at'], leg: number, part: number, r: number): Point => ({ at, leg, part, r, qx: 1e9, qy: 0, qz: 0, free: 0, sx: 0, sy: 0, sz: 0, nx: 0, ny: 1, nz: 0, mu: 0.6, x: 0, y: 0, z: 0, deep: 0, J: new Float64Array(9), aim: 0, push: 0, tx: 0, ty: 0, tz: 0, shift: 0 });
@@ -214,6 +216,7 @@ export class Walker {
     this.quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
     this.vel.set(0, 0, 0);
     this.omega.set(0, 0, 0);
+    this.pos.set(x, this.ground.surface(x, z) + STAND, z); // (the legs are placed from where the hull will be)
     let sum = 0;
     for (const l of this.legs) {
       const [hx, hz] = this.home(l, x, z);
@@ -241,9 +244,17 @@ export class Walker {
     return [x + c * bx + s * bz, z - s * bx + c * bz];
   }
 
+  /** Ground that rises above a leg's reach (a steep bank) is not stepped into: from there back toward the hip to where a foot can stand. */
+  private within(l: Leg, x: number, z: number): [number, number] {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), dx = this.pos.x + c * l.hx + s * l.hz - x, dz = this.pos.z - s * l.hx + c * l.hz - z;
+    for (let k = 0; k < 8; k++) if (this.ground.surface(x + dx * 0.1 * k, z + dz * 0.1 * k) - this.pos.y < 0.38) return [x + dx * 0.1 * k, z + dz * 0.1 * k];
+    return [x + dx * 0.8, z + dz * 0.8];
+  }
+
   /** Pick a firm, level spot near the wanted one: not a gap between slabs, not an edge. */
   private footTarget(l: Leg, x: number, z: number): void {
     let best = 1e9;
+    [x, z] = this.within(l, x, z);
     for (let k = 0; k < 13; k++) {
       const r = k === 0 ? 0 : k < 6 ? 0.08 : 0.17, a = k * 2.39996;
       const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
@@ -331,7 +342,7 @@ export class Walker {
         continue;
       }
       l.load = Math.min(1, l.load + STEP / (0.09 + 0.2 * this.care - 0.04 * fast));
-      const e = Math.hypot(l.x - hx - fx * stanceT * 0.5, l.z - hz - fz * stanceT * 0.5) / (speed < 0.03 ? 0.3 : 0.1 + 0.34 * Math.min(1.2, speed)); // (at rest it does not shuffle)
+      const e = Math.hypot(l.x - hx - fx * stanceT * 0.5, l.z - hz - fz * stanceT * 0.5) / (speed < 0.03 ? 0.3 : 0.1 + 0.34 * Math.min(1.2, speed)) + (l.over > 0.015 ? 1 + 30 * l.over : 0); // (at rest it does not shuffle; a foot out of reach steps closer first)
       if (e > 1 && e > urge && this.mayLift(i)) {
         urge = e;
         pick = l;
@@ -412,6 +423,16 @@ export class Walker {
       const s = l.rock ? 0 : Math.min(0.035, Math.max(l.py, 0) * 1.3e-5);
       if (s > l.sink) l.sink += (s - l.sink) * STEP * 14;
     }
+    // A foot whose ground has come up (a slab built under it, a stone rolled there) goes up with it.
+    const l0 = this.legs[(this.tick >> 1) % N];
+    if (!(this.tick & 1) && !l0.swing && !l0.hangs && l0.slip <= 0) {
+      const h = this.ground.surface(l0.x, l0.z), up = h - l0.y;
+      if (up > 0.01 && h - p.y < 0.4) {
+        l0.y += Math.min(up, 0.012);
+        l0.rock = this.ground.onRock;
+        l0.sink = Math.max(0, l0.sink - 0.004);
+      }
+    }
     v.x += (Fx / MASS) * STEP; v.y += (Fy / MASS) * STEP; v.z += (Fz / MASS) * STEP;
     o.x += (Tx / INERTIA[0]) * STEP; o.y += (Ty / INERTIA[1]) * STEP; o.z += (Tz / INERTIA[2]) * STEP;
     this.collide(BODY.length, null);
@@ -490,7 +511,8 @@ export class Walker {
 
   /** Over the brink a leg hangs, feeling for ground. */
   private dangle(l: Leg, x: number, z: number): void {
-    const k = 1 - Math.exp(-STEP * 6);
+    [x, z] = this.within(l, x, z);
+    const k = 1 - Math.exp(-STEP * (this.ground.surface(l.x, l.z) > l.y + 0.05 ? 24 : 6)); // (out of a bank at once)
     l.load = 0;
     l.px = l.py = l.pz = 0;
     l.x += (x - l.x) * k;
@@ -902,6 +924,8 @@ export class Walker {
   }
 
   private aim(l: Leg, x: number, z: number): void {
+    if (Math.hypot(x - l.tx, z - l.tz) <= 0.24) return;
+    [x, z] = this.within(l, x, z);
     if (Math.hypot(x - l.tx, z - l.tz) > 0.24) {
       this.footTarget(l, x, z);
       this.shallow(l);
@@ -929,6 +953,11 @@ export class Walker {
     // (No faster than a leg moves, should the goal change under way.)
     const to = t < 0.48 ? l.fy + (l.top - l.fy) * rise : l.top + (l.ty - l.top) * fall, most = 6 * STEP;
     if (l.tap < 0) l.y += Math.min(most, Math.max(-most, to - l.y));
+    if (l.tap < 0 && this.tick % 3 === 0) {
+      // Never through what lies in the way.
+      const h = this.ground.surface(l.x, l.z);
+      if (h > l.y && h - this.pos.y < 0.4) l.y = Math.min(h, l.y + 3 * most);
+    }
     if (t >= 1 && Math.abs(l.y - l.ty) < 0.07) {
       l.x = l.tx; l.y = l.ty; l.z = l.tz;
       const drop = this.beyond(this.ground.surface(l.x, l.z));
@@ -1139,6 +1168,7 @@ export class Walker {
       // Ankle in the hull frame.
       const f = T1.set(l.x, l.y - l.sink + FOOT + 0.03, l.z).sub(this.pos).applyQuaternion(inv);
       const out = Math.hypot(f.x - l.hx, f.z - l.hz) - COXA, down = f.y - 0.02, d = Math.min(FEMUR + TIBIA - 0.01, Math.max(TIBIA - FEMUR + 0.02, Math.hypot(out, down)));
+      l.over = Math.max(0, Math.hypot(out, down) - (FEMUR + TIBIA - 0.01));
       // (Counted from the leg's own azimuth: no jump by a whole turn.)
       const a = Math.atan2(f.x - l.hx, f.z - l.hz) - l.az;
       l.q[0] = l.az + Math.atan2(Math.sin(a), Math.cos(a));

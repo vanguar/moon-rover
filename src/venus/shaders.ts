@@ -41,6 +41,8 @@ export const shared = {
   uWB: { value: new THREE.Vector3(1, 1, 1) },
   uExposure: { value: 1 },
   uNoise: { value: noiseTexture() },
+  /** Hue of the land, half its gain, 0.5 m a texel (bakeGrit). */
+  uLand: { value: null as THREE.Texture | null },
   uCrushed: { value: crushed },
   /** Big things that hide a part of the sky: centre and radius (lander, walker's hull and feet). */
   uBlob: { value: Array.from({ length: BLOBS }, () => new THREE.Vector4(0, -1e4, 0, 0)) },
@@ -90,6 +92,7 @@ uniform vec3 uLampDir;
 uniform highp sampler2D uNoise;
 uniform vec4 uBlob[${BLOBS}];
 uniform sampler2D uZone;
+uniform sampler2D uLand;
 const vec3 LIGHT = vec3(${LIGHT.toArray().map((v) => v.toFixed(3)).join(', ')});
 const vec3 BETA = vec3(8.6e-4, 1.0e-3, 1.12e-3);
 
@@ -250,9 +253,109 @@ float streams(vec2 p, float dist, float fp) {
   float thread = 0.55 * nd(vec2(W.x * 0.42, W.y * 1.9)).x + 0.30 * mix(0.5, nd(vec2(W.x * 0.9 + 31.0, W.y * 5.3)).x, 1.0 - smoothstep(0.06, 0.2, fp)) + 0.15 * mix(0.5, nd(vec2(W.x * 2.1 + 77.0, W.y * 13.0)).x, 1.0 - smoothstep(0.02, 0.07, fp));
   return band * smoothstep(0.44, 0.74, thread + 0.34 * (torn - 0.5)) * smoothstep(0.05, 0.7, uWind.z) * (1.0 - smoothstep(35.0, 70.0, dist));
 }
+// The land changes its hue over tens of metres: iron-red, pale ash, nearly black sand, a greenish grey. At the landing spot
+// it is as the station saw it. (Which hue lies where is invented; all stay close to those of the panorama.)
+vec3 landTint(vec2 p) { return texture2D(uLand, p / 1024.0 + 0.5).rgb * 2.0; }
+#ifdef BAKE
+vec3 landHue(vec2 p) {
+  float on = smoothstep(26.0, 60.0, length(p));
+  if (on <= 0.0) return vec3(1.0);
+  vec2 q = p + 9.0 * (vec2(nd(p * 0.11).x, nd(p * 0.11 + 40.0).x) - 0.5) + 2.0 * (vec2(nd(p * 0.6).x, nd(p * 0.6 + 21.0).x) - 0.5);
+  float a = nd(q * 0.019 + 3.0).x * 0.7 + nd(q * 0.061 + 50.0).x * 0.3, b = nd(q * 0.016 + 90.0).x * 0.7 + nd(q * 0.055 + 130.0).x * 0.3;
+  vec3 c = mix(vec3(1.0), vec3(1.22, 0.92, 0.72), smoothstep(0.50, 0.66, a));
+  c = mix(c, vec3(0.62, 0.64, 0.72), (1.0 - smoothstep(0.36, 0.50, a)) * 0.85);
+  c = mix(c, vec3(1.45, 1.40, 1.28), smoothstep(0.56, 0.70, b) * 0.8);
+  c = mix(c, vec3(0.96, 1.04, 0.90), (1.0 - smoothstep(0.32, 0.44, b)) * 0.7);
+  return mix(vec3(1.0), c, on);
+}
+#endif
+// Angular pieces: distance to the nearest edge (in cells), direction toward it, a random number of the piece.
+vec4 shards(vec2 p) {
+  ivec2 c = ivec2(floor(p));
+  float d1 = 9.0, d2 = 9.0; vec2 a = vec2(0.0), b = vec2(0.0); float id = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 o = c + ivec2(i, j); vec2 h = h22(o + ivec2(17, 401)), q = vec2(o) + h - p; float d = dot(q, q);
+    if (d < d1) { d2 = d1; b = a; d1 = d; a = q; id = fract(h.x * 7.3 + h.y * 3.1); } else if (d < d2) { d2 = d; b = q; }
+  }
+  vec2 e = b - a; float l = max(length(e), 1e-3);
+  return vec4((d2 - d1) / (2.0 * l), e / l, id);
+}
 vec3 soilColor(vec2 p, float fp) {
   float a = fbm(p * 0.35, fp * 0.35, 4, 0.55).x, b = fbm(p * 9.0 + 40.0, fp * 9.0, 4, 0.7).x;
   return SOIL * (0.62 + 0.76 * a) * (0.62 + 0.76 * b);
+}
+`;
+
+/** The five rocks of the loose stones (ROCKS in stones.ts), read in the frame of the stone itself. */
+const ROCK = /* glsl */ `
+// One plane of the stone: height of its relief 0..1, slope along the plane, and colour.
+void rockPlane(vec2 p, int kind, float rnd, float fp, out vec3 h, out vec3 c, out float cav) {
+  vec3 big = fbm(p * 4.3, fp * 4.3, 3, 0.55), mid = fbm(p * 21.0 + 9.0, fp * 21.0, 4, 0.72);
+  // Folded noise: broken planes that meet in sharp arrises and in sharp dark grooves.
+  float kb = big.x > 0.5 ? -1.0 : 1.0, km = mid.x > 0.5 ? -1.0 : 1.0, groove = 1.0 - min(1.0, 7.0 * abs(mid.x - 0.44)), arris = 1.0 - min(1.0, 9.0 * abs(mid.x - 0.56));
+  vec2 g = big.yz * 4.3 * 0.030 * kb + mid.yz * 21.0 * (0.004 + 0.012 * km);
+  float speck = fbm(p * 210.0, fp * 210.0, 2, 0.8).x;
+  float sharp = 1.0 - smoothstep(0.006, 0.03, fp);
+  cav = mix(0.62, 1.08, smoothstep(0.30, 0.56, mid.x)) * (1.0 - 0.42 * groove * sharp) + 0.16 * arris * sharp;
+  if (kind == 0) {
+    // Platy, pale: thin beds standing out and falling back.
+    vec3 l1 = nd(vec2(p.x * 2.1, p.y * 34.0 + 2.2 * big.x)), l2 = nd(vec2(p.x * 5.0 + 9.0, p.y * 105.0 + 5.0 * big.x));
+    float k1 = 1.0 - smoothstep(0.007, 0.022, fp), k2 = 1.0 - smoothstep(0.002, 0.007, fp);
+    g.y += l1.z * 34.0 * 0.0055 * k1 + l2.z * 105.0 * 0.0010 * k2;
+    cav *= mix(1.0, 0.62 + 0.6 * l1.x, k1) * mix(1.0, 0.78 + 0.4 * l2.x, k2);
+    c = mix(vec3(0.235, 0.195, 0.150), vec3(0.165, 0.128, 0.094), smoothstep(0.4, 0.66, l1.x * k1 + 0.5 * (1.0 - k1)));
+    c = mix(c, vec3(0.185, 0.108, 0.064), 0.7 * smoothstep(0.54, 0.7, big.x));
+  } else if (kind == 1) {
+    // Dark lava: gas bubbles of two sizes, some of them filled; rusty where it has lain longest.
+    vec3 a = nd(p * 46.0 + 3.0 * big.x), b = nd(p * 121.0 + 40.0);
+    float k1 = 1.0 - smoothstep(0.005, 0.018, fp), k2 = 1.0 - smoothstep(0.002, 0.007, fp), many = smoothstep(0.30, 0.60, nd(p * 3.0 + 60.0).x);
+    float p1 = smoothstep(0.60, 0.72, a.x) * k1 * many, p2 = smoothstep(0.62, 0.74, b.x) * k2 * (0.4 + 0.6 * many);
+    g -= a.yz * 46.0 * 0.0060 * smoothstep(0.54, 0.66, a.x) * (1.0 - smoothstep(0.74, 0.84, a.x)) * k1 * many + b.yz * 121.0 * 0.0016 * smoothstep(0.56, 0.68, b.x) * k2;
+    cav *= (1.0 - 0.68 * p1) * (1.0 - 0.55 * p2);
+    c = mix(vec3(0.082, 0.077, 0.078), vec3(0.128, 0.113, 0.103), big.x);
+    c = mix(c, vec3(0.150, 0.080, 0.046), 0.75 * smoothstep(0.50, 0.68, nd(p * 2.3 + 21.0).x));
+    c = mix(c, vec3(0.30, 0.28, 0.24), 0.8 * p2 * step(0.72, nd(p * 11.0 + 5.0).x));
+  } else if (kind == 2) {
+    // Rubble grown together: angular pieces of other rocks in a dark ground mass.
+    float f1 = 1.0 - smoothstep(0.012, 0.035, fp);
+    c = vec3(0.128, 0.098, 0.073);
+    if (f1 > 0.0) {
+      vec4 q = shards(p * 15.0 + 0.8 * (big.yz * 0.1 + vec2(mid.x, speck) - 0.5));
+      float body = smoothstep(0.05, 0.13, q.x - 0.42 * fract(q.w * 5.7) * fract(q.w * 5.7)), pick = fract(q.w * 13.1);
+      vec3 of = pick < 0.3 ? vec3(0.235, 0.205, 0.160) : pick < 0.55 ? vec3(0.090, 0.084, 0.084) : pick < 0.8 ? vec3(0.170, 0.096, 0.060) : vec3(0.168, 0.165, 0.128);
+      c = mix(c, mix(c, of, body), f1);
+      g -= q.yz * 0.55 * exp(-abs(q.x - 0.13) * 13.0) * f1;
+      cav *= mix(1.0, 0.58 + 0.48 * body, f1);
+    }
+  } else if (kind == 3) {
+    // Worn by blown sand: flutes along the wind, a thin dark skin broken through in patches.
+    vec3 l = nd(vec2(p.x * 7.0, p.y * 29.0 + 3.0 * big.x)); float k = 1.0 - smoothstep(0.008, 0.026, fp);
+    g += vec2(l.y * 7.0, l.z * 29.0) * 0.0070 * k;
+    cav *= mix(1.0, 0.68 + 0.52 * l.x, k);
+    float skin = smoothstep(0.40, 0.52, big.x * 0.6 + mid.x * 0.4);
+    c = mix(vec3(0.255, 0.200, 0.140), vec3(0.128, 0.084, 0.058), skin);
+    cav *= mix(1.06, 1.0, skin);
+  } else {
+    // Grey-green, split: pale veins, some along the cracks.
+    float v1 = abs(fbm(p * vec2(3.1, 5.3) + 11.0, fp * 5.3, 3, 0.45).x - 0.5), v2 = abs(fbm(p * vec2(9.0, 5.0) + 47.0, fp * 9.0, 3, 0.45).x - 0.5), wd = 0.011 + 2.0 * fp;
+    float vein = (1.0 - smoothstep(wd * 0.5, wd, v1)) * min(1.0, 0.022 / wd) * smoothstep(0.35, 0.6, nd(p * 2.0 + 33.0).x), crack = (1.0 - smoothstep(0.004, 0.010 + 3.0 * fp, v2)) * min(1.0, 0.012 / (0.008 + 3.0 * fp));
+    c = mix(vec3(0.150, 0.146, 0.112), vec3(0.108, 0.106, 0.092), smoothstep(0.35, 0.65, big.x));
+    c = mix(c, vec3(0.37, 0.335, 0.275), 0.85 * vein);
+    cav *= 1.0 - 0.6 * crack;
+  }
+  c *= (0.62 + 0.76 * mid.x) * (0.66 + 0.68 * speck);
+  h = vec3(g, 0.0);
+}
+// The stone at q (m, its own frame), face normal m: colour; rough = what the relief adds to the normal.
+vec3 rockFace(vec3 q, vec3 m, int kind, float rnd, float fp, out vec3 rough, out float cav) {
+  vec3 w = abs(m); w = w * w * w; w *= w; w /= w.x + w.y + w.z;
+  w = max(w - 0.24, 0.0); w /= w.x + w.y + w.z; // (mostly one plane is read, two near an arris)
+  vec3 c = vec3(0.0), h, k; float v; rough = vec3(0.0); cav = 0.0;
+  if (w.x > 0.0) { rockPlane(q.zy, kind, rnd, fp, h, k, v); c += w.x * k; cav += w.x * v; rough -= w.x * vec3(0.0, h.y, h.x); }
+  if (w.y > 0.0) { rockPlane(q.xz + 31.0, kind == 0 ? 3 : kind, rnd, fp, h, k, v); c += w.y * k; cav += w.y * v; rough -= w.y * vec3(h.x, 0.0, h.y); }
+  if (w.z > 0.0) { rockPlane(q.xy + 57.0, kind, rnd, fp, h, k, v); c += w.z * k; cav += w.z * v; rough -= w.z * vec3(h.x, h.y, 0.0); }
+  rough *= 1.35;
+  return c * (0.86 + 0.28 * rnd);
 }
 `;
 
@@ -293,6 +396,23 @@ export function bakeGrit(renderer: THREE.WebGLRenderer): void {
   const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
   quad.frustumCulled = false;
   const sc = new THREE.Scene().add(quad), cam = new THREE.Camera();
+  {
+    // (Beyond half a kilometre the map is mirrored: nobody gets there to see it.)
+    const mat = new THREE.ShaderMaterial({
+      defines: { BAKE: 1 },
+      uniforms: { ...shared },
+      vertexShader: 'varying vec2 vU; void main(){ vU = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      fragmentShader: `${COMMON} ${MATTER} varying vec2 vU; void main() { gl_FragColor = vec4(landHue((vU - 0.5) * 1024.0) * 0.5, 1.0); }`,
+      depthTest: false, blending: THREE.NoBlending,
+    });
+    const rt = new THREE.WebGLRenderTarget(2048, 2048, { generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, wrapS: THREE.MirroredRepeatWrapping, wrapT: THREE.MirroredRepeatWrapping, depthBuffer: false });
+    quad.material = mat;
+    renderer.setRenderTarget(rt);
+    renderer.render(sc, cam);
+    renderer.setRenderTarget(null);
+    shared.uLand.value = rt.texture;
+    mat.dispose();
+  }
   for (const part of [0, 1]) {
     const mat = new THREE.ShaderMaterial({
       uniforms: { ...shared },
@@ -390,7 +510,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         sl += lump.yz * 2.6 * 0.035;
         vec3 fine = fbm(p * 70.0, fp * 70.0, 3, 0.7);
         sl += fine.yz * 0.10;
-        vec3 alb = soilColor(p, fp);
+        vec3 land = landTint(p), alb = soilColor(p, fp) * land;
         vec4 zone = texture2D(uZone, p / 512.0 + 0.5);
         // Sand: paler, combed by the slow heavy wind into ripples a hand wide that fork and fade.
         float sand = zone.x;
@@ -455,10 +575,10 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           for (int k = 0; k < 5; k++) {
             float r = 0.05 + 0.055 * float(k * (k + 2));
             float h = textureLod(uOcc, (oq + (wob - uWind.xy * r) / uOccR.z) * 0.5 + 0.5, 0.0).r + uOccR.w - vP.y;
-            tail = max(tail, smoothstep(0.012, 0.05, h - 0.17 * r) * step(h, 1.2) * (1.0 - r / 2.2));
+            tail = max(tail, smoothstep(0.012, 0.05 + 0.10 * r, h - 0.17 * r + 0.03 * (fine.x - 0.5)) * step(h, 1.2) * (1.0 - r / 2.2));
           }
           tail *= oin * (1.0 - zone.z) * (1.0 - smoothstep(9.0, 14.0, dist));
-          alb = mix(alb, SOIL * (1.65 + 0.5 * fine.x), 0.8 * tail);
+          alb = mix(alb, SOIL * land * (1.65 + 0.5 * fine.x), 0.62 * tail);
         }
         // Grit in patches, denser around the outcrops.
         float dens = 0.34 + 0.45 * smoothstep(0.35, 0.7, nd(p * 0.9 + 3.0).x) + 0.2 * vG.w;
@@ -474,7 +594,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         }
         float cov = clamp(g.w, 0.0, 1.0);
         sl = sl * (1.0 - 0.6 * cov) + g.xy;
-        alb = mix(alb, mix(alb, SLAB * 0.62, 0.38) * g.z / max(cov, 0.05), cov);
+        alb = mix(alb, mix(alb, SLAB * 0.62 * land, 0.38) * g.z / max(cov, 0.05), cov);
         ao = mix(ao, 1.0, cov) * gap;
         // Bedrock too far away to be built of slabs: pale broken patches.
         float slabFar = smoothstep(${TOUCH ? '58.0, 80.0' : '95.0, 125.0'}, dist) * (1.0 - smoothstep(0.1, 0.4, lake));
@@ -482,7 +602,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           vec3 n1 = fbm(p * 0.7, fp * 0.35, 5, 0.85);
           float wd = 0.06 + 0.25 * smoothstep(0.3, 4.0, fp);
           float s = smoothstep(0.66 - wd, 0.66 + wd, n1.x * 0.75 + vG.w * 0.36) * slabFar;
-          alb = mix(alb, SLAB * (0.6 + 0.5 * n1.x), s * 0.6);
+          alb = mix(alb, SLAB * land * (0.6 + 0.5 * n1.x), s * 0.6);
         }
         float stream = streams(p, dist, fp) * (1.0 - smoothstep(0.1, 0.5, zone.z)) * (1.0 - 0.5 * sand);
         alb = mix(alb, DRIFT, 0.62 * stream);
@@ -494,13 +614,18 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
   });
 
 /** Slabs, stones and hardware. aInfo: x = height above the soil (m), y = random of the stone, z = kind (0 rock, 1 metal, 2 paint). */
-export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
+/** own: instanced boulders that carry the grain of their kind (ROCKS in stones.ts); a program apart, the rest need not pay for it. */
+export const stoneMaterial = (fadeR = 0, own = false): THREE.ShaderMaterial =>
   new THREE.ShaderMaterial({
+    defines: own ? { OWN: 1 } : {},
     uniforms: { ...shared, uFade: { value: fadeR } },
     vertexShader: /* glsl */ `
       attribute vec3 aInfo;
       attribute vec3 aTint;
       uniform float uFade;
+      #ifdef OWN
+        flat varying mat3 vRot; flat varying float vKind; varying vec3 vM;
+      #endif
       varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC; varying vec3 vL;
       void main() {
         vec3 q = position; vec3 n = normal;
@@ -512,11 +637,22 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
           vec3 rel = mat3(instanceMatrix) * q;
           vI.x = (rel.y / length(instanceMatrix[0].xyz) + 0.32) * 0.06; // (soil only around its foot)
           vI.y = fract(o.x * 7.31 + o.z * 3.77);
+          #ifdef OWN
+          // (A stone of a kind of its own carries its grain with it, whichever way it lies.)
+          vKind = aInfo.y;
+          vec3 size = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+          vRot = mat3(instanceMatrix[0].xyz / size.x, instanceMatrix[1].xyz / size.y, instanceMatrix[2].xyz / size.z);
+          vec3 own = position * size + floor(vI.y * 89.0) * vec3(1.37, 2.11, 0.73); vM = normal / size;
+          #endif
           q = o + rel * k;
           vec3 s2 = vec3(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), dot(instanceMatrix[1].xyz, instanceMatrix[1].xyz), dot(instanceMatrix[2].xyz, instanceMatrix[2].xyz));
           n = mat3(instanceMatrix) * (n / s2);
         #endif
-        vL = aInfo.z > 0.5 ? position : q;
+        #ifdef OWN
+          vL = own;
+        #else
+          vL = aInfo.z > 0.5 ? position : q;
+        #endif
         vec4 w = modelMatrix * vec4(q, 1.0);
         vP = w.xyz; vN = normalize(mat3(modelMatrix) * n);
         gl_Position = projectionMatrix * viewMatrix * w;
@@ -524,10 +660,15 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
     fragmentShader: /* glsl */ `
       ${COMMON}
       ${MATTER}
+      ${ROCK}
+      #ifdef OWN
+        flat varying mat3 vRot; flat varying float vKind; varying vec3 vM;
+      #endif
       varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC; varying vec3 vL;
       void main() {
         vec3 toP = vP - cameraPosition;
         vec3 n = normalize(vN);
+        #ifndef OWN
         if (vI.z > 0.5) {
           if (!gl_FrontFacing) n = -n;
           vec2 vis = vec2(1.0);
@@ -572,6 +713,21 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
           gl_FragColor = finish(haze(c, toP));
           return;
         }
+        #endif
+        #ifdef OWN
+        {
+          vec3 m = normalize(vM), rough = vec3(0.0), alb; float cav = 1.0, fp = length(fwidth(vL)) * 0.6;
+          alb = rockFace(vL, m, int(vKind + 0.5) - 1, vI.y, fp, rough, cav) * vC;
+          alb *= mix(vec3(1.0), landTint(vP.xz), 0.45);
+          n = normalize(n + vRot * rough);
+          // Dust on what looks up, soil about the foot.
+          float up = smoothstep(0.55, 0.95, n.y + 0.35 * (cav - 0.7)), foot = 1.0 - smoothstep(0.0, 0.016, vI.x - 0.012 * cav);
+          alb = mix(alb, soilColor(vP.xz, fp) * 1.25 * landTint(vP.xz), clamp(max(0.34 * up, 0.85 * foot), 0.0, 0.9));
+          vec2 vis = skyView(vP + vec3(n.x * 0.035, 0.013, n.z * 0.035)) * blobs(vP, n);
+          vis *= mix(0.40, 1.0, smoothstep(-0.6, 0.6, n.y)) * cav * (1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b);
+          gl_FragColor = finish(haze(alb * (lit(n, vis) + arc(vP, n)), toP));
+        }
+        #else
         // Rock texture on the plane the face looks along.
         vec3 an = abs(n);
         vec2 p = an.y > 0.6 ? vP.xz : (an.x > an.z ? vP.zy : vP.xy);
@@ -599,10 +755,18 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
           tone *= 1.0 - 0.4 * k * smoothstep(0.55, 0.9, nd(vec2(y, vI.y * 50.0)).x);
           n = normalize(n + 0.35 * vec3(g.x, g.y, g.x));
         }
-        vec3 alb = SLAB * vC * tone * (0.8 + 0.4 * vI.y);
+        vec3 land = landTint(vP.xz);
+        vec3 alb = SLAB * vC * tone * (0.8 + 0.4 * vI.y) * mix(vec3(1.0), land, 0.85);
+        // Stains of iron, and thin pale veins that run from slab to slab.
+        alb *= mix(vec3(1.0), vec3(1.02, 0.74, 0.52), 0.55 * smoothstep(0.52, 0.70, nd(vP.xz * 0.9 + 12.0).x * 0.65 + 0.35 * big.x));
+        float veined = fp < 0.02 ? smoothstep(0.5, 0.65, nd(vP.xz * 0.23 + 5.0).x) : 0.0;
+        if (veined > 0.0) {
+        float vein = abs(nd(vP.xz * 0.8 + 0.35 * (mid.x - 0.5) + 70.0).x - 0.5), vw = 0.006 + 1.2 * fp;
+        alb = mix(alb, vec3(0.34, 0.31, 0.26), 0.5 * (1.0 - smoothstep(vw * 0.4, vw, vein)) * min(1.0, 0.012 / vw) * veined);
+        }
         // Soil in the hollows and drifted against the edges.
         float drift = (1.0 - smoothstep(0.0, 0.02, vI.x - 0.02 * big.x)) * 0.9 + (1.0 - smoothstep(0.30, 0.50, big.x * 0.7 + mid.x * 0.3)) * 0.55 * step(0.6, an.y);
-        alb = mix(alb, soilColor(vP.xz, fp), clamp(drift, 0.0, 0.9));
+        alb = mix(alb, soilColor(vP.xz, fp) * land, clamp(drift, 0.0, 0.9));
         // (The streams run on over the flat slabs.)
         if (an.y > 0.6 && vI.x < 0.3) alb = mix(alb, DRIFT, 0.42 * streams(vP.xz, length(toP), fp) * (1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b));
         vec2 vis = skyView(vP + vec3(n.x * 0.035, 0.013, n.z * 0.035)) * blobs(vP, n);
@@ -611,6 +775,7 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
         // Walls of the cliff hide the sky, less so toward their top.
         vis *= 1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b * (1.0 - smoothstep(0.0, 9.0, vI.x));
         gl_FragColor = finish(haze(alb * (lit(n, vis) + arc(vP, n)), toP));
+        #endif
       }`,
     side: THREE.DoubleSide,
   });

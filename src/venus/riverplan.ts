@@ -149,7 +149,7 @@ export function carve(x: number, z: number, h: number, bed: number): number {
   const s = look(chart.s, AREA, x, z, 0), c = caveDist(x, z), W = wallHeight(s);
   const river = bed + slope(s) + 0.5 * (noise2(x / 9, z / 6, 921) - 0.5) * smooth(START, START + 40, s) + 0.55 * smooth(-3.4, 0.3, d) * smooth(0.3, 0.7, noise2(x / 6, z / 6, 922)) - 0.35 * smooth(-3, -6.5, d);
   // The land the river comes from stands higher; to the plain in the north it falls off, to the south it goes on.
-  const south = smooth(-20, 20, -150 - z + 0.04 * x), fall = 1 - smooth(19, 64 + 60 * south, d + 16 * (noise2(x / 24, z / 24, 923) - 0.5));
+  const south = smooth(-20, 20, -150 - z + 0.04 * x), fall = (1 - smooth(19, 64 + 60 * south, d + 16 * (noise2(x / 24, z / 24, 923) - 0.5))) * smooth(-58, -68 + 6 * noise2(x / 9, 3, 927), z); // (nothing left of it where this map ends)
   const top = h + fall * Math.max(0, river + W * (0.86 + 0.42 * (noise2(x / 21, z / 21, 924) - 0.5)) + 0.9 * (noise2(x / 7, z / 7, 925) - 0.5) * smooth(3, 8, W) - h);
   let floor = river;
   if (c < 7) {

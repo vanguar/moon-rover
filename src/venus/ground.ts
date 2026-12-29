@@ -4,6 +4,7 @@ import { shade } from './cliffplan';
 import { LAKE, lakeR, lakeShade } from './lakeplan';
 import { carve, ENDS, farRiver, riverShade } from './riverplan';
 import { horizon, zone, type Zone } from './places';
+import { folds } from './relief';
 
 /**
  * Relief of the trial patch. No instrument has measured Venus at this scale (Magellan
@@ -64,7 +65,7 @@ export class Ground {
           // The landing spot itself is level.
           const flat = 0.25 + 0.75 * smooth(4, 60, len(x, z));
           const o = zone(x, z);
-          d[k] = octaves(x, z, BIG, 11) + horizon(x, z) + (fine ? o.h : 0) + (fine ? octaves(x, z, FINE, 31) * flat : 0);
+          d[k] = octaves(x, z, BIG, 11) + horizon(x, z) + (fine ? o.h : 0) + (fine ? octaves(x, z, FINE, 31) * flat : folds(x, z));
           if (fine && o.lake > 0) {
             // Down to the bed over steps cut by the waves each time the water stood still.
             const q = (1.28 - lakeR(x, z)) / 0.055, t = q - Math.floor(q), step = Math.floor(q) + smooth(0.35, 1, t);

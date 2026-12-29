@@ -2,6 +2,7 @@ import { cliffDist, rise } from './cliffplan';
 import { ARCH, heap, LAKE, lakeR } from './lakeplan';
 import { caveDist, riverD, rockD } from './riverplan';
 import { len, noise2, smooth } from './noise';
+import { relief } from './relief';
 
 /**
  * Landforms of the trial patch, each of a kind known on Venus from the Venera pictures or the
@@ -49,6 +50,12 @@ export function zone(x: number, z: number): Zone {
   const o: Zone = { h: 0, dune: 0, talus: 0, ledge: 0, wall: false, cave: false, lake: 0 };
   if (x * x + z * z < 1000) return o;
 
+  // The plain itself: flow fronts, ridges, troughs, mounds.
+  const base = relief(x, z);
+  o.h = base.h;
+  o.talus = base.talus;
+  o.ledge = base.ledge;
+
   // A hill of bedded rock, worn into steps.
   let d = len(x - HILL.x, z - HILL.z);
   if (d < 85) {
@@ -56,8 +63,8 @@ export function zone(x: number, z: number): Zone {
     if (f > 0) {
       const S = 1.2, q = f / S, k = Math.floor(q), t = q - k;
       o.h += S * (k + smooth(0.48, 1, t)) * smooth(0, 0.6, f);
-      o.ledge = Math.max(smooth(0.78, 0.95, t), k > 0 ? 1 - smooth(0.08, 0.3, t) : 0) * smooth(0.4, 1, f);
-      o.talus = 0.45 * smooth(0.05, 0.5, f) * (1 - smooth(1.2, 3, f));
+      o.ledge = Math.max(o.ledge, Math.max(smooth(0.78, 0.95, t), k > 0 ? 1 - smooth(0.08, 0.3, t) : 0) * smooth(0.4, 1, f));
+      o.talus = Math.max(o.talus, 0.45 * smooth(0.05, 0.5, f) * (1 - smooth(1.2, 3, f)));
     }
   }
 
