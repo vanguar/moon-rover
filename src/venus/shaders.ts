@@ -28,6 +28,8 @@ export const shared = {
   uSunAz: { value: new THREE.Vector2(0.8, -0.6) },
   /** Seconds since the start, for the drift of the clouds. */
   uTime: { value: 0 },
+  /** Daylight now against noon, by colour; w: how much brighter the Sun's side of the sky is (sun.ts). */
+  uDay: { value: new THREE.Vector4(1, 1, 1, 0.16) },
   /** Wind: its direction x, z, gust 0..1, way of the sand so far, m (wind.ts). */
   uWind: { value: new THREE.Vector4(0.86, 0.51, 0, 0) },
   /** An electric arc: place and strength of its light. */
@@ -77,6 +79,7 @@ precision highp float;
 precision highp int;
 uniform vec4 uOccR;
 uniform vec4 uWind;
+uniform vec4 uDay;
 uniform sampler2D uOcc;
 uniform vec2 uSunAz;
 uniform vec3 uWB;
@@ -124,7 +127,7 @@ vec3 sky(vec3 d) {
   float side = dot(normalize(d.xz + 1e-5), uSunAz) * (1.0 - up * up);
   // Brightest overhead (least gas in the way), redder and dimmer toward the horizon.
   vec3 c = mix(vec3(0.84, 0.41, 0.115), vec3(1.0, 0.57, 0.20), pow(up, 0.55));
-  return c * (1.0 + 0.16 * side) * 0.62;
+  return c * uDay.rgb * (1.0 + uDay.w * side) * 0.62;
 }
 vec3 haze(vec3 col, vec3 toP) {
   float dist = length(toP);
@@ -172,7 +175,7 @@ vec3 lit(vec3 n, vec2 vis) {
   float even = (0.62 + 0.38 * n.y) * vis.x;
   float s = max(dot(n, normalize(vec3(uSunAz.x, 0.75, uSunAz.y))), 0.0) * vis.y;
   // Light bounced off the ground fills what the sky does not reach.
-  return LIGHT * (0.55 * even + 0.75 * s) + LIGHT * vec3(1.0, 0.8, 0.65) * 0.045;
+  return LIGHT * uDay.rgb * (0.55 * even + 0.75 * s + vec3(1.0, 0.8, 0.65) * 0.045);
 }
 // The walker's lamp: a wide warm beam with a brighter middle, and what the hot dusty gas spreads around it.
 vec3 lampLight(vec3 p, vec3 n) {
@@ -531,7 +534,7 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
           if (vP.y - uOccR.w < 0.35) vis = skyView(vP + n * 0.02);
           vis *= 1.0 - 0.85 * texture2D(uZone, vP.xz / 512.0 + 0.5).b;
           vec3 v = normalize(toP), r = reflect(v, n);
-          vec3 refl = r.y > 0.0 ? sky(r) : LIGHT * SOIL * 1.4;
+          vec3 refl = r.y > 0.0 ? sky(r) : LIGHT * uDay.rgb * SOIL * 1.4;
           float fr = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
           float m = vI.z > 1.5 ? 0.02 : 0.30;
           // Metal dulled by the descent and hot dust, no mirror finish.

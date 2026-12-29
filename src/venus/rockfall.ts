@@ -89,7 +89,7 @@ export class Rockfall {
           float a = smoothstep(1.0, 0.1, length(vQ) + 0.75 * (0.5 - n)) * (0.45 + 0.9 * n) * vK.y;
           a *= smoothstep(0.0, 0.35 * vK.w, vP.y - vK.x) * smoothstep(0.3, 2.2, distance(vP, cameraPosition));
           if (a < 0.004) discard;
-          vec3 c = LIGHT * vec3(0.30, 0.235, 0.17) * (0.62 + 0.3 * vQ.y + 0.25 * n);
+          vec3 c = (LIGHT * uDay.rgb + 0.8 * arc(vP, normalize(cameraPosition - vP))) * vec3(0.30, 0.235, 0.17) * (0.62 + 0.3 * vQ.y + 0.25 * n);
           gl_FragColor = vec4(finish(haze(c, vP - cameraPosition)).rgb, min(a, 0.9));
         }`,
       transparent: true, depthWrite: false,

@@ -10,6 +10,7 @@ import { cliffDist, outward, rockHeight } from './cliffplan';
 import { Cliffs } from './cliffs';
 import { buildLander } from './lander';
 import { blow, wind } from './wind';
+import { shineOn, sun } from './sun';
 import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyMaterial } from './shaders';
 import { Footprints } from './footprints';
 import { Stones } from './stones';
@@ -716,11 +717,18 @@ function frame(now: number): void {
     camera.rotation.set(view.pitch, view.yaw, 0);
   } else chase(dt);
   shared.uTime.value = now / 1000;
+  const was = sun.phase;
+  shineOn(begun && !pay.open ? dt : 0, pano);
+  for (const [at, text] of [[0.60, 'duskFact'], [0.70, 'nightFact'], [0.985, 'dawnFact']] as const)
+    if (was < at && sun.phase >= at && !pano) {
+      fact.textContent = T(text);
+      factFor = 9;
+    }
   blow(dt, canyon.light(walker.pos.x, walker.pos.y, walker.pos.z));
   crust.update(camera.position.x, camera.position.z);
   crust.tick(dt);
   // Its lamp comes on where daylight does not reach.
-  const day = canyon.light(walker.pos.x, walker.pos.y, walker.pos.z), dark = lampDark ? day < 0.6 : day < 0.4;
+  const day = canyon.light(walker.pos.x, walker.pos.y, walker.pos.z) * Math.min(1, 1.25 * sun.level), dark = lampDark ? day < 0.6 : day < 0.4;
   if (dark !== lampDark) {
     lampDark = dark;
     lampWish = null;
@@ -787,4 +795,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { lake, crust, canyon, masses, lampOn: () => lampOn, wind, riverPlan: { rockD }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
