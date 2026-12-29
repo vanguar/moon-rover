@@ -28,6 +28,8 @@ export const shared = {
   uSunAz: { value: new THREE.Vector2(0.8, -0.6) },
   /** Seconds since the start, for the drift of the clouds. */
   uTime: { value: 0 },
+  /** Wind: its direction x, z, gust 0..1, way of the sand so far, m (wind.ts). */
+  uWind: { value: new THREE.Vector4(0.86, 0.51, 0, 0) },
   /** An electric arc: place and strength of its light. */
   uArc: { value: new THREE.Vector4(0, 0, 0, 0) },
   /** The walker's lamp: place, brightness 0..1; the way it looks. */
@@ -74,6 +76,7 @@ export const COMMON = /* glsl */ `
 precision highp float;
 precision highp int;
 uniform vec4 uOccR;
+uniform vec4 uWind;
 uniform sampler2D uOcc;
 uniform vec2 uSunAz;
 uniform vec3 uWB;
@@ -230,6 +233,20 @@ vec4 groundAt(vec2 p) {
 const MATTER = /* glsl */ `
 const vec3 SOIL = vec3(0.070, 0.055, 0.044);
 const vec3 SLAB = vec3(0.235, 0.200, 0.158);
+const vec3 DRIFT = SOIL * 2.3; // (fine sand in the air, lit from all sides)
+// Low streams of sand: they wind over the ground in the gusts, a hand high at most, and thin out again.
+float streams(vec2 p, float dist, float fp) {
+  if (uWind.z < 0.05 || dist > 70.0) return 0.0;
+  vec2 W = vec2(dot(p, uWind.xy), dot(p, vec2(-uWind.y, uWind.x)));
+  W.y += 1.5 * (nd(vec2(W.x * 0.21 - uWind.w * 0.12, W.y * 0.16)).x - 0.5) + 0.35 * (nd(vec2((W.x - uWind.w) * 0.8, W.y * 0.7 + 40.0)).x - 0.5);
+  float torn = nd(vec2((W.x - uWind.w * 1.1) * 0.55 + 90.0, W.y * 0.6)).x; // (they break off and begin anew)
+  W.x -= uWind.w;
+  float band = smoothstep(0.30, 0.62, nd(vec2(W.x * 0.09, W.y * 0.15 + 7.0)).x);
+  if (band <= 0.0) return 0.0;
+  // (Drawn out along the wind: threads within strands.)
+  float thread = 0.55 * nd(vec2(W.x * 0.42, W.y * 1.9)).x + 0.30 * mix(0.5, nd(vec2(W.x * 0.9 + 31.0, W.y * 5.3)).x, 1.0 - smoothstep(0.06, 0.2, fp)) + 0.15 * mix(0.5, nd(vec2(W.x * 2.1 + 77.0, W.y * 13.0)).x, 1.0 - smoothstep(0.02, 0.07, fp));
+  return band * smoothstep(0.44, 0.74, thread + 0.34 * (torn - 0.5)) * smoothstep(0.05, 0.7, uWind.z) * (1.0 - smoothstep(35.0, 70.0, dist));
+}
 vec3 soilColor(vec2 p, float fp) {
   float a = fbm(p * 0.35, fp * 0.35, 4, 0.55).x, b = fbm(p * 9.0 + 40.0, fp * 9.0, 4, 0.7).x;
   return SOIL * (0.62 + 0.76 * a) * (0.62 + 0.76 * b);
@@ -376,9 +393,9 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         float sand = zone.x;
         if (sand > 0.0) {
           vec3 w1 = nd(p * 0.42), w2 = nd(p * 1.6 + 9.0);
-          float ph = dot(p, vec2(0.86, 0.51)) * 3.3 + 3.4 * w1.x + 0.9 * w2.x;
-          float on = sand * (1.0 - smoothstep(0.15, 0.45, fp * 3.6)) * smoothstep(0.2, 0.6, nd(p * 0.31 + 30.0).x);
-          sl += vec2(0.86, 0.51) * (cos(6.28318 * ph) + 0.3 * cos(12.5664 * ph + 0.8)) * 0.17 * on;
+          float ph = dot(p, uWind.xy) * 4.6 + 3.4 * w1.x + 0.9 * w2.x;
+          float on = sand * (1.0 - smoothstep(0.15, 0.45, fp * 5.0)) * smoothstep(0.2, 0.6, nd(p * 0.31 + 30.0).x);
+          sl += uWind.xy * (cos(6.28318 * ph) + 0.3 * cos(12.5664 * ph + 0.8)) * 0.17 * on;
           alb *= 1.0 + sand * (0.32 + 0.10 * on * sin(6.28318 * ph));
         }
         alb *= 1.0 - 0.18 * zone.y;
@@ -426,9 +443,23 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           alb = mix(alb, c, cover);
           plain = 1.0 - 0.94 * smoothstep(0.25, 0.75, lake);
         }
+        // Sand that settled in the lee of the stones: tails drawn out along the wind.
+        float tail = 0.0;
+        vec2 oq = (p - uOccR.xy) / uOccR.z;
+        float oin = (1.0 - smoothstep(0.75, 0.92, max(abs(oq.x), abs(oq.y)))) * plain;
+        if (oin > 0.0 && dist < 14.0) {
+          vec2 wob = 0.05 * (vec2(nd(p * 6.0).x, nd(p * 6.0 + 17.0).x) - 0.5);
+          for (int k = 0; k < 5; k++) {
+            float r = 0.05 + 0.055 * float(k * (k + 2));
+            float h = textureLod(uOcc, (oq + (wob - uWind.xy * r) / uOccR.z) * 0.5 + 0.5, 0.0).r + uOccR.w - vP.y;
+            tail = max(tail, smoothstep(0.012, 0.05, h - 0.17 * r) * step(h, 1.2) * (1.0 - r / 2.2));
+          }
+          tail *= oin * (1.0 - zone.z) * (1.0 - smoothstep(9.0, 14.0, dist));
+          alb = mix(alb, SOIL * (1.65 + 0.5 * fine.x), 0.8 * tail);
+        }
         // Grit in patches, denser around the outcrops.
         float dens = 0.34 + 0.45 * smoothstep(0.35, 0.7, nd(p * 0.9 + 3.0).x) + 0.2 * vG.w;
-        dens = dens * (1.0 - 0.85 * sand) * plain + 0.25 * zone.y;
+        dens = dens * (1.0 - 0.85 * sand) * (1.0 - 0.8 * tail) * plain + 0.25 * zone.y;
         float farK = smoothstep(7.0, 10.0, dist); // (nearer, real pebbles lie here)
         float ao = 1.0, sh;
         vec4 g = grit(p, 0.024, 0.5, dens, sh); ao *= sh;
@@ -450,6 +481,9 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           float s = smoothstep(0.66 - wd, 0.66 + wd, n1.x * 0.75 + vG.w * 0.36) * slabFar;
           alb = mix(alb, SLAB * (0.6 + 0.5 * n1.x), s * 0.6);
         }
+        float stream = streams(p, dist, fp) * (1.0 - smoothstep(0.1, 0.5, zone.z)) * (1.0 - 0.5 * sand);
+        alb = mix(alb, DRIFT, 0.62 * stream);
+        sl *= 1.0 - 0.6 * stream; ao = mix(ao, 1.0, 0.6 * stream);
         vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
         vec2 vis = skyView(vP + vec3(0.0, 0.006 * cov + over, 0.0)) * ao * blobs(vP, vec3(0.0, 1.0, 0.0)) * (1.0 - zone.z);
         gl_FragColor = finish(haze(alb * (lit(n, vis) + arc(vP, n)), toP));
@@ -566,6 +600,8 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
         // Soil in the hollows and drifted against the edges.
         float drift = (1.0 - smoothstep(0.0, 0.02, vI.x - 0.02 * big.x)) * 0.9 + (1.0 - smoothstep(0.30, 0.50, big.x * 0.7 + mid.x * 0.3)) * 0.55 * step(0.6, an.y);
         alb = mix(alb, soilColor(vP.xz, fp), clamp(drift, 0.0, 0.9));
+        // (The streams run on over the flat slabs.)
+        if (an.y > 0.6 && vI.x < 0.3) alb = mix(alb, DRIFT, 0.42 * streams(vP.xz, length(toP), fp) * (1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b));
         vec2 vis = skyView(vP + vec3(n.x * 0.035, 0.013, n.z * 0.035)) * blobs(vP, n);
         // The broken edge faces the ground as much as the sky.
         vis *= mix(0.62, 1.0, smoothstep(0.1, 0.7, an.y));

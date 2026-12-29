@@ -203,6 +203,7 @@ export class Walker {
     this.fall = null;
     this.wreck.reset();
     this.wrecked = this.still = this.rising = false;
+    this.loose = this.caught = 0;
     this.dare = this.unheld = this.care = this.shaken = this.wary = 0;
     this.footing.fill(0);
     this.felt.x = 1e9;
@@ -539,6 +540,13 @@ export class Walker {
     this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: false };
   }
 
+  /** Caught on an upright face, high above its foot: the way out (unit x, z); else null. */
+  perch?: () => [number, number] | null;
+  /** Seconds it still slides without a hold, and which way. */
+  private loose = 0;
+  private caught = 0;
+  private away: [number, number] = [0, 0];
+
   private still = false;
   private rising = false;
   /** How far the antenna on its back points up: 1 upright, -1 upside down. */
@@ -558,6 +566,23 @@ export class Walker {
     v.y -= (1 - (AIR * VOLUME) / MASS) * G * STEP;
     v.multiplyScalar(1 - Math.min(0.5, ((0.5 * AIR * DRAG_AREA * v.length()) / MASS) * STEP));
     o.multiplyScalar(1 - (0.25 + 0.25 * o.length()) * STEP);
+    // Hooked on a ledge of the wall it does not hang there for ever: the legs give, it slides off and falls on.
+    this.caught = v.lengthSq() < 0.2 ? this.caught + STEP : 0;
+    this.loose -= STEP;
+    if (this.caught > 1.4 && !this.wrecked) {
+      const out = this.perch?.();
+      this.caught = 0.9;
+      if (out) {
+        this.away = out;
+        this.loose = 0.7;
+        f.phase = 'fly';
+        f.t = f.rest = f.tries = 0;
+      }
+    }
+    if (this.loose > 0) {
+      v.x += this.away[0] * 3.5 * STEP;
+      v.z += this.away[1] * 3.5 * STEP;
+    }
     this.steer(f);
     if (!this.fall) return; // (on its feet again)
     this.before.copy(v);
@@ -609,7 +634,7 @@ export class Walker {
     const up = T2.set(0, 1, 0).applyQuaternion(this.quat).dot(this.refUp);
     const quiet = this.points.some((c) => c.push > 0) && v.length() < 0.3 && o.length() < 0.45;
     let stiff = 1400, rate = 2.4;
-    if (this.wrecked) stiff = 0;
+    if (this.wrecked || this.loose > 0) stiff = 0;
     else if (f.phase === 'fly') {
       for (const l of this.legs) this.goal(l, l.az, 0.75, 1.6);
       f.rest = quiet ? f.rest + STEP : 0;
@@ -844,7 +869,7 @@ export class Walker {
         if (s < 1e-5) continue;
         const m = 1 / give(c, sx / s, sy / s, sz / s);
         let tx = c.tx - sx * m, ty = c.ty - sy * m, tz = c.tz - sz * m;
-        const t = Math.sqrt(tx * tx + ty * ty + tz * tz), most = c.mu * c.push;
+        const t = Math.sqrt(tx * tx + ty * ty + tz * tz), most = c.mu * c.push * (this.loose > 0 && f ? 0.08 : 1);
         if (t > most) { const q = most / t; tx *= q; ty *= q; tz *= q; }
         kick(V, c, tx - c.tx, ty - c.ty, tz - c.tz);
         c.tx = tx; c.ty = ty; c.tz = tz;

@@ -1,6 +1,7 @@
 import { hash2 } from './noise';
 import fallsUrl from './falls.mp3';
 import stepsUrl from './steps.wav';
+import { wind } from './wind';
 
 /**
  * What a microphone beside the walker would hear. Venus, unlike the Moon, has plenty of air:
@@ -45,7 +46,6 @@ export class VenusSound {
   private feetNear!: GainNode;
   private n = 0;
   private last = 0;
-  private gustIn = 0;
   /** 1 while the machine lives; its pump runs down with it. */
   power = 1;
   private quiet = false;
@@ -242,7 +242,7 @@ export class VenusSound {
   }
 
   /** work: how hard the left and right legs (as seen) move, 0..1; dist: camera to walker, m. */
-  update(dt: number, work: [number, number], dist: number): void {
+  update(work: [number, number], dist: number): void {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
     const t = ctx.currentTime;
@@ -257,13 +257,9 @@ export class VenusSound {
     this.feetNear.gain.setTargetAtTime(near, t, 0.1);
     this.feet.frequency.setTargetAtTime(1600 / (1 + 0.09 * dist), t, 0.1);
     for (const f of this.far) f.frequency.setTargetAtTime(720 / (1 + 0.09 * dist), t, 0.1);
-    this.gustIn -= dt;
-    if (this.gustIn < 0) {
-      const g = Math.random();
-      this.gustIn = 2 + 4 * Math.random();
-      this.wind.gain.setTargetAtTime(0.1 + 0.16 * g, t, 1.6);
-      this.windTone.frequency.setTargetAtTime(170 + 190 * g, t, 1.6);
-    }
+    // The gusts one sees are the gusts one hears; in a passage only a breath of them is left.
+    this.wind.gain.setTargetAtTime((0.09 + 0.19 * wind.gust) * (0.35 + 0.65 * wind.open), t, 0.5);
+    this.windTone.frequency.setTargetAtTime((150 + 210 * wind.gust) * (0.7 + 0.3 * wind.open), t, 0.5);
   }
 
   get muted(): boolean {

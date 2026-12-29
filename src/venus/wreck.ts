@@ -3,6 +3,7 @@ import { Debris, type Surroundings } from './debris';
 import { TOUCH } from './device';
 import { painted, type HullParts } from './walkermodel';
 import { shared, stoneMaterial } from './shaders';
+import { wind } from './wind';
 
 /**
  * What a hard fall does to the walker. Nothing is certain: every blow may leave a dent and scratches, and in a
@@ -317,6 +318,13 @@ export class Wreck {
     this.onSpark?.(p);
   }
 
+  /** What the wind does to a loose wire of length 1: leans it over, and lets it swing, each in its own time. */
+  private sway(own: number): number {
+    const t = wind.time;
+    return (0.03 + 0.18 * wind.gust * wind.gust + (0.02 + 0.06 * wind.gust) * (Math.sin(t * 2.3 + own) + 0.5 * Math.sin(t * 3.9 + own * 1.7))) * (0.2 + 0.8 * wind.open);
+  }
+  private swayed = 0;
+
   /** A place along a wire, t = 0 root .. 1 end: springy, bent by its own weight. */
   private tip(w: Wire, t: number, out: THREE.Vector3): THREE.Vector3 {
     out.copy(w.dir).multiplyScalar(t).addScaledVector(w.bend, t * t * 0.5);
@@ -324,6 +332,8 @@ export class Wreck {
     out.x -= 0.1 * Math.sin(w.len * 90);
     out.multiplyScalar(w.len).add(w.at);
     this.worldly(w.body, C.copy(out), out);
+    const push = this.sway(w.len * 90) * w.len * t * t;
+    out.x += push * 0.86; out.z += push * 0.51;
     out.y -= 0.45 * w.len * t * t * (0.4 + 3 * w.len);
     const g = this.world.ground(out.x, out.y, out.z) + w.thick;
     if (out.y < g && g - out.y < 0.5) out.y = g;
@@ -347,7 +357,11 @@ export class Wreck {
         else g.mesh.matrix.copy(M);
       }
     if (!this.wires.length && !this.drops.length) return;
-    if (moving || h.vel.lengthSq() > 1e-4 || h.spin.lengthSq() > 1e-4 || !this.dirty) this.wiring();
+    // (In the wind they are never quite still.)
+    if (moving || h.vel.lengthSq() > 1e-4 || h.spin.lengthSq() > 1e-4 || !this.dirty || wind.time - this.swayed > 0.032) {
+      this.swayed = wind.time;
+      this.wiring();
+    }
     this.dirty = true;
     this.shine(dt);
     if (this.leak > 0) {
@@ -378,6 +392,8 @@ export class Wreck {
         for (let i = 1; i <= SEG; i++) {
           const t = i / SEG, bow = 4 * t * (1 - t);
           to.copy(a).lerp(b, t);
+          const push = bow * this.sway(k * 2.1) * 0.35 * Math.max(sag, 0.05);
+          to.x += push * 0.86; to.z += push * 0.51;
           to.y -= bow * sag; to.x += bow * 0.02 * Math.sin(k * 2.1); to.z += bow * 0.02 * Math.cos(k * 2.1);
           to.y = Math.max(to.y, this.world.ground(to.x, to.y + 0.05, to.z) + 0.004);
           piece(0.0045 + 0.001 * k, HUES[k]);

@@ -5,6 +5,7 @@ import type { Ground } from './ground';
 import { len, noise2 } from './noise';
 import { COMMON, shared, stoneMaterial } from './shaders';
 import { chip, type Block } from './stones';
+import { wind } from './wind';
 
 /** Venus: 8.87 m/s2, less the buoyancy of rock in 65 kg/m3 of gas. */
 const G = 8.87 * (1 - 65 / 2900);
@@ -143,8 +144,8 @@ export class Rockfall {
     Object.assign(s, { r, flat: 0.7 + 0.5 * Math.random(), at, wait, live: true, lies: false, whole: r > 0.24 });
   }
 
-  puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, dense: number): void {
-    const p: Puff = { x, y, z, vx, vy, vz, size, grow: size * (1.1 + Math.random()), age: 0, life: 14 + 16 * Math.random(), dense, foot: this.ground.height(x, z) - 0.05, seed: Math.random() };
+  puff(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, dense: number, life = 14 + 16 * Math.random()): void {
+    const p: Puff = { x, y, z, vx, vy, vz, size, grow: size * (1.1 + Math.random()), age: 0, life, dense, foot: this.ground.height(x, z) - 0.05, seed: Math.random() };
     this.puffs[this.nextPuff] = p;
     this.nextPuff = (this.nextPuff + 1) % PUFFS;
   }
@@ -285,8 +286,9 @@ export class Rockfall {
       p.age += dt;
       // The dense gas stops a cloud within a second; then it only spreads and sinks slowly, carried by the wind.
       const stop = Math.exp(-dt * 1.8);
-      p.vx = 0.16 + (p.vx - 0.16) * stop;
-      p.vz = 0.07 + (p.vz - 0.07) * stop;
+      const vx = wind.vx * (0.25 + 0.75 * wind.open), vz = wind.vz * (0.25 + 0.75 * wind.open);
+      p.vx = vx + (p.vx - vx) * stop;
+      p.vz = vz + (p.vz - vz) * stop;
       p.vy = -0.012 + (p.vy + 0.012) * stop;
       p.x += p.vx * dt;
       p.y = Math.max(p.foot + 0.1, p.y + p.vy * dt);

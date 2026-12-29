@@ -9,6 +9,7 @@ import { floorAt, riverOut, rockD, topAt } from './riverplan';
 import { cliffDist, outward, rockHeight } from './cliffplan';
 import { Cliffs } from './cliffs';
 import { buildLander } from './lander';
+import { blow, wind } from './wind';
 import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyMaterial } from './shaders';
 import { Footprints } from './footprints';
 import { Stones } from './stones';
@@ -126,6 +127,8 @@ walker.onStep = (x, _y, z, rock, weight) => {
   // (On a plate of the crust no print is left; the plate may not hold.)
   if (!rock && weight > 0.5 && !crust.press(x, z)) prints.add(x, z);
   sound.step(rock ? 'slab' : zone(x, z).dune > 0.45 ? 'sand' : 'soil', rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, Math.min(1, walker.vel.length()) * weight - (weight < 0.5 ? 0.6 : 0));
+  // A little dust from under the foot; the wind takes it.
+  if (!rock && weight > 0.5 && Math.random() < (TOUCH ? 0.3 : 0.6)) falls.puff(x, ground.height(x, z) + 0.03, z, wind.vx * 0.5, 0.1, wind.vz * 0.5, 0.07 + 0.05 * Math.random(), 0.10 + 0.10 * wind.gust, 2.5 + 2.5 * Math.random());
 };
 walker.onSlip = (x, y, z) => {
   sound.scrape(rightward(x - walker.pos.x, z - walker.pos.z) * 0.45, camera.position.distanceTo(walker.pos));
@@ -161,6 +164,13 @@ const mission: Mission = new Mission(walker, ground, falls, (text, seconds) => {
   factFor = seconds;
 });
 scene.add(falls.group, mission.drill);
+walker.perch = () => {
+  const { x, y, z } = walker.pos, d = rockD(x, z);
+  if (Math.abs(d) > 6) return null;
+  const [nx, nz] = riverOut(x, z);
+  // (Still on the wall: under it, or a step outward, it goes down a long way, and the top is above it.)
+  return y < topAt(x + nx * -2.5, z + nz * -2.5) + 0.3 && y - floorAt(x + nx * 1.5, z + nz * 1.5) > 1.9 && walker.falling ? [nx, nz] : null;
+};
 walker.wall = (p) => cliffs.inside(p) ?? lake.inside(p) ?? canyon.inside(p);
 lake.onFall = (p, hard) => sound.rock(hard, ...heard(p));
 lake.onDust = (p, size) => falls.puff(p.x, p.y, p.z, (Math.random() - 0.5) * 0.25, -0.15, (Math.random() - 0.5) * 0.25, size, 0.24);
@@ -511,7 +521,7 @@ function avoid(): void {
   // The arch, the pillars, the canyon: by the rock itself, at the height of the feet and of the hull.
   const px = walker.pos.x, pz = walker.pos.z;
   // (On top of the canyon nothing holds it back from the brink either.)
-  const above = walker.pos.y > topAt(px, pz) + 0.2 && topAt(px, pz) - floorAt(px, pz) > 1.5;
+  const above = walker.pos.y > (topAt(px, pz) + floorAt(px, pz)) / 2 && topAt(px, pz) - floorAt(px, pz) > 1.5;
   if (masses.near(px, pz) && !(above && !lake.near(px, pz))) {
     const low = walker.pos.y - 0.42, near = (x: number, z: number) => Math.min(masses.dist(x, low, z), masses.dist(x, walker.pos.y + 0.2, z)), gap = near(px, pz) - 1.35;
     if (gap < 0.8) {
@@ -691,7 +701,7 @@ function frame(now: number): void {
   }
   const work: [number, number] = [0, 0];
   for (const l of walker.legs) if (l.swing) work[rightward(l.x - walker.pos.x, l.z - walker.pos.z) < 0 ? 0 : 1] += 0.5 * Math.sin(Math.PI * l.t);
-  sound.update(dt, [Math.min(1, work[0]), Math.min(1, work[1])], free ? camera.position.distanceTo(walker.pos) : orbit.dist);
+  sound.update([Math.min(1, work[0]), Math.min(1, work[1])], free ? camera.position.distanceTo(walker.pos) : orbit.dist);
   if (!free && !pano) guide(dt);
   const blob = shared.uBlob.value;
   blob[1].set(walker.pos.x, walker.pos.y, walker.pos.z, 0.46);
@@ -706,6 +716,7 @@ function frame(now: number): void {
     camera.rotation.set(view.pitch, view.yaw, 0);
   } else chase(dt);
   shared.uTime.value = now / 1000;
+  blow(dt, canyon.light(walker.pos.x, walker.pos.y, walker.pos.z));
   crust.update(camera.position.x, camera.position.z);
   crust.tick(dt);
   // Its lamp comes on where daylight does not reach.
@@ -776,4 +787,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { lake, crust, canyon, masses, lampOn: () => lampOn, riverPlan: { rockD }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { lake, crust, canyon, masses, lampOn: () => lampOn, wind, riverPlan: { rockD }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
