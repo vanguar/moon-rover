@@ -4,7 +4,7 @@ import { cliffDist, curve, rockHeight } from './cliffplan';
 import { TOUCH } from './device';
 import { hash2, len, noise2, rng, smooth } from './noise';
 import { cliffMaterial, stoneMaterial } from './shaders';
-import { chip } from './stones';
+import { chip, HEAVY, heavy, lay } from './stones';
 
 /** Beds from the bottom up: where each begins, how far it stands out, its tint. */
 const BEDS = (() => {
@@ -238,11 +238,11 @@ export class Cliffs {
 
   /** What has come down already: a heap along the foot, large pieces close in, small ones farther out. */
   private rubble(mat: THREE.Material): void {
-    const KINDS = 7, r = rng(5, 5, 700), lists: THREE.Matrix4[][] = Array.from({ length: KINDS * 2 }, () => []);
+    const KINDS = 7, r = rng(5, 5, 700), lists: THREE.Matrix4[][] = Array.from({ length: KINDS * 3 }, () => []);
     const q = new THREE.Quaternion(), e = new THREE.Euler(), length = this.line.length * this.step;
     for (let n = Math.round(length * (TOUCH ? 16 : 30)); n > 0; n--) {
       const i = Math.floor(r() * this.line.length), p = this.line[i], a = r(), b = r(), kind = Math.floor(r() * KINDS);
-      e.set(r() * 6.28, r() * 6.28, r() * 6.28);
+      e.set((r() - 0.5) * 1.1, r() * 6.28, (r() - 0.5) * 1.1);
       // Heaps under the places that shed most.
       const heap = smooth(0.3, 0.75, noise2((i * this.step) / 5, 1, 701));
       if (r() > (0.2 + 0.8 * heap) * smooth(0.5, 4, p.top)) continue;
@@ -250,11 +250,13 @@ export class Cliffs {
       const s = Math.min(0.62, 0.05 * (1 - b * 0.99) ** -0.6) * (out > 1.25 ? 0.45 : 1);
       const x = p.x + p.nx * out, z = p.z + p.nz * out;
       q.setFromEuler(e);
-      const y = this.height(x, z) + s * 0.2 + 0.5 * heap * Math.max(0, 1 - out / 1.5) * r();
-      lists[kind + (s < 0.16 ? KINDS : 0)].push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s * (0.7 + 0.5 * r()), s)));
+      // (Small pieces lie on the heap, large ones on the ground.)
+      const y = this.height(x, z) - lay(this.height, x, z, s, q) + s * 0.05 + (s > HEAVY ? 0 : 0.5) * heap * Math.max(0, 1 - out / 1.5) * r();
+      lists[kind + (s < 0.16 ? KINDS : s > HEAVY ? KINDS * 2 : 0)].push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s * (0.7 + 0.5 * r()), s)));
     }
     lists.forEach((l, k) => {
-      const m = new THREE.InstancedMesh(chip(7100 + k, k < KINDS ? 1 : 0, 0.7, true), mat, l.length);
+      if (!l.length) return;
+      const m = new THREE.InstancedMesh(k >= KINDS * 2 ? heavy(7100 + k, 0.7) : chip(7100 + k, k < KINDS ? 1 : 0, 0.7, true), mat, l.length);
       l.forEach((t, i) => m.setMatrixAt(i, t));
       this.group.add(m);
     });

@@ -166,7 +166,7 @@ export class Crust {
     if (!b) return false;
     if (this.giving.some((g) => g.b === b)) return true;
     // Soft silt: what bridges a hollow breaks, what lies flat holds; each load leaves it weaker.
-    const hollow = smooth(0.035, 0.10, topOf(b, x, z)), weak = 0.03 + 0.6 * hollow + 0.10 * b.tired++;
+    const hollow = smooth(0.022, 0.06, topOf(b, x, z)), weak = 0.03 + 0.6 * hollow + 0.10 * b.tired++;
     if (hash2(b.s.ix, b.s.iz, 811) < weak) this.giving.push({ b, x, z, in: 0.03 + 0.14 * Math.random() });
     return true;
   }
@@ -274,8 +274,8 @@ export class Crust {
     if (!whole) for (let k = 0; k < count; k++) far[k] = Math.min(raw[k], 0.94 * raw[k] + 0.03 * (raw[(k + 1) % count] + raw[(k + count - 1) % count]));
     // The bed is level: thin plates side by side, their rims hardly raised. Only here and there, in patches where it dried
     // fastest, are they dished and curled.
-    const curly = whole ? 0.3 : smooth(0.6, 0.8, noise2(s.x / 6.5, s.z / 6.5, 716)), wild = r(2), up = full * Math.min(0.11, mean * (0.018 + 0.03 * wild + curly * (0.10 + 0.22 * wild * wild))), side = r(4) * 6.28, only = 0.25 + 0.6 * r(5);
-    const swell = full * (r(6) < 0.3 ? mean * 0.05 * r(7) : 0), lean = (0.035 + 0.13 * curly) * full, tx = (r(8) - 0.5) * lean, tz = (r(9) - 0.5) * lean, thick = Math.min(0.008 + 0.008 * r(10), mean * 0.8);
+    const curly = whole ? 0.3 : smooth(0.66, 0.88, noise2(s.x / 6.5, s.z / 6.5, 716)), wild = r(2), up = full * Math.min(0.05, mean * (0.014 + 0.025 * wild + curly * (0.04 + 0.09 * wild * wild))), side = r(4) * 6.28, only = 0.25 + 0.6 * r(5);
+    const swell = full * (r(6) < 0.3 ? mean * 0.05 * r(7) : 0), lean = (0.022 + 0.035 * curly) * full, tx = (r(8) - 0.5) * lean, tz = (r(9) - 0.5) * lean, thick = Math.min(0.008 + 0.008 * r(10), mean * 0.8);
     const v = (x: number, z: number, h: number, ao: number, rim: number) => {
       pos.push(x, this.height(x, z) + h, z);
       info.push(h, ao, rim);

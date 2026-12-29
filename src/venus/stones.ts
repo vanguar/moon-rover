@@ -162,10 +162,12 @@ function outcrop(b: Builder, g: Ground, ix: number, iz: number, cell: number, ox
     if (poly.length < 3) continue;
     let cx = 0, cz = 0;
     for (const p of poly) { cx += p[0] / poly.length; cz += p[1] / poly.length; }
+    // (Nor does a flag of an outcrop that reaches out over a bank.)
+    if (x0 * x0 + z0 * z0 > 1024 && Math.abs(g.height(cx + 0.6, cz) - g.height(cx - 0.6, cz)) + Math.abs(g.height(cx, cz + 0.6) - g.height(cx, cz - 0.6)) > 0.8) continue;
     const seed = Math.floor(q2 * 60000);
     const up = lift + 0.045 * q3 - 0.03 * far;
     const tx = dipX + (q4 - 0.5) * 0.06, tz = dipZ + (q5 - 0.5) * 0.06;
-    b.slab(g, ox, oz, cx, cz, outline(poly, cx, cz, n, 0.012 + 0.035 * q4, seed), -0.12, up, tx, tz, seed, tone0 * (0.9 + 0.2 * q5), rings);
+    b.slab(g, ox, oz, cx, cz, outline(poly, cx, cz, n, 0.012 + 0.035 * q4, seed), lod > 1 ? -0.3 : -0.12, up, tx, tz, seed, tone0 * (0.9 + 0.2 * q5), rings);
     // Here and there the next bed is still in place on top.
     if (q2 > 0.72 && size > 0.6) {
       const f = 0.45 + 0.3 * q3;
@@ -201,6 +203,31 @@ export function chip(seed: number, detail: number, flat: number, sharp = false):
   src.setAttribute('aInfo', new THREE.BufferAttribute(info, 3));
   src.setAttribute('aTint', new THREE.BufferAttribute(col, 3));
   return src;
+}
+
+const UP = new THREE.Vector3(0, 1, 0), LIE = new THREE.Vector3(), TILT = new THREE.Quaternion();
+/**
+ * How a stone of size s comes to lie at (x, z): its turn q leans with the slope, and it goes down until no side of it
+ * stands clear of the ground. Returns how far down, m.
+ */
+export function lay(height: (x: number, z: number) => number, x: number, z: number, s: number, q: THREE.Quaternion): number {
+  const d = 0.8 * s, h = height(x, z), gx = (height(x + d, z) - height(x - d, z)) / (2 * d), gz = (height(x, z + d) - height(x, z - d)) / (2 * d);
+  const steep = len(gx, gz), k = Math.min(1, 0.95 / (steep || 1));
+  q.premultiply(TILT.setFromUnitVectors(UP, LIE.set(-gx * k, 1, -gz * k).normalize()));
+  let sink = 0;
+  for (let a = 0, all = s > 0.25 ? 8 : 4; a < all; a++) {
+    const dx = 0.85 * s * Math.sin((a / all) * 6.2832), dz = 0.85 * s * Math.cos((a / all) * 6.2832);
+    sink = Math.max(sink, h + k * (gx * dx + gz * dz) - height(x + dx, z + dz));
+  }
+  return Math.min(0.75 * s, sink + 0.1 * s * Math.min(1, 2 * steep));
+}
+/** Larger than this, m, a piece of debris is a boulder, not a chip of a few planes. */
+export const HEAVY = 0.24;
+/** A boulder for the heaps under cliffs: the colour of the wall it came from, none of its own. */
+export function heavy(seed: number, flat: number): THREE.BufferGeometry {
+  const g = boulder(seed, TOUCH ? 4 : 6, flat, [0, 4, 2, 0, 4, 2, 0][seed % 7]), i = g.getAttribute('aInfo') as THREE.BufferAttribute;
+  for (let k = 0; k < i.count; k++) i.setY(k, 0);
+  return g;
 }
 
 /**
@@ -343,8 +370,14 @@ class Scatter {
       // Where a slab lies the stone is on it, or (mostly) not there at all.
       const slab = this.slabAt(x, z);
       if (slab > 0 && b > (this.blocks ? 0.7 : 0.3)) continue;
+      // On a slope it lies the way the slope goes, and deeper on a crest: else its lower side hangs in the air.
+      // (Not round the landing spot: that ground is as the photographs have it.)
+      let sink = this.blocks && s > 0.25 ? 0.55 * Math.min(0.7 * s, Math.abs(this.g.height(x + s, z) - this.g.height(x - s, z)) / 2 + Math.abs(this.g.height(x, z + s) - this.g.height(x, z - s)) / 2) : 0;
+      if (s > 0.1 && !slab && x * x + z * z > 1024) {
+        sink = lay((x, z) => this.g.height(x, z), x, z, s, q);
+      }
       const y = this.g.height(x, z) + slab + s * (this.blocks ? 0.22 * c - 0.1 : slab > 0 ? 0.16 : 0.02 + 0.2 * c) // (blocks sit deep: no overhang, on a slope deeper still)
-        - (this.blocks && s > 0.25 ? 0.55 * Math.min(0.7 * s, Math.abs(this.g.height(x + s, z) - this.g.height(x - s, z)) / 2 + Math.abs(this.g.height(x, z + s) - this.g.height(x, z - s)) / 2) : 0);
+        - sink;
       m.compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(s, s * (0.75 + 0.5 * a), s));
       out[v].push(...m.elements);
     }
@@ -433,7 +466,7 @@ export class Stones {
     this.scatters = [
       new Scatter(g, (x, z) => this.slabTop(x, z), 501, 2, TOUCH ? 6.5 : 9.5, TOUCH ? 32 : 44, 0.008, 0.035, [1.8], [1, 0], 2600),
       new Scatter(g, (x, z) => this.slabTop(x, z), 502, 4, TOUCH ? 32 : 44, TOUCH ? 1.1 : 1.5, 0.03, 0.2, TOUCH ? [4] : [3.5, 9], TOUCH ? [2, 0] : [3, 1, 0], 2200),
-      new Scatter(g, (x, z) => this.slabTop(x, z), 503, 8, TOUCH ? 56 : 90, 0.16, 0.17, 1.5, TOUCH ? [7, 18] : [9, 24], TOUCH ? [7, 3, 1] : [10, 3, 1], 500, true),
+      new Scatter(g, (x, z) => this.slabTop(x, z), 503, 8, TOUCH ? 56 : 90, 0.16, 0.17, 1.5, TOUCH ? [7, 18] : [9, 24], TOUCH ? [7, 5, 2] : [10, 6, 3], 500, true),
     ];
     for (const s of this.scatters) this.group.add(s.group);
   }

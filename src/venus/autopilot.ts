@@ -9,7 +9,7 @@ import { caveDist, floorAt, riverD, rockD, topAt } from './riverplan';
  */
 const CELL = 2, HALF = 100, N = HALF * 2 + 1, DEPTH = 2, NONE = -1e9;
 /** Steepest way it takes, and the slope that begins to cost. */
-const STEEP = 0.85, EASY = 0.2;
+const STEEP = 0.75, EASY = 0.18;
 type P2 = [number, number];
 const AROUND: P2[] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
@@ -86,13 +86,14 @@ export class Autopilot {
     if (tall && caveDist(x, z) < 5 && brink > 3) h[c + N * N] = this.sure ? land.roof(x, z) ?? NONE : topAt(x, z);
     if (this.sure && h[c + N * N] !== NONE) {
       // (The end of the roof, over the open mouth of a passage, is a brink too.)
-      let edge = 0;
+      let edge = 0, close = 0;
       for (let a = 0; a < 8; a++) for (const r of [1.4, 2.6]) {
         const y = land.roof(x + r * Math.cos(a * 0.785), z + r * Math.sin(a * 0.785));
         edge = Math.max(edge, y === null ? 9 : h[c + N * N] - y - 0.35 * r);
+        if (r > 2 && land.roof(x + 4.2 * Math.cos(a * 0.785), z + 4.2 * Math.sin(a * 0.785)) === null) close = 1.7;
       }
       if (edge > 1.4) h[c + N * N] = NONE;
-      else tight[c + N * N] = Math.max(0, Math.min(1.7, 1.5 * (edge - 0.4)));
+      else tight[c + N * N] = Math.max(close, Math.min(1.7, 1.5 * (edge - 0.4)));
     }
     if (brink > 0 && brink < 7 && topAt(x, z) - floorAt(x, z) > 2.2) for (const o of [0, N * N]) if (h[c + o] > floorAt(x, z) + 2) {
       if (brink < 3) h[c + o] = NONE;
@@ -142,10 +143,11 @@ export class Autopilot {
   /** From one cell to the next: not too steep anywhere on the way, and no rock between. */
   private step(h: Float32Array, k: number, q: number, l: number): boolean {
     if (Math.abs(h[q] - h[k]) / l > STEEP) return false;
-    const [x, z] = this.at(k), [X, Z] = this.at(q), n = 4, low = k < N * N && q < N * N;
+    const [x, z] = this.at(k), [X, Z] = this.at(q), n = 4;
     let was = h[k];
-    if (low) for (let i = 1; i <= n; i++) {
-      const y = i === n ? h[q] : this.land.height(x + ((X - x) * i) / n, z + ((Z - z) * i) / n);
+    for (let i = 1; i <= n; i++) {
+      const u = x + ((X - x) * i) / n, v = z + ((Z - z) * i) / n, low = this.land.height(u, v), top = k < N * N && q < N * N ? null : this.land.roof(u, v);
+      const y = i === n ? h[q] : top !== null && Math.abs(top - was) < Math.abs(low - was) ? top : low;
       if (Math.abs(y - was) > (1.15 * l) / n) return false;
       was = y;
     }
@@ -280,7 +282,7 @@ export class Autopilot {
           const q = d * N * N + v * N + u;
           if (!((this.ways[k] >> (w + 8 * d)) & 1) || done[q]) continue;
           const l = CELL * len(a, b), s = Math.abs(h[q] - h[k]) / l;
-          const e = cost[k] + l * (1 + 5 * Math.max(0, s - EASY) + 6 * this.tight[q] ** 2 + 14 * Math.max(0, this.rough[q] - 0.35)) + (this.bad.get(q) ?? 0);
+          const e = cost[k] + l * (1 + 10 * Math.max(0, s - EASY) + 6 * this.tight[q] ** 2 + 14 * Math.max(0, this.rough[q] - 0.35)) + (this.bad.get(q) ?? 0);
           if (e >= cost[q]) continue;
           cost[q] = e;
           back[q] = k;
@@ -301,7 +303,7 @@ export class Autopilot {
   }
 
   /** What it would do now: how far forward 0..1 and turn -1..1 (left positive), or why it lets go. */
-  steer(dt: number, p: { x: number; y: number; z: number }, yaw: number, to: { x: number; z: number; r: number; into?: number }): { fwd: number; turn: number } | 'arrived' | 'stuck' | 'noWay' {
+  steer(dt: number, p: { x: number; y: number; z: number }, yaw: number, to: { x: number; z: number; r: number; into?: number }): { fwd: number; turn: number; most?: number } | 'arrived' | 'stuck' | 'noWay' {
     const d = len(to.x - p.x, to.z - p.z);
     if (d < (to.into ?? Math.max(1.2, to.r * 0.6)) || (d < to.r && this.stuck > (to.into ? 5 : 1.5))) return 'arrived';
     if (this.path.length === 1 && len(this.path[0][0] - p.x, this.path[0][1] - p.z) < 1.2 && d < to.r + 5) return 'arrived';
@@ -339,7 +341,10 @@ export class Autopilot {
     // Slower over broken ground.
     const q = (k: number) => { const w = this.path[Math.min(k, this.path.length - 1)], n = this.node(w[0], w[1], p.y); return n < 0 ? 0 : this.rough[n]; };
     const care = 1 - 0.55 * Math.min(1, Math.max(0, Math.max(q(0), q(1)) - 0.4) / 0.5);
-    return { fwd: Math.abs(a) > 1.1 ? 0 : care * (1 - 0.55 * Math.min(1, Math.abs(a) / 1.1)), turn: Math.max(-1, Math.min(1, a * 2.4)) };
+    // No running beside a wall, along a drop or down a ledge, here or a few steps ahead.
+    const here = this.node(p.x, p.z, p.y), risky = (k: number) => k >= 0 && (this.tight[k] > 0.3 || this.rough[k] > 0.55), n = (i: number) => { const w = this.path[Math.min(i, this.path.length - 1)]; return this.node(w[0], w[1], p.y); };
+    const most = risky(here) || risky(n(0)) || risky(n(1)) || risky(n(2)) ? 1 : 9;
+    return { most, fwd: Math.abs(a) > 1.1 ? 0 : care * (1 - 0.55 * Math.min(1, Math.abs(a) / 1.1)), turn: Math.max(-1, Math.min(1, a * 2.4)) };
   }
 
   /** Rock close by, here or a step ahead: no corners are cut. */

@@ -462,31 +462,8 @@ export function bakeGrit(renderer: THREE.WebGLRenderer): void {
   }
 }
 
-export const groundMaterial = (): THREE.ShaderMaterial =>
-  new THREE.ShaderMaterial({
-    uniforms: { ...shared, ...gritMaps, uCell: { value: 1 }, uCtr: { value: new THREE.Vector2() }, uHalf: { value: 1 }, uInner: { value: new THREE.Vector4(0, 0, 0, 0) } },
-    vertexShader: /* glsl */ `
-      ${GROUND_HEIGHT}
-      uniform float uCell; uniform float uHalf; uniform vec2 uCtr;
-      varying vec3 vP; varying vec4 vG;
-      void main() {
-        vec2 g = position.xz;
-        vec2 p = uCtr + g * uCell;
-        // Toward its edge each ring slides onto the grid of the next, coarser one: no cracks.
-        vec2 e = abs(g) * uCell / uHalf;
-        float m = smoothstep(0.7, 0.97, max(e.x, e.y));
-        p -= mod(g, 2.0) * uCell * m;
-        vG = groundAt(p);
-        vP = vec3(p.x, vG.x, p.y);
-        gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
-      }`,
-    fragmentShader: /* glsl */ `
-      ${COMMON}
-      ${MATTER}
-      ${PETRA}
-      ${CRUST_GLSL}
-      uniform vec4 uInner;
-      varying vec3 vP; varying vec4 vG;
+/** Gravel on whatever is level: the soil, and the tops of the rock. */
+const GRIT = /* glsl */ `
       uniform sampler2D uGritA; uniform sampler2D uGritB;
       // Baked grit (bakeGrit), one layer: slope x, slope z, tone (each times the cover), cover; shade = sky lost beside chips.
       vec4 grit(vec2 p, float cell, float turn, float dens, out float shade) {
@@ -499,6 +476,33 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         a.z *= 2.0;
         return vec4(c * a.x - s * a.y, s * a.x + c * a.y, a.z, a.w) * on;
       }
+`;
+export const groundMaterial = (): THREE.ShaderMaterial =>
+  new THREE.ShaderMaterial({
+    uniforms: { ...shared, ...gritMaps, uCell: { value: 1 }, uCtr: { value: new THREE.Vector2() }, uHalf: { value: 1 }, uInner: { value: new THREE.Vector4(0, 0, 0, 0) } },
+    vertexShader: /* glsl */ `
+      ${GROUND_HEIGHT}
+      uniform float uCell; uniform float uHalf; uniform vec2 uCtr;
+      varying vec3 vP; varying vec4 vG;
+      void main() {
+        vec2 g = position.xz;
+        vec2 p = uCtr + g * uCell;
+        // Toward its edge each ring slides onto the grid of the next, coarser one: no cracks.
+        vec2 e = abs(g) * uCell / uHalf;
+        float m = smoothstep(0.68, 0.935, max(e.x, e.y));
+        p -= mod(g, 2.0) * uCell * m;
+        vG = groundAt(p);
+        vP = vec3(p.x, vG.x, p.y);
+        gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON}
+      ${MATTER}
+      ${PETRA}
+      ${CRUST_GLSL}
+      uniform vec4 uInner;
+      varying vec3 vP; varying vec4 vG;
+      ${GRIT}
       void main() {
         if (max(abs(vP.x - uInner.x), abs(vP.z - uInner.y)) < uInner.z) discard;
         vec3 toP = vP - cameraPosition;
@@ -876,7 +880,7 @@ export const formationMaterial = (crystal: boolean): THREE.ShaderMaterial =>
 export const cliffMaterial = (petra = false, figures = false): THREE.ShaderMaterial =>
   new THREE.ShaderMaterial({
     defines: { ...(petra ? { PETRA: 1 } : {}), ...(figures ? { FIGURES: 1 } : {}) },
-    uniforms: { ...shared, ...(figures ? FIGURES : {}) },
+    uniforms: { ...shared, ...gritMaps, ...(figures ? FIGURES : {}) },
     vertexShader: /* glsl */ `
       attribute vec3 aInfo; attribute vec3 aTint;
       varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC;
@@ -890,6 +894,9 @@ export const cliffMaterial = (petra = false, figures = false): THREE.ShaderMater
       ${MATTER}
       ${PETRA}
       #define OCT ${TOUCH ? 3 : 4}
+      #ifndef PETRA
+        ${GRIT}
+      #endif
       #ifdef FIGURES
         uniform sampler2D uFig; uniform vec4 uFigAt[4]; uniform vec3 uFigX[4];
         // A shallow hollow in the wall: its depth 0..1 and slope along the wall and up (blots).
@@ -1005,9 +1012,19 @@ export const cliffMaterial = (petra = false, figures = false): THREE.ShaderMater
         #ifdef PETRA
           alb = mix(alb, mix(ROSE, CREAM, 0.45) * 0.55 * (0.7 + 0.6 * tex.y), clamp(dust * 0.75, 0.0, 0.8));
         #else
-        // (The top of the canyon's rock goes over into the soil behind it.)
-        float roof = smoothstep(12.0, 19.0, vI.x) * smoothstep(0.55, 0.85, N.y);
-        alb = mix(alb, soilColor(vP.xz, fp) * mix(1.25, 0.95 + 0.5 * tex.y * tex.y, roof), clamp(max(dust, roof * 0.97), 0.0, mix(0.88, 0.97, roof)));
+        // The top of the rock goes over into the soil behind it: the same soil, the same gravel, bare rock only in patches.
+        float roof = smoothstep(2.2, 4.2, vI.x) * smoothstep(0.58, 0.86, N.y + 0.22 * (nd(vP.xz * 0.8 + 5.0).x - 0.5) + 0.12 * (tex.x - 0.5));
+        vec3 land = landTint(vP.xz), soil = soilColor(vP.xz, fp) * land;
+        if (roof > 0.01) {
+          float dens = 0.34 + 0.45 * smoothstep(0.35, 0.7, nd(vP.xz * 0.9 + 3.0).x), sh, ao = 1.0, farK = smoothstep(7.0, 10.0, length(toP));
+          vec4 g = grit(vP.xz, 0.024, 0.5, dens, sh); ao *= sh;
+          vec4 g2 = grit(vP.xz + 7.0, 0.052, 1.9, dens * 0.8, sh); ao *= sh; g = mix(g, g2, g2.w);
+          g2 = grit(vP.xz + 19.0, 0.13, 2.7, dens * 0.85 * farK, sh); ao *= sh; g = mix(g, g2, g2.w);
+          float cov = clamp(g.w, 0.0, 1.0);
+          soil = mix(soil, mix(soil, SLAB * 0.62 * land, 0.38) * g.z / max(cov, 0.05), cov) * mix(ao, 1.0, cov);
+          n = normalize(mix(n, normalize(N - 0.8 * vec3(g.x, 0.0, g.y)), 0.85 * roof));
+        }
+        alb = mix(alb, soil * mix(1.1, 1.0, roof), clamp(max(dust, roof), 0.0, mix(0.88, 1.0, roof)));
         #endif
 
         vec2 vis = vI.x < 1.2 ? mix(skyView(vP + N * 0.05), vec2(1.0), smoothstep(0.7, 1.2, vI.x)) : vec2(1.0); // (stones lie at the foot only)

@@ -17,6 +17,7 @@ import { Stones } from './stones';
 import { Mission } from './mission';
 import { Voice } from './voice';
 import { Autopilot } from './autopilot';
+import { drives } from './drives';
 import { setupPaywall } from './paywall';
 import { PLACES, zone } from './places';
 import { Rockfall } from './rockfall';
@@ -79,7 +80,7 @@ function placeRings(x: number, z: number): void {
     const cx = Math.round(x / s) * s, cz = Math.round(z / s) * s;
     u.uCtr.value.set(cx, cz);
     u.uInner.value.copy(inner);
-    inner = new THREE.Vector4(cx, cz, u.uHalf.value - u.uCell.value * 0.5, 0); // (a hair of overlap: no seam)
+    inner = new THREE.Vector4(cx, cz, u.uHalf.value - u.uCell.value * 2.2, 0); // (they overlap where they are one and the same surface: less, and the sky showed through the joint in dots)
   }
 }
 
@@ -639,6 +640,10 @@ function avoid(): void {
     const k = into * (1 - THREE.MathUtils.smoothstep(gap, 0.05, 0.6));
     vx -= (k * dx) / d;
     vz -= (k * dz) / d;
+    // (Straight at it, it does not stand there but goes round, to the side it already leans to.)
+    const past = (vx * dz - vz * dx) / d, aside = Math.max(0, 0.6 * k - Math.abs(past)) * (past < 0 ? -1 : 1);
+    vx += (aside * dz) / d;
+    vz -= (aside * dx) / d;
     hit = true;
   }
   // Room for the legs before a wall. (From above nothing holds it back from the brink.)
@@ -669,6 +674,22 @@ function avoid(): void {
     }
   }
   if (hit) walker.cmd = { fwd: sy * vx + cy * vz, side: cy * vx - sy * vz, turn: c.turn };
+}
+// Where the built ground ends it stops, and is told why; which way to turn is the player's business.
+const EDGE = 196;
+let borderTold = 0;
+function border(dt: number): void {
+  borderTold -= dt;
+  const { x, z } = walker.pos, c = walker.cmd, sy = Math.sin(walker.yaw), cy = Math.cos(walker.yaw);
+  let vx = sy * c.fwd + cy * c.side, vz = cy * c.fwd - sy * c.side;
+  const out = (p: number, v: number) => (Math.abs(p) > EDGE - 2 && v * p > 0 ? v * Math.max(0, (EDGE - Math.abs(p)) / 2) : v), nx = out(x, vx), nz = out(z, vz);
+  if (nx === vx && nz === vz) return;
+  vx = nx; vz = nz;
+  walker.cmd = { fwd: sy * vx + cy * vz, side: cy * vx - sy * vz, turn: c.turn };
+  if (borderTold > 0) return;
+  borderTold = 12;
+  fact.textContent = T('border');
+  factFor = 7;
 }
 let pay: { readonly open: boolean } = { open: false };
 const eye = new THREE.Vector3(), aimAt = new THREE.Vector3();
@@ -827,20 +848,29 @@ function frame(now: number): void {
     else if (!pay.open && begun && tale().alive && !walker.falling) {
       const go = autopilot.steer(dt, walker.pos, walker.yaw, leadTo);
       if (typeof go === 'string') setAuto(false, go === 'arrived' ? 'apArrived' : go === 'stuck' ? 'apStuck' : 'apNoWay');
-      else walker.cmd = { fwd: go.fwd * pace1, side: 0, turn: go.turn * 0.55 };
+      else walker.cmd = { fwd: go.fwd * Math.min(pace1, go.most ?? 9, tale().state === 'run' && drives.spare ? 0.75 : 9), side: 0, turn: go.turn * 0.55 };
     }
   }
+  // Drives that are too hot give no more than a crawl.
+  if (tale().state === 'run') walker.cmd.fwd = Math.max(-drives.limit, Math.min(drives.limit, walker.cmd.fwd));
   if (aligning) {
     const k = 1 - Math.exp(-dt * 5);
     orbit.yaw -= orbit.yaw * k;
     orbit.pitch += (0.3 - orbit.pitch) * k;
     if (Math.abs(orbit.yaw) + Math.abs(orbit.pitch - 0.3) < 0.01) aligning = false;
   }
-  if (Math.max(Math.abs(walker.pos.x), Math.abs(walker.pos.z)) > 200) walker.place(walker.pos.x * 0.97, walker.pos.z * 0.97, walker.yaw + Math.PI, walker.pos.y + 0.6);
   stones.focus(walker.pos.x, walker.pos.z);
   avoid();
+  border(dt);
   walker.update(dt);
   tellLying();
+  if (!pano && !pay.open && begun && tale().state === 'run')
+    drives.update(dt, walker.falling ? 0 : Math.hypot(walker.vel.x, walker.vel.z), (text, urgent) => {
+      if (factFor > 0 && !urgent) return false;
+      fact.textContent = text;
+      factFor = 7;
+      return true;
+    });
   if (!pano && !pay.open && begun) {
     falls.update(dt, walker);
     lake.update(dt, walker.pos);
@@ -954,4 +984,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { places: PLACES, avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, voice, autopilot, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { places: PLACES, avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, voice, autopilot, drives, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

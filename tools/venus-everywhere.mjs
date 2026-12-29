@@ -32,13 +32,13 @@ try {
       for (let i = 0; i < 400 && !V.stones.update(from[0], from[1], 400).done; i++); for (let i = 0; i < 300 && !V.crust.update(from[0], from[1], 9); i++);
       w.place(from[0], from[1], Math.atan2(b.x - from[0], b.z - from[1]), V.masses.near(from[0], from[1]) ? V.ground.height(...from) + 1.5 : 1e9); focus();
       A.set(false); b = { ...b }; if (!b.into && b.r <= 3) [b.x, b.z] = A.stand(b.x, b.z); let t = 0, fell = 0, was = false, end = '', len = 0, under = false, px = w.pos.x, pz = w.pos.z, slow = 0; const where = [], hang = []; let ask = w.cmd;
-      const straight = Math.hypot(b.x - w.pos.x, b.z - w.pos.z), limit = 60 + 5 * straight / pace;
+      const straight = Math.hypot(b.x - w.pos.x, b.z - w.pos.z), limit = 60 + 5 * Math.max(straight, 2 * (A.plan(w.pos.x, w.pos.y, w.pos.z, b.x, b.z)?.length ?? 0)) / pace;
       let tick = performance.now();
       while (!end && t < limit && !w.wrecked) {
         t += dt; focus(); V.stones.update(w.pos.x, w.pos.z, 30); V.crust.update(w.pos.x, w.pos.z, 1); V.crust.tick(dt);
         if (w.falling && !was) { fell++; where.push([Math.round(w.pos.x), Math.round(w.pos.z)]); } was = w.falling;
         w.cmd = { fwd: 0, side: 0, turn: 0 };
-        if (!w.falling) { const g = A.steer(dt, w.pos, w.yaw, b); if (typeof g === 'string') { end = g; break; } w.cmd = { fwd: g.fwd * pace, side: 0, turn: g.turn * 0.55 }; }
+        if (!w.falling) { const g = A.steer(dt, w.pos, w.yaw, b); if (typeof g === 'string') { end = g; break; } w.cmd = { fwd: g.fwd * Math.min(pace, g.most ?? 9), side: 0, turn: g.turn * 0.55 }; }
         ask = { ...w.cmd }; V.avoid(); w.update(dt);
         const step = Math.hypot(w.pos.x - px, w.pos.z - pz); len += step; px = w.pos.x; pz = w.pos.z;
         slow = step / dt < 0.05 && !w.falling ? slow + dt : 0; if (slow > 5) { hang.push([+px.toFixed(1), +pz.toFixed(1), ...(why ? [`y ${(w.pos.y - V.ground.height(px, pz)).toFixed(2)} brink ${w.legs.filter((l) => l.hangs).length} asked ${ask.fwd.toFixed(2)} ${ask.turn.toFixed(2)} left ${w.cmd.fwd.toFixed(2)} ${w.cmd.side.toFixed(2)} next ${A.path.slice(0, 2).map((q) => q.map((v) => v.toFixed(1)))} rock ${V.masses.dist(px, w.pos.y, pz).toFixed(2)} blocks ${[...V.stones.blocks, ...V.canyon.formations.posts].filter((b) => b.s >= 0.3 && Math.hypot(b.x - px, b.z - pz) < b.s + 2).map((b) => `${b.x.toFixed(1)},${b.z.toFixed(1)} s${b.s.toFixed(2)}`)}`] : [])]); slow = 0; }

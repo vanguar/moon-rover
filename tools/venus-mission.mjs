@@ -22,12 +22,20 @@ try {
     const V = window.venus, w = V.walker, M = V.mission;
     window.path = 0;
     let lx = w.pos.x, lz = w.pos.z;
+    let way = [], goal = '', at = 0;
+    const round = (t) => {
+      const id = `${t.x},${t.z}`;
+      if (id !== goal || performance.now() - at > 8000) { goal = id; at = performance.now(); way = V.autopilot.plan(w.pos.x, w.pos.y, w.pos.z, t.x, t.z) ?? []; }
+      while (way.length > 1 && Math.hypot(way[0][0] - w.pos.x, way[0][1] - w.pos.z) < 2.6) way.shift();
+      return way.length ? { x: way[0][0], z: way[0][1] } : t;
+    };
     const f = () => {
       window.path += Math.hypot(w.pos.x - lx, w.pos.z - lz); lx = w.pos.x; lz = w.pos.z;
       for (const k of ['KeyW', 'KeyA', 'KeyD', 'ShiftLeft']) V.keys.delete(k);
       const t = M.target;
       if (t && M.alive) {
-        const dx = t.x - w.pos.x, dz = t.z - w.pos.z, d = Math.hypot(dx, dz), e = Math.atan2(Math.sin(Math.atan2(dx, dz) - w.yaw), Math.cos(Math.atan2(dx, dz) - w.yaw));
+        // (Round what is in the way, as a player would.)
+        const d = Math.hypot(t.x - w.pos.x, t.z - w.pos.z), q = d > 7 ? round(t) : t, dx = q.x - w.pos.x, dz = q.z - w.pos.z, e = Math.atan2(Math.sin(Math.atan2(dx, dz) - w.yaw), Math.cos(Math.atan2(dx, dz) - w.yaw));
         if (d > t.r * 0.8) {
           if (Math.abs(e) > 0.1) V.keys.add(e > 0 ? 'KeyA' : 'KeyD');
           if (Math.abs(e) < 1.2) V.keys.add('KeyW');

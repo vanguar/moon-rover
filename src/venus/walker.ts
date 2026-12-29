@@ -108,6 +108,10 @@ interface Leg {
   slip: number; sv: number;
   /** Careful step: touches still to make, time into the present one, spots tried. */
   taps: number; tap: number; tries: number;
+  /** How long it has been trying to come down where there is no ground at that height, s. */
+  late: number;
+  /** Time since it was last lifted, s. */
+  since: number;
   /** Force on the hull through this leg, N. */
   px: number; py: number; pz: number;
 }
@@ -144,6 +148,8 @@ export class Walker {
   /** How long it has been driven on without getting anywhere, feet in the air, s. */
   private stuck = 0;
   private unheld = 0;
+  /** How long all feet have stood while it is driven on, s. */
+  private froze = 0;
   /** How carefully it goes, 0..1; what a slip has taught it (fades); time to the next possible slip, s. */
   care = 0;
   private shaken = 0;
@@ -173,7 +179,7 @@ export class Walker {
       const az = side * THREE.MathUtils.degToRad([32, 70, 110, 148][i % 4]);
       this.legs.push({
         hx: Math.sin(az) * HIP_R, hz: Math.cos(az) * HIP_R * 1.15, az, x: 0, y: 0, z: 0, load: 1, swing: false, t: 0, dur: 0.4,
-        fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, top: 0, q: [az, 0.7, 1.5], w: [0, 0, 0], goal: [az, 0.7, 1.5], touch: false, rock: false, over: 0, hangs: false, sink: 0, slip: 0, sv: 0, taps: 0, tap: -1, tries: 0, px: 0, py: 0, pz: 0,
+        fx: 0, fy: 0, fz: 0, tx: 0, ty: 0, tz: 0, top: 0, q: [az, 0.7, 1.5], w: [0, 0, 0], goal: [az, 0.7, 1.5], touch: false, rock: false, over: 0, hangs: false, sink: 0, slip: 0, sv: 0, taps: 0, tap: -1, tries: 0, late: 0, since: 9, px: 0, py: 0, pz: 0,
       });
     }
     const point = (at: Point['at'], leg: number, part: number, r: number): Point => ({ at, leg, part, r, qx: 1e9, qy: 0, qz: 0, free: 0, sx: 0, sy: 0, sz: 0, nx: 0, ny: 1, nz: 0, mu: 0.6, x: 0, y: 0, z: 0, deep: 0, J: new Float64Array(9), aim: 0, push: 0, tx: 0, ty: 0, tz: 0, shift: 0 });
@@ -324,6 +330,7 @@ export class Walker {
     let pick: Leg | null = null, urge = 0;
     for (let i = 0; i < N; i++) {
       const l = this.legs[i];
+      l.since += STEP;
       const [hx, hz] = this.home(l, p.x, p.z);
       // Speed of the hull over this foot's place (turning included).
       const fx = vx + w.turn * (hz - p.z), fz = vz - w.turn * (hx - p.x);
@@ -353,6 +360,17 @@ export class Walker {
         urge = e;
         pick = l;
       }
+    }
+    // At a run the hull may get ahead of its feet, and then none of them may lift without the balance being lost: it would
+    // stand like that for ever. So the one farthest from its place goes first, neighbours or not, then the next.
+    this.froze = !pick && strain > 0.75 && (go > 0.1 || Math.abs(c.turn) > 0.1) && !this.legs.some((l) => l.swing || l.hangs || l.slip > 0) ? this.froze + STEP : 0;
+    if (this.froze > 0.25) {
+      let far = -1;
+      for (const l of this.legs) {
+        const [hx, hz] = this.home(l, p.x, p.z), d = Math.hypot(l.x - hx, l.z - hz) * Math.min(1, l.since / 6);
+        if (d > far) { far = d; pick = l; }
+      }
+      this.froze = 0;
     }
     if (pick) {
       this.lift(pick, vx, vz, (0.5 - 0.16 * Math.min(1, speed) - 0.1 * fast) * (1 + 0.35 * this.care), stanceT);
@@ -445,7 +463,7 @@ export class Walker {
     l.slip = 0;
     l.t = 0;
     l.dur = dur;
-    l.tries = l.taps = 0;
+    l.tries = l.taps = l.late = l.since = 0;
     l.tap = -1;
     l.fx = l.x; l.fy = l.y; l.fz = l.z;
     l.top = -1e9;
@@ -1015,6 +1033,19 @@ export class Walker {
       // Never through what lies in the way.
       const h = this.ground.surface(l.x, l.z);
       if (h > l.y && h - this.pos.y < 0.4) l.y = Math.min(h, l.y + 3 * most);
+    }
+    // (The ground there is not what it was: another place.)
+    if (t >= 1 && Math.abs(l.y - l.ty) >= 0.07 && (l.late += STEP) > 0.35) {
+      const [hx, hz] = this.home(l, this.pos.x, this.pos.z);
+      l.late = l.taps = 0;
+      l.tap = -1;
+      l.t = 0.1;
+      l.fx = l.x; l.fy = l.y; l.fz = l.z;
+      l.top = -1e9;
+      this.footTarget(l, hx, hz);
+      this.shallow(l);
+      this.setTop(l);
+      return;
     }
     if (t >= 1 && Math.abs(l.y - l.ty) < 0.07) {
       l.x = l.tx; l.y = l.ty; l.z = l.tz;

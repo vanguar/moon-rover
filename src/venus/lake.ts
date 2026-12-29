@@ -4,7 +4,7 @@ import { ARCH, archDist, lakeR, noise3, type Pillar, pillarDist, PILLARS } from 
 import { skin } from './skin';
 import { len, rng, smooth } from './noise';
 import { cliffMaterial, stoneMaterial } from './shaders';
-import { chip } from './stones';
+import { chip, HEAVY, heavy, lay } from './stones';
 
 interface Crumb { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; r: number; live: boolean; foot: number }
 const CRUMBS = 72;
@@ -57,13 +57,13 @@ export class Lake {
 
   /** What the caps have shed: large angular blocks close in, small ones farther out. */
   private debris(): void {
-    const r = rng(9, 9, 830), KINDS = 6, lists: THREE.Matrix4[][] = Array.from({ length: KINDS * 2 }, () => []);
+    const r = rng(9, 9, 830), KINDS = 6, lists: THREE.Matrix4[][] = Array.from({ length: KINDS * 4 }, () => []);
     const e = new THREE.Euler(), q = new THREE.Quaternion();
     const put = (x: number, z: number, s: number) => {
-      e.set(r() * 6.28, r() * 6.28, r() * 6.28);
+      e.set((r() - 0.5) * 1.1, r() * 6.28, (r() - 0.5) * 1.1);
       q.setFromEuler(e);
-      const kind = Math.floor(r() * KINDS) + (r() < 0.36 ? KINDS : 0);
-      lists[kind].push(new THREE.Matrix4().compose(new THREE.Vector3(x, this.height(x, z) + s * (0.32 * r() - 0.12), z), q, new THREE.Vector3(s, s * (0.6 + 0.5 * r()), s * (0.8 + 0.4 * r()))));
+      const kind = Math.floor(r() * KINDS) + (r() < 0.36 ? KINDS : 0) + (s > HEAVY ? KINDS * 2 : 0), sink = lay(this.height, x, z, s, q);
+      lists[kind].push(new THREE.Matrix4().compose(new THREE.Vector3(x, this.height(x, z) - sink + s * (0.2 * r() - 0.1), z), q, new THREE.Vector3(s, s * (0.6 + 0.5 * r()), s * (0.8 + 0.4 * r()))));
     };
     for (const p of PILLARS)
       for (let n = Math.round((3 + p.H) * (TOUCH ? 8 : 15)); n > 0; n--) {
@@ -78,8 +78,9 @@ export class Lake {
     }
     const mat = stoneMaterial();
     lists.forEach((l, k) => {
-      const g = chip(8100 + k, 1, 0.75, true), t = g.getAttribute('aTint'), a = 0.8 + 0.35 * r();
-      const [cr, cg, cb] = k >= KINDS ? [0.95, 0.82, 0.72] : [0.55, 0.45, 0.4];
+      if (!l.length) return;
+      const g = k >= KINDS * 2 ? heavy(8100 + k, 0.75) : chip(8100 + k, 1, 0.75, true), t = g.getAttribute('aTint'), a = 0.8 + 0.35 * r();
+      const [cr, cg, cb] = k % (KINDS * 2) >= KINDS ? [0.95, 0.82, 0.72] : [0.55, 0.45, 0.4];
       for (let i = 0; i < t.count; i++) t.setXYZ(i, cr * a, cg * a, cb * a);
       const m = new THREE.InstancedMesh(g, mat, l.length);
       l.forEach((x, i) => m.setMatrixAt(i, x));
