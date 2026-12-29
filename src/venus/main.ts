@@ -4,6 +4,8 @@ import { loadTelegram, setupWebApp } from '../telegram';
 import { Ground } from './ground';
 import { Crust } from './crust';
 import { Lake } from './lake';
+import { Canyon } from './canyon';
+import { floorAt, riverOut, rockD, topAt } from './riverplan';
 import { cliffDist, outward, rockHeight } from './cliffplan';
 import { Cliffs } from './cliffs';
 import { buildLander } from './lander';
@@ -85,7 +87,24 @@ scene.add(lake.group);
 const crust = new Crust((x, z) => ground.height(x, z));
 scene.add(crust.group);
 stones.crust = (x, z) => crust.top(x, z);
-stones.cap = (x, z) => cliffs.cap(x, z);
+const canyon = new Canyon((x, z) => ground.height(x, z));
+scene.add(canyon.group);
+stones.cap = (x, z) => cliffs.cap(x, z) ?? canyon.cap(x, z);
+/** The large solid shapes (arch, pillars, canyon) as one. */
+const masses = {
+  near: (x: number, z: number) => lake.near(x, z) || canyon.near(x, z),
+  dist: (x: number, y: number, z: number) => Math.min(lake.near(x, z) ? lake.dist(x, y, z) : 99, canyon.near(x, z) ? canyon.dist(x, y, z) : 99),
+  /** Metres of open air from a toward b. */
+  clearLength(a: THREE.Vector3, b: THREE.Vector3, gap: number): number {
+    const l = a.distanceTo(b);
+    for (let s = 0.3; s < l; ) {
+      const t = s / l, d = this.dist(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t) - gap;
+      if (d < 0.02) return s;
+      s += Math.max(0.08, d * 0.7);
+    }
+    return l;
+  },
+};
 cliffs.group.traverse((o) => (o.renderOrder = -1));
 stones.group.traverse((o) => (o.renderOrder = -1)); // before the ground they hide
 camera.layers.enable(1);
@@ -142,7 +161,7 @@ const mission: Mission = new Mission(walker, ground, falls, (text, seconds) => {
   factFor = seconds;
 });
 scene.add(falls.group, mission.drill);
-walker.wall = (p) => cliffs.inside(p) ?? lake.inside(p);
+walker.wall = (p) => cliffs.inside(p) ?? lake.inside(p) ?? canyon.inside(p);
 lake.onFall = (p, hard) => sound.rock(hard, ...heard(p));
 lake.onDust = (p, size) => falls.puff(p.x, p.y, p.z, (Math.random() - 0.5) * 0.25, -0.15, (Math.random() - 0.5) * 0.25, size, 0.24);
 walker.onKnock = (p, speed) => {
@@ -194,7 +213,7 @@ function renderOcc(x: number, z: number): void {
   occCam.updateProjectionMatrix();
   occCam.projectionMatrix.elements[0] *= -1;
   occCam.projectionMatrixInverse.copy(occCam.projectionMatrix).invert();
-  const hidden = [...scene.children, cliffs.walls, lake.rocks].filter((c) => c === skyMesh || c === cliffs.walls || c === lake.rocks || (c as THREE.Mesh).geometry === grid);
+  const hidden = [...scene.children, cliffs.walls, lake.rocks].filter((c) => c === skyMesh || c === cliffs.walls || c === lake.rocks || c === canyon.group || (c as THREE.Mesh).geometry === grid);
   for (const c of hidden) c.visible = false;
   scene.overrideMaterial = occMat;
   renderer.setRenderTarget(occTarget);
@@ -284,6 +303,7 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyF') setFree(!free);
   if (e.code === 'KeyM') mute.click();
   if (e.code === 'KeyX') twice.click();
+  if (e.code === 'KeyL') lampButton.click();
 });
 window.addEventListener('keyup', (e) => keys.delete(e.code));
 window.addEventListener('blur', () => keys.clear());
@@ -327,6 +347,15 @@ twice.addEventListener('click', () => {
   twice.classList.toggle('on', turbo);
   twice.setAttribute('aria-pressed', String(turbo));
   twice.blur();
+});
+// The lamp: by itself it comes on in the dark; the button overrules it until the light around changes.
+const lampButton = document.getElementById('lamp') as HTMLButtonElement;
+let lampOn = false, lampWish: boolean | null = null, lampDark = false;
+lampButton.title = T('lampButton');
+lampButton.setAttribute('aria-label', T('lampButton'));
+lampButton.addEventListener('click', () => {
+  lampWish = !lampOn;
+  lampButton.blur();
 });
 {
   const base = document.getElementById('stick')!, knob = document.getElementById('knob')!;
@@ -479,13 +508,15 @@ function avoid(): void {
       hit = true;
     }
   }
-  // The arch and the pillars: by the rock itself, at the height of the feet and of the hull.
+  // The arch, the pillars, the canyon: by the rock itself, at the height of the feet and of the hull.
   const px = walker.pos.x, pz = walker.pos.z;
-  if (lake.near(px, pz)) {
-    const low = ground.height(px, pz) + 0.35, near = (x: number, z: number) => Math.min(lake.dist(x, low, z), lake.dist(x, walker.pos.y + 0.2, z)), gap = near(px, pz) - 1.35;
+  // (On top of the canyon nothing holds it back from the brink either.)
+  const above = walker.pos.y > topAt(px, pz) + 0.2 && topAt(px, pz) - floorAt(px, pz) > 1.5;
+  if (masses.near(px, pz) && !(above && !lake.near(px, pz))) {
+    const low = walker.pos.y - 0.42, near = (x: number, z: number) => Math.min(masses.dist(x, low, z), masses.dist(x, walker.pos.y + 0.2, z)), gap = near(px, pz) - 1.35;
     if (gap < 0.8) {
-      const nx = near(px + 0.2, pz) - near(px - 0.2, pz), nz = near(px, pz + 0.2) - near(px, pz - 0.2), l = Math.hypot(nx, nz) || 1;
-      const k = Math.max(0, -(vx * nx + vz * nz) / l) * (1 - THREE.MathUtils.smoothstep(gap, 0.05, 0.6)) + 0.3 * THREE.MathUtils.smoothstep(-gap, 0, 0.5);
+      const nx = near(px + 0.2, pz) - near(px - 0.2, pz), nz = near(px, pz + 0.2) - near(px, pz - 0.2), l = Math.hypot(nx, nz) || 1, steep = THREE.MathUtils.smoothstep(l, 0.08, 0.2); // (rock underfoot is no wall)
+      const k = steep * (Math.max(0, -(vx * nx + vz * nz) / l) * (1 - THREE.MathUtils.smoothstep(gap, 0.05, 0.6)) + 0.3 * THREE.MathUtils.smoothstep(-gap, 0, 0.5));
       if (k > 0) {
         vx += (k * nx) / l;
         vz += (k * nz) / l;
@@ -528,10 +559,10 @@ function chase(dt: number): void {
       }
     free1 = Math.max(1.2, free1);
   }
-  // The arch and the pillars of the lake: the camera comes in closer rather than into the rock.
-  if (lake.near(aimAt.x, aimAt.z)) {
+  // The arch, the pillars, the canyon: the camera comes in closer rather than into the rock.
+  if (masses.near(aimAt.x, aimAt.z)) {
     goal.set(aimAt.x + Math.sin(a + dodge) * cp * orbit.dist, aimAt.y + uy * orbit.dist, aimAt.z + Math.cos(a + dodge) * cp * orbit.dist);
-    free1 = Math.max(1.2, Math.min(free1, lake.clearLength(aimAt, goal, 0.3)));
+    free1 = Math.max(1.2, Math.min(free1, masses.clearLength(aimAt, goal, 0.3)));
   }
   dodge += (turn - dodge) * (1 - Math.exp(-dt * 3.5));
   const ux = Math.sin(a + dodge) * cp, uz = Math.cos(a + dodge) * cp;
@@ -540,13 +571,13 @@ function chase(dt: number): void {
   eye.set(aimAt.x + ux * reach, aimAt.y + uy * reach, aimAt.z + uz * reach);
   const rim = cliffs.cap(eye.x, eye.z);
   eye.y = Math.max(eye.y, ground.height(eye.x, eye.z) + 0.25, rim !== null && rim < eye.y + 0.8 ? rim + 0.25 : -1e9); // (a rim far overhead is a roof)
-  flight(dt, atWall);
+  flight(dt, atWall > -99 ? atWall : rockD(aimAt.x, aimAt.z));
   camera.position.copy(eye);
   camera.lookAt(aimAt);
 }
 /** Rock or soil at a point (a rim overhead counts, as the map of tops sees it from above). */
 function solid(x: number, y: number, z: number): boolean {
-  if (y < ground.height(x, z) + 0.15 || (lake.near(x, z) && lake.dist(x, y, z) < 0.12)) return true;
+  if (y < ground.height(x, z) + 0.15 || (masses.near(x, z) && masses.dist(x, y, z) < 0.12)) return true;
   if (cliffDist(x, z) < -1.6) return false;
   const top = cliffs.cap(x, z);
   return top !== null && y < top + 0.15;
@@ -579,7 +610,7 @@ function flight(dt: number, atWall: number): void {
     air.vel.set(0, 0, 0);
     air.yaw = Math.atan2(air.pos.x - aimAt.x, air.pos.z - aimAt.z);
   }
-  const [nx, nz] = outward(aimAt.x, aimAt.z);
+  const old = cliffDist(aimAt.x, aimAt.z) > -99, [nx, nz] = old ? outward(aimAt.x, aimAt.z) : riverOut(aimAt.x, aimAt.z);
   if (seen) spot.copy(eye);
   else {
     // A place in the open to watch from: the nearest way round, not too close.
@@ -602,7 +633,7 @@ function flight(dt: number, atWall: number): void {
   }
   if (!clear(air.pos, spot)) {
     // Over the edge first, then down.
-    const ex = aimAt.x + nx * atWall, ez = aimAt.z + nz * atWall, top = Math.max(cliffs.cap(ex - nx, ez - nz) ?? -1e9, cliffs.cap(ex, ez) ?? -1e9, aimAt.y);
+    const ex = aimAt.x + nx * atWall, ez = aimAt.z + nz * atWall, top = Math.max(stones.cap(ex - nx, ez - nz) ?? -1e9, stones.cap(ex, ez) ?? -1e9, aimAt.y);
     way.set(ex + nx * 3, Math.max(top + 1.5, air.pos.y), ez + nz * 3);
     if (clear(air.pos, way)) spot.copy(way);
     else spot.copy(air.pos).setY(air.pos.y + 3);
@@ -624,6 +655,8 @@ function flight(dt: number, atWall: number): void {
   eye.copy(air.pos);
 }
 const goal = new THREE.Vector3();
+/** How bright the walker's lamp burns, 0..1. */
+let shine = 0;
 const cpu = { ms: 0 };
 function frame(now: number): void {
   const t0 = performance.now();
@@ -675,6 +708,22 @@ function frame(now: number): void {
   shared.uTime.value = now / 1000;
   crust.update(camera.position.x, camera.position.z);
   crust.tick(dt);
+  // Its lamp comes on where daylight does not reach.
+  const day = canyon.light(walker.pos.x, walker.pos.y, walker.pos.z), dark = lampDark ? day < 0.6 : day < 0.4;
+  if (dark !== lampDark) {
+    lampDark = dark;
+    lampWish = null;
+  }
+  const on = !walker.wrecked && (lampWish ?? dark);
+  if (on !== lampOn) {
+    lampOn = on;
+    lampButton.classList.toggle('on', on);
+    lampButton.setAttribute('aria-pressed', String(on));
+  }
+  shine += (Number(on) - shine) * (1 - Math.exp(-dt * (lampWish === null ? 2.2 : 9)));
+  const lamp = goal.set(0, 0.17, 0.56).applyQuaternion(walker.quat).add(walker.pos);
+  shared.uLamp.value.set(lamp.x, lamp.y, lamp.z, shine < 0.01 ? 0 : shine);
+  shared.uLampDir.value.set(0, -0.2, 1).normalize().applyQuaternion(walker.quat);
   if (falls.shake && !pano) {
     const [x, y, z] = falls.sway(now / 1000);
     camera.position.x += x;
@@ -697,7 +746,10 @@ function frame(now: number): void {
   if (Math.hypot(px - lastAt.x, pz - lastAt.y) > 15) arriving = true;
   lastAt.set(px, pz);
   const st = stones.update(px, pz, arriving ? 40 : TOUCH ? 3 : 5);
-  ready = st.done;
+  // The canyon grows a little in every frame, wherever the player is; arriving beside it, faster.
+  const by = canyon.near(px, pz);
+  if (!canyon.built && canyon.build(px, pz, arriving && by ? 60 : TOUCH ? 3 : 5)) occAt.x = 1e9;
+  ready = st.done && (canyon.built || !by || !lock);
   if (ready) arriving = false;
   if (st.changed || crust.changed || Math.hypot(px - occAt.x, pz - occAt.y) > 1.5) renderOcc(px, pz);
   crust.changed = false;
@@ -724,4 +776,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { lake, crust, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { lake, crust, canyon, masses, lampOn: () => lampOn, riverPlan: { rockD }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

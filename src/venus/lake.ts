@@ -1,91 +1,10 @@
 import * as THREE from 'three';
 import { TOUCH } from './device';
-import { ARCH, archDist, lakeR, noise3, type Pillar, pillarDist, PILLARS, rock } from './lakeplan';
+import { ARCH, archDist, lakeR, noise3, type Pillar, pillarDist, PILLARS } from './lakeplan';
+import { skin } from './skin';
 import { len, rng, smooth } from './noise';
 import { cliffMaterial, stoneMaterial } from './shaders';
 import { chip } from './stones';
-
-type Solid = (x: number, y: number, z: number) => number;
-type V3 = [number, number, number];
-
-/**
- * Surface of a solid given by its distance function, as a mesh ("surface nets"): one point in every cell the
- * surface passes, joined across the cells' shared edges. Works for any shape, holes and overhangs included.
- */
-function skin(f: Solid, lo: V3, hi: V3, cell: number, paint: (x: number, y: number, z: number, cap: number) => V3): THREE.BufferGeometry {
-  const [nx, ny, nz] = [0, 1, 2].map((k) => Math.ceil((hi[k] - lo[k]) / cell) + 1);
-  const v = new Float32Array(nx * ny * nz).fill(9), B = 6;
-  const X = (i: number) => lo[0] + i * cell, Y = (j: number) => lo[1] + j * cell, Z = (k: number) => lo[2] + k * cell;
-  // Blocks of cells far from the surface are skipped: one look in the middle tells.
-  const far = B * cell * 1.4 + 0.5;
-  for (let k = 0; k < nz; k += B)
-    for (let j = 0; j < ny; j += B)
-      for (let i = 0; i < nx; i += B) {
-        const m = f(X(i + B / 2), Y(j + B / 2), Z(k + B / 2)), skip = Math.abs(m) > far;
-        for (let c = k; c < Math.min(nz, k + B); c++)
-          for (let b = j; b < Math.min(ny, j + B); b++)
-            for (let a = i; a < Math.min(nx, i + B); a++) v[(c * ny + b) * nx + a] = skip ? m : f(X(a), Y(b), Z(c));
-      }
-  const id = new Int32Array(nx * ny * nz).fill(-1), pos: number[] = [], index: number[] = [];
-  const step = [1, nx, nx * ny];
-  for (let k = 0; k < nz - 1; k++)
-    for (let j = 0; j < ny - 1; j++)
-      for (let i = 0; i < nx - 1; i++) {
-        const o = (k * ny + j) * nx + i;
-        let neg = 0;
-        for (let q = 0; q < 8; q++) if (v[o + (q & 1) + (q & 2 ? nx : 0) + (q & 4 ? nx * ny : 0)] < 0) neg++;
-        if (!neg || neg === 8) continue;
-        let sx = 0, sy = 0, sz = 0, c = 0;
-        for (let a = 0; a < 3; a++)
-          for (let q = 0; q < 8; q++) {
-            if (q & (1 << a)) continue;
-            const p = o + (q & 1) + (q & 2 ? nx : 0) + (q & 4 ? nx * ny : 0), d0 = v[p], d1 = v[p + step[a]];
-            if (d0 < 0 === d1 < 0) continue;
-            const t = d0 / (d0 - d1);
-            sx += (q & 1) + (a === 0 ? t : 0);
-            sy += ((q >> 1) & 1) + (a === 1 ? t : 0);
-            sz += ((q >> 2) & 1) + (a === 2 ? t : 0);
-            c++;
-          }
-        id[o] = pos.length / 3;
-        pos.push(X(i + sx / c), Y(j + sy / c), Z(k + sz / c));
-      }
-  for (let k = 1; k < nz - 1; k++)
-    for (let j = 1; j < ny - 1; j++)
-      for (let i = 1; i < nx - 1; i++) {
-        const o = (k * ny + j) * nx + i;
-        for (let a = 0; a < 3; a++) {
-          if (v[o] < 0 === v[o + step[a]] < 0) continue;
-          const s = step[(a + 1) % 3], t = step[(a + 2) % 3], q = [id[o], id[o - s], id[o - s - t], id[o - t]];
-          if (Math.min(...q) < 0) continue;
-          if (v[o] > 0) q.reverse();
-          index.push(q[0], q[1], q[2], q[0], q[2], q[3]);
-        }
-      }
-  const count = pos.length / 3, info = new Float32Array(count * 3), tint = new Float32Array(count * 3), normal = new Float32Array(count * 3), e = cell * 0.6;
-  for (let p = 0; p < count; p++) {
-    const x = pos[p * 3], y = pos[p * 3 + 1], z = pos[p * 3 + 2];
-    let a = f(x + e, y, z) - f(x - e, y, z), b = f(x, y + e, z) - f(x, y - e, z), c = f(x, y, z + e) - f(x, y, z - e);
-    const l = Math.hypot(a, b, c) || 1;
-    a /= l;
-    b /= l;
-    c /= l;
-    normal.set([a, b, c], p * 3);
-    // How open the place is: hollows see less of the sky.
-    let shut = 0;
-    for (const [r, w] of [[0.25, 0.9], [0.7, 0.55], [1.8, 0.3]]) shut += w * Math.max(0, 1 - f(x + a * r, y + b * r, z + c * r) / (r * 0.8));
-    f(x - a * 0.12, y - b * 0.12, z - c * 0.12);
-    tint.set(paint(x, y, z, rock.cap), p * 3);
-    info.set([y, y, Math.max(0.3, 1.04 - 0.4 * shut)], p * 3);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-  g.setAttribute('aInfo', new THREE.BufferAttribute(info, 3));
-  g.setAttribute('aTint', new THREE.BufferAttribute(tint, 3));
-  g.setIndex(index);
-  return g;
-}
 
 interface Crumb { p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; w: THREE.Vector3; r: number; live: boolean; foot: number }
 const CRUMBS = 72;
@@ -189,17 +108,6 @@ export class Lake {
     if (d >= 0) return null;
     const e = 0.15, gx = this.dist(p.x + e, p.y, p.z) - this.dist(p.x - e, p.y, p.z), gz = this.dist(p.x, p.y, p.z + e) - this.dist(p.x, p.y, p.z - e), l = len(gx, gz) || 1;
     return { deep: -d, nx: gx / l, nz: gz / l };
-  }
-
-  /** Metres of open air from a toward b. */
-  clearLength(a: THREE.Vector3, b: THREE.Vector3, gap: number): number {
-    const l = a.distanceTo(b);
-    for (let s = 0.3; s < l; ) {
-      const t = s / l, d = this.dist(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t) - gap;
-      if (d < 0.02) return s;
-      s += Math.max(0.08, d * 0.7);
-    }
-    return l;
   }
 
   private m = new THREE.Matrix4();

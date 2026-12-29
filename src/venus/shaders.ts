@@ -30,6 +30,9 @@ export const shared = {
   uTime: { value: 0 },
   /** An electric arc: place and strength of its light. */
   uArc: { value: new THREE.Vector4(0, 0, 0, 0) },
+  /** The walker's lamp: place, brightness 0..1; the way it looks. */
+  uLamp: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uLampDir: { value: new THREE.Vector3(0, 0, 1) },
   /** Colour gain: 1 = the light as it is; its inverse = "white lamp" view. */
   uWB: { value: new THREE.Vector3(1, 1, 1) },
   uExposure: { value: 1 },
@@ -76,6 +79,8 @@ uniform vec2 uSunAz;
 uniform vec3 uWB;
 uniform float uExposure;
 uniform vec4 uArc;
+uniform vec4 uLamp;
+uniform vec3 uLampDir;
 uniform highp sampler2D uNoise;
 uniform vec4 uBlob[${BLOBS}];
 uniform sampler2D uZone;
@@ -166,12 +171,20 @@ vec3 lit(vec3 n, vec2 vis) {
   // Light bounced off the ground fills what the sky does not reach.
   return LIGHT * (0.55 * even + 0.75 * s) + LIGHT * vec3(1.0, 0.8, 0.65) * 0.045;
 }
-// Light of an electric arc, white and blue.
+// The walker's lamp: a wide warm beam with a brighter middle, and what the hot dusty gas spreads around it.
+vec3 lampLight(vec3 p, vec3 n) {
+  vec3 d = p - uLamp.xyz;
+  float q = dot(d, d) + 0.05, l = sqrt(q), c = dot(d, uLampDir) / l;
+  float beam = 0.35 * smoothstep(0.35, 0.8, c) + 0.65 * smoothstep(0.78, 0.97, c);
+  return vec3(1.0, 0.80, 0.55) * uLamp.w * (beam * 13.0 / (3.0 + q) + 0.09 / (0.6 + q)) * (0.12 + max(-dot(n, d) / l, 0.0));
+}
+// Light of an electric arc, white and blue; with it, that of the lamp.
 vec3 arc(vec3 p, vec3 n) {
-  if (uArc.w <= 0.0) return vec3(0.0);
+  vec3 lamp = uLamp.w > 0.0 ? lampLight(p, n) : vec3(0.0);
+  if (uArc.w <= 0.0) return lamp;
   vec3 d = uArc.xyz - p;
   float q = dot(d, d);
-  return vec3(0.72, 0.86, 1.0) * uArc.w * (0.1 + max(dot(n, d) / sqrt(q + 1e-5), 0.0)) / (0.03 + q);
+  return lamp + vec3(0.72, 0.86, 1.0) * uArc.w * (0.1 + max(dot(n, d) / sqrt(q + 1e-5), 0.0)) / (0.03 + q);
 }
 vec4 finish(vec3 c) {
   c *= uWB * uExposure;
@@ -370,7 +383,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
         }
         alb *= 1.0 - 0.18 * zone.y;
         // The dried-up lake: rings of old shorelines, then a pale crust split into plates.
-        float lake = zone.w, plain = 1.0, gap = 1.0;
+        float lake = zone.w, plain = 1.0, gap = 1.0, over = 0.0;
         if (lake > 0.004) {
           vec3 n1 = fbm(p * 0.21, fp * 0.21, 4, 0.55), n2 = fbm(p * 1.7 + 60.0, fp * 1.7, 4, 0.6);
           float ring = lake * 7.5 + 0.9 * (n1.x - 0.5) + 0.22 * (n2.x - 0.5);
@@ -403,6 +416,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
             float rim = exp(-max(P.edge - wide, 0.0) / 0.045);
             vec2 tilt = (vec2(P.rnd.x, fract(P.rnd.y * 17.3)) - 0.5) * 0.42;
             vec3 top = crustColor(p, P.rnd, rim * seen, fp);
+            over = 0.24 * (1.0 - body) * on; // (this is their top: they do not shade it)
             sl *= 1.0 - 0.55 * on;
             sl += mix(slB * on, tilt * seen + P.to * (0.42 * rim * (0.4 + P.rnd.x) + 0.10) * seen, shown);
             // (Under the bodies little light comes in.)
@@ -437,7 +451,7 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           alb = mix(alb, SLAB * (0.6 + 0.5 * n1.x), s * 0.6);
         }
         vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
-        vec2 vis = skyView(vP + vec3(0.0, 0.006 * cov, 0.0)) * ao * blobs(vP, vec3(0.0, 1.0, 0.0)) * (1.0 - zone.z);
+        vec2 vis = skyView(vP + vec3(0.0, 0.006 * cov + over, 0.0)) * ao * blobs(vP, vec3(0.0, 1.0, 0.0)) * (1.0 - zone.z);
         gl_FragColor = finish(haze(alb * (lit(n, vis) + arc(vP, n)), toP));
       }`,
   });
@@ -512,6 +526,11 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
             alb = mix(alb, vec3(0.52, 0.50, 0.47), 0.6 * cut * smoothstep(0.05, 0.5, worn));
           }
           vec3 c = alb * (lit(n, vis) + arc(vP, n)) + refl * (m + 0.25 * fr) * vis.x * (0.5 + 0.8 * d1) * (vI.z > 1.5 ? vec3(1.0) : vC * 1.6);
+          // The two large eyes are the lamp's windows: they glow while it burns.
+          if (uLamp.w > 0.0) {
+            vec3 e = vP - uLamp.xyz; float along = dot(e, uLampDir);
+            c += vec3(1.0, 0.82, 0.58) * uLamp.w * 1.6 * (1.0 - smoothstep(0.10, 0.125, length(e - uLampDir * along))) * smoothstep(-0.12, -0.02, along) * smoothstep(-0.1, 0.3, dot(n, uLampDir));
+          }
           gl_FragColor = finish(haze(c, toP));
           return;
         }
@@ -661,7 +680,9 @@ export const cliffMaterial = (petra = false): THREE.ShaderMaterial =>
         #ifdef PETRA
           alb = mix(alb, mix(ROSE, CREAM, 0.45) * 0.55 * (0.7 + 0.6 * tex.y), clamp(dust * 0.75, 0.0, 0.8));
         #else
-        alb = mix(alb, soilColor(vP.xz, fp) * 1.25, clamp(dust, 0.0, 0.88));
+        // (The top of the canyon's rock goes over into the soil behind it.)
+        float roof = smoothstep(12.0, 19.0, vI.x) * smoothstep(0.55, 0.85, N.y);
+        alb = mix(alb, soilColor(vP.xz, fp) * mix(1.25, 0.95 + 0.5 * tex.y * tex.y, roof), clamp(max(dust, roof * 0.97), 0.0, mix(0.88, 0.97, roof)));
         #endif
 
         vec2 vis = vI.x < 1.2 ? mix(skyView(vP + N * 0.05), vec2(1.0), smoothstep(0.7, 1.2, vI.x)) : vec2(1.0); // (stones lie at the foot only)

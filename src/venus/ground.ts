@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { len, noise2, smooth } from './noise';
 import { shade } from './cliffplan';
 import { LAKE, lakeR, lakeShade } from './lakeplan';
+import { carve, CAVE_END, CAVES, farRiver, riverShade } from './riverplan';
 import { horizon, zone, type Zone } from './places';
 
 /**
@@ -52,6 +53,12 @@ export class Ground {
       level = Math.min(level, octaves(x, z, BIG, 11) + horizon(x, z));
     }
     level -= 1.5;
+    // Where a passage of the canyon comes out on the plain, its floor meets the ground.
+    CAVES.forEach((c, k) => {
+      const [x, z] = c.line[c.line.length - 1];
+      CAVE_END[k] = k === 1 ? octaves(x, z, BIG, 11) + zone(x, z).h - 0.3 : null;
+    });
+    const farther = farRiver((-FAR_N / 2) * FAR_CELL, (-FAR_N / 2) * FAR_CELL, FAR_CELL, FAR_N);
     const fill = (d: Float32Array, n: number, cell: number, fine: boolean) => {
       for (let j = 0, k = 0; j < n; j++)
         for (let i = 0; i < n; i++, k += 2) {
@@ -66,11 +73,13 @@ export class Ground {
             const k1 = smooth(0, 1, (0.5 * q + 0.5 * step) / 7.4), bed = level + o.h + 0.1 * (noise2(x / 9, z / 9, 841) - 0.5) + 0.03 * (noise2(x / 1.7, z / 1.7, 842) - 0.5);
             d[k] += (bed - d[k]) * k1;
           }
+          d[k] = fine ? carve(x, z, d[k], level) : farther(k >> 1, d[k], level);
           d[k + 1] = bedrock(x, z, o);
           if (fine && !(i & 1) && !(j & 1)) zones.set([o.dune * 255, o.talus * 255, Math.max(shade(x, z), lakeR(x, z) < 1.8 ? lakeShade(x, z) : 0) * 255, o.lake * 255], ((j >> 1) * (n >> 1) + (i >> 1)) * 4);
         }
     };
     fill(this.near, NEAR_N, NEAR_CELL, true);
+    for (let j = 0, k = 2; j < NEAR_N / 2; j++) for (let i = 0; i < NEAR_N / 2; i++, k += 4) zones[k] = Math.max(zones[k], riverShade(i - NEAR_N / 4, j - NEAR_N / 4) * 255);
     const far = new Float32Array(FAR_N * FAR_N * 2);
     fill(far, FAR_N, FAR_CELL, false);
     const tex = (d: Float32Array, n: number) => {
