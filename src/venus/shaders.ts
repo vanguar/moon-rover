@@ -515,7 +515,8 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
           // The two large eyes are the lamp's windows: they glow while it burns.
           if (uLamp.w > 0.0) {
             vec3 e = vP - uLamp.xyz; float along = dot(e, uLampDir);
-            c += vec3(1.0, 0.82, 0.58) * uLamp.w * 1.6 * (1.0 - smoothstep(0.10, 0.125, length(e - uLampDir * along))) * smoothstep(-0.12, -0.02, along) * smoothstep(-0.1, 0.3, dot(n, uLampDir));
+            float aside = abs(dot(e, normalize(vec3(uLampDir.z, 0.0, -uLampDir.x)))) - 0.075, high = length(e - uLampDir * along); high = sqrt(max(high * high - (aside + 0.075) * (aside + 0.075), 0.0));
+            c += vec3(1.0, 0.82, 0.58) * uLamp.w * 1.6 * (1.0 - smoothstep(0.042, 0.052, length(vec2(aside, high)))) * smoothstep(-0.12, -0.02, along) * smoothstep(-0.1, 0.3, dot(n, uLampDir));
           }
           gl_FragColor = finish(haze(c, toP));
           return;
@@ -561,12 +562,100 @@ export const stoneMaterial = (fadeR = 0): THREE.ShaderMaterial =>
     side: THREE.DoubleSide,
   });
 
+/**
+ * Shapes the eye may find in the stains of a wall: soft blots, four in one picture. Never drawn as such, they only
+ * make the stains and hollows that are there anyway a little more frequent (cliffMaterial).
+ */
+function blots(): THREE.DataTexture {
+  const n = 128, d = new Uint8Array(4 * n * n);
+  type S = [number, number, number, number, number]; // capsule: from, to, radius
+  const shapes: S[][] = [
+    // a heavy beast
+    [[-0.42, 0.02, 0.3, 0.1, 0.23], [0.26, 0.24, 0.3, 0.2, 0.2], [0.58, 0.02, 0.66, -0.08, 0.12], [0.62, 0.12, 0.78, 0.28, 0.035], [-0.46, -0.1, -0.5, -0.62, 0.065], [-0.3, -0.1, -0.26, -0.6, 0.06], [0.2, -0.05, 0.16, -0.62, 0.065], [0.34, -0.05, 0.42, -0.58, 0.06], [-0.62, 0.1, -0.76, -0.22, 0.03]],
+    // someone standing, arms up, someone smaller beside
+    [[-0.18, -0.05, -0.2, 0.3, 0.11], [-0.2, 0.52, -0.2, 0.54, 0.1], [-0.18, -0.1, -0.3, -0.72, 0.06], [-0.14, -0.1, -0.02, -0.7, 0.06], [-0.24, 0.28, -0.52, 0.56, 0.045], [-0.14, 0.28, 0.12, 0.6, 0.045], [0.44, -0.3, 0.44, 0.0, 0.085], [0.45, 0.17, 0.45, 0.18, 0.08], [0.42, -0.32, 0.36, -0.72, 0.05], [0.47, -0.32, 0.55, -0.72, 0.05]],
+    // a file of long-legged animals
+    [[-0.72, 0.1, -0.44, 0.16, 0.1], [-0.4, 0.2, -0.3, 0.46, 0.04], [-0.7, 0.05, -0.8, -0.4, 0.03], [-0.48, 0.08, -0.42, -0.4, 0.03], [-0.12, 0.02, 0.2, 0.1, 0.12], [0.22, 0.14, 0.34, 0.46, 0.045], [0.34, 0.46, 0.22, 0.72, 0.025], [0.35, 0.46, 0.5, 0.7, 0.025], [-0.1, -0.04, -0.18, -0.6, 0.035], [0.16, 0.0, 0.26, -0.6, 0.035], [0.58, 0.06, 0.78, 0.1, 0.08], [0.6, 0.02, 0.56, -0.34, 0.028], [0.78, 0.04, 0.84, -0.34, 0.028]],
+    // many legs
+    [[-0.05, 0.1, 0.08, 0.12, 0.2], ...[-1, 1].flatMap((s): S[] => [[0.1 * s, 0.14, 0.42 * s, 0.5, 0.032], [0.42 * s, 0.5, 0.62 * s, -0.3, 0.028], [0.12 * s, 0.1, 0.5 * s, 0.32, 0.032], [0.5 * s, 0.32, 0.84 * s, -0.42, 0.028], [0.1 * s, 0.05, 0.3 * s, 0.2, 0.03], [0.3 * s, 0.2, 0.36 * s, -0.48, 0.026]])],
+  ];
+  shapes.forEach((list, k) => {
+    for (let j = 0; j < n; j++)
+      for (let i = 0; i < n; i++) {
+        const x = (i / n) * 2 - 1, y = (j / n) * 2 - 1;
+        let v = 9;
+        for (const [ax, ay, bx, by, r] of list) {
+          const dx = bx - ax, dy = by - ay, t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)));
+          v = Math.min(v, Math.hypot(x - ax - dx * t, y - ay - dy * t) - r);
+        }
+        d[(j + (k >> 1) * n) * 2 * n + i + (k & 1) * n] = 255 * Math.min(1, Math.max(0, 0.5 - (v - 0.025) / 0.14));
+      }
+  });
+  const t = new THREE.DataTexture(d, 2 * n, 2 * n, THREE.RedFormat);
+  t.minFilter = t.magFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+export const FIGURES = {
+  uFig: { value: blots() },
+  uFigAt: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, -1e4, 0, 1)) },
+  uFigX: { value: Array.from({ length: 4 }, () => new THREE.Vector3(1, 0, 0)) },
+};
+
+/** Dripstone, or (crystal) blades of gypsum. Instanced. */
+export const formationMaterial = (crystal: boolean): THREE.ShaderMaterial =>
+  new THREE.ShaderMaterial({
+    defines: crystal ? { CRYSTAL: 1 } : {},
+    uniforms: { ...shared },
+    vertexShader: /* glsl */ `
+      varying vec3 vP; varying vec3 vN; varying vec3 vL; varying float vR;
+      void main() {
+        vec3 a = instanceMatrix[0].xyz, b = instanceMatrix[1].xyz, c = instanceMatrix[2].xyz;
+        vL = position * vec3(length(a), length(b), length(c));
+        vR = fract(instanceMatrix[3].x * 7.31 + instanceMatrix[3].z * 3.77 + instanceMatrix[3].y * 1.9);
+        vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+        vP = w.xyz;
+        vN = normalize(mat3(instanceMatrix) * (normal / vec3(dot(a, a), dot(b, b), dot(c, c))));
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      ${COMMON}
+      varying vec3 vP; varying vec3 vN; varying vec3 vL; varying float vR;
+      void main() {
+        vec3 toP = vP - cameraPosition, v = normalize(toP), n = normalize(vN);
+        if (dot(n, v) > 0.0) n = -n;
+        float fp = length(fwidth(vP)) * 0.6, day = 1.0 - texture2D(uZone, vP.xz / 512.0 + 0.5).b;
+        vec3 fromLamp = normalize(vP - uLamp.xyz), r = reflect(v, n);
+        float back = max(dot(r, -fromLamp), 0.0), near = uLamp.w * smoothstep(0.3, 0.9, dot(fromLamp, uLampDir)) / (1.0 + 0.09 * dot(vP - uLamp.xyz, vP - uLamp.xyz));
+        #ifdef CRYSTAL
+          // Clear gypsum: veils and cleavage inside, faces that catch the lamp one by one.
+          float veil = fbm(vec2(vL.y * 9.0, dot(vL.xz, vec2(40.0, 23.0))) + vR * 40.0, fp * 20.0, 3, 0.6).x;
+          float deep = pow(1.0 - abs(dot(n, v)), 2.0);
+          vec3 alb = mix(vec3(0.21, 0.185, 0.15), vec3(0.46, 0.43, 0.38), smoothstep(0.35, 0.7, veil)) * (0.75 + 0.4 * vR);
+          alb = mix(alb, vec3(0.30, 0.20, 0.11), 0.5 * smoothstep(0.05, 0.0, vL.y)); // (stained at the root)
+          vec3 c = alb * (lit(n, vec2(day)) + arc(vP, n) + 0.55 * arc(vP, -n));
+          c += (sky(vec3(r.x, abs(r.y), r.z)) * day * 0.5 + vec3(1.0, 0.82, 0.58) * near * (1.3 * pow(back, 40.0) + 0.10 * pow(back, 4.0))) * (0.12 + 0.88 * deep + 0.35 * pow(back, 40.0));
+        #else
+          // Calcite laid down film by film: rings of growth, rusty runs, a dull sheen.
+          vec2 q = vec2(vP.x * 0.8 + vP.z * 0.6, vP.y) + vR * 30.0;
+          q += 0.16 * (vec2(nd(q * 2.7).x, nd(q * 2.7 + 19.0).x) - 0.5) + 0.05 * (vec2(nd(q * 8.0 + 3.0).x, nd(q * 8.0 + 29.0).x) - 0.5);
+          float ring = fbm(vec2(q.y * 11.0, q.x * 1.6), fp * 11.0, 3, 0.6).x, run = fbm(q * vec2(4.1, 0.55), fp * 2.0, 3, 0.6).x, grain = fbm(q * 23.0, fp * 23.0, 3, 0.7).x;
+          vec3 alb = mix(vec3(0.225, 0.165, 0.112), vec3(0.345, 0.295, 0.222), smoothstep(0.3, 0.65, 0.55 * run + 0.45 * vR)) * (0.72 + 0.4 * ring) * (0.78 + 0.44 * grain);
+          alb = mix(alb, vec3(0.19, 0.10, 0.055), 0.45 * smoothstep(0.58, 0.75, run));
+          n = normalize(n + vec3(0.0, 0.22 * (ring - 0.5), 0.0) + 0.16 * (grain - 0.5));
+          vec3 c = alb * (lit(n, vec2(day)) + arc(vP, n) + 0.16 * arc(vP, -n)) + vec3(1.0, 0.82, 0.58) * near * 0.09 * pow(back, 14.0);
+        #endif
+        gl_FragColor = finish(haze(c, toP));
+      }`,
+    side: THREE.DoubleSide,
+  });
+
 /** The face of the cliff: thin-bedded lava, cracked, varnished, dust on its ledges. aInfo = height above the foot, height in the beds, openness. */
 /** petra: the arch and the pillars of the lake instead; aTint = hard cap 0..1, iron 0..1, a random number of the rock. */
-export const cliffMaterial = (petra = false): THREE.ShaderMaterial =>
+export const cliffMaterial = (petra = false, figures = false): THREE.ShaderMaterial =>
   new THREE.ShaderMaterial({
-    defines: petra ? { PETRA: 1 } : {},
-    uniforms: { ...shared },
+    defines: { ...(petra ? { PETRA: 1 } : {}), ...(figures ? { FIGURES: 1 } : {}) },
+    uniforms: { ...shared, ...(figures ? FIGURES : {}) },
     vertexShader: /* glsl */ `
       attribute vec3 aInfo; attribute vec3 aTint;
       varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC;
@@ -580,6 +669,24 @@ export const cliffMaterial = (petra = false): THREE.ShaderMaterial =>
       ${MATTER}
       ${PETRA}
       #define OCT ${TOUCH ? 3 : 4}
+      #ifdef FIGURES
+        uniform sampler2D uFig; uniform vec4 uFigAt[4]; uniform vec3 uFigX[4];
+        // A shallow hollow in the wall: its depth 0..1 and slope along the wall and up (blots).
+        vec3 omen(vec3 p, float dist) {
+          for (int i = 0; i < 4; i++) {
+            vec3 d = p - uFigAt[i].xyz;
+            vec2 q = vec2(dot(d, uFigX[i]), d.y) / uFigAt[i].w;
+            if (max(abs(q.x), abs(q.y)) > 0.98 || dot(d, d) > 3.0 * uFigAt[i].w * uFigAt[i].w) continue;
+            q += 0.16 * (vec2(nd(q * 2.6 + 7.0).x, nd(q * 2.6 + 31.0).x) - 0.5) + 0.05 * (vec2(nd(q * 9.0).x, nd(q * 9.0 + 13.0).x) - 0.5);
+            vec2 o = vec2(float(i & 1), float(i >> 1));
+            #define FIG(e) texture2D(uFig, (clamp(q + e, -0.98, 0.98) * 0.5 + 0.5 + o) * 0.5).r
+            float v = FIG(vec2(0.0)), e = 0.03, u = FIG(vec2(e, 0.0)) - FIG(vec2(-e, 0.0)), t = FIG(vec2(0.0, e)) - FIG(vec2(0.0, -e));
+            // (Weathered through in places; from close by the grain of the rock outweighs it.)
+            return vec3(v, (uFigX[i].x + uFigX[i].z) * u, t) * mix(0.20, 1.0, smoothstep(4.0, 11.0, dist)) * mix(0.25, 1.0, smoothstep(0.25, 0.45, nd(q * 3.1 + 50.0).x));
+          }
+          return vec3(0.0);
+        }
+      #endif
       varying vec3 vP; varying vec3 vN; varying vec3 vI; varying vec3 vC;
       vec3 grad; vec2 tex; // slope of the fine relief (m/m) and its two levels of height
       void side(vec2 p, vec3 u, vec3 v, float w, float fp) {
@@ -628,6 +735,14 @@ export const cliffMaterial = (petra = false): THREE.ShaderMaterial =>
         #ifdef PETRA
           crack *= 0.35; // (soft rock: worn over)
         #endif
+        vec2 far2 = q;
+        float upright = 1.0;
+        #ifdef FIGURES
+          far2 = vec2(vP.x * 0.8 + vP.z * 0.6, vP.y + 0.35 * (vP.x * 0.6 - vP.z * 0.8)); // (vaults and corners: large stains without a seam)
+          upright = 1.0 - smoothstep(0.35, 0.8, abs(N.y));
+          vec3 sign1 = omen(vP, length(toP));
+          grad.y += 2.2 * sign1.z * steep; tex.x -= 0.16 * sign1.x * steep;
+        #endif
 
         vec3 n = normalize(N - (grad - N * dot(N, grad)));
 
@@ -651,16 +766,19 @@ export const cliffMaterial = (petra = false): THREE.ShaderMaterial =>
         vec3 alb = SLAB * vC * tone * 1.12;
         #endif
         // Varnish of long exposure, running down from the ledges; paler scars where rock has come away.
-        float old = fbm(q * vec2(0.55, 0.21) + 17.0, fp * 0.5, 3, 0.6).x, scar = fbm(q * vec2(0.42, 0.5) + 91.0, fp * 0.5, 3, 0.55).x;
+        float old = fbm(far2 * vec2(0.55, 0.21) + 17.0, fp * 0.5, 3, 0.6).x, scar = fbm(far2 * vec2(0.42, 0.5) + 91.0, fp * 0.5, 3, 0.55).x;
         #ifdef PETRA
           old *= 0.35 + 0.4 * cap;
         #endif
-        alb *= mix(vec3(1.0), vec3(0.60, 0.54, 0.50), 0.8 * smoothstep(0.42, 0.62, old));
+        alb *= mix(vec3(1.0), vec3(0.60, 0.54, 0.50), 0.8 * upright * smoothstep(0.42, 0.62, old));
         #ifdef PETRA
           scar = 0.0;
         #endif
-        alb *= 1.0 + 0.42 * smoothstep(0.585, 0.615, scar) * (1.0 - smoothstep(0.5, 0.6, old));
+        alb *= 1.0 + 0.42 * upright * smoothstep(0.575, 0.625, scar) * (1.0 - smoothstep(0.5, 0.6, old));
         alb *= 1.0 - 0.7 * crack;
+        #ifdef FIGURES
+          alb *= 1.0 - 0.47 * sign1.x * steep; // (less light gets into it; no paint)
+        #endif
         // Dust lies on every ledge and against the foot.
         float dust = smoothstep(0.42, 0.72, n.y + 0.30 * (tex.x - 0.5)) + (1.0 - smoothstep(0.02, 0.35, vI.x - 0.5 * (tex.x - 0.4))) * 0.8;
         #ifdef PETRA
