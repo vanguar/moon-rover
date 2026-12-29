@@ -103,6 +103,27 @@ stones.cap = (x, z) => cliffs.cap(x, z) ?? canyon.cap(x, z);
 const masses = {
   near: (x: number, z: number) => lake.near(x, z) || canyon.near(x, z),
   dist: (x: number, y: number, z: number) => Math.min(lake.near(x, z) ? lake.dist(x, y, z) : 99, canyon.near(x, z) ? canyon.dist(x, y, z) : 99),
+  /** How far the rock stands, in the direction (dx, dz), above what the walker can climb from the foot height y: over 0 = a wall there. */
+  wall(x: number, y: number, z: number, dx: number, dz: number, far = 2.4): number {
+    let most = -9;
+    for (let r = 0.4; r <= far; r += 0.2) most = Math.max(most, -this.dist(x + dx * r, y + 0.45 + 0.8 * r, z + dz * r));
+    return most;
+  },
+  /** Metres to the nearest wall round a point of the ground, 9 where there is none; a slope of rock it can climb is no wall. */
+  room(x: number, y: number, z: number): number {
+    if (!this.near(x, z)) return 9;
+    const d1 = this.dist(x, y + 1, z), d0 = this.dist(x, y + 0.6, z);
+    if (d1 > 3.4) return 9;
+    if (d0 < 0.2) return 0;
+    let least = 9;
+    // (No nearer than the rock is at all.)
+    const from = 0.4 + 0.2 * Math.max(0, Math.floor((0.6 * d1 - 0.4) / 0.2));
+    for (let a = 0; a < 16; a++) {
+      const c = Math.cos(a * 0.3927), s = Math.sin(a * 0.3927);
+      for (let r = from; r < Math.min(least, 2.5); r += 0.2) if (this.dist(x + c * r, y + 0.45 + 0.8 * r, z + s * r) < 0) least = r;
+    }
+    return least;
+  },
   /** Metres of open air from a toward b. */
   clearLength(a: THREE.Vector3, b: THREE.Vector3, gap: number): number {
     const l = a.distanceTo(b);
@@ -387,7 +408,24 @@ alignButton.addEventListener('click', () => {
   alignButton.blur();
 });
 // The autopilot: to wherever the arrow points; any hand on the controls takes over.
-const autopilot = new Autopilot({ height: (x, z) => ground.height(x, z), room: (x, y, z) => (masses.near(x, z) ? Math.min(masses.dist(x, y + 0.38, z), masses.dist(x, y + 1, z)) : 9) });
+const autopilot = new Autopilot({
+  // (Low rock is stood upon.)
+  height: (x, z) => {
+    const h = ground.height(x, z), rim = canyon.cap(x, z);
+    return rim !== null && rim > h && rim < h + 1.2 ? rim : h;
+  },
+  room: (x, y, z) => masses.room(x, y, z),
+  roof: (x, z) => {
+    const h = ground.height(x, z), rim = canyon.cap(x, z);
+    return rim !== null && rim > h + 1.2 ? rim : rockD(x, z) > 0 ? Math.max(h, rim ?? h) : null;
+  },
+  open: (x, y, z, X, Y, Z) => {
+    if (!masses.near(x, z) && !masses.near(X, Z)) return true;
+    for (const t of [0.25, 0.5, 0.75]) if (masses.dist(x + (X - x) * t, y + (Y - y) * t + 0.7, z + (Z - z) * t) < 0.15) return false;
+    return true;
+  },
+  built: () => canyon.built,
+});
 const autoButton = document.getElementById('auto') as HTMLButtonElement;
 autoButton.title = T('autoButton');
 autoButton.setAttribute('aria-label', T('autoButton'));
@@ -404,7 +442,10 @@ autoButton.addEventListener('click', () => {
   autoButton.blur();
   if (free || pano || walker.wrecked) return;
   if (autopilot.on) setAuto(false, 'apOff');
-  else if (leadTo) setAuto(true, 'apOn');
+  else if (leadTo) {
+    aimed = leadTo;
+    setAuto(true, 'apOn');
+  }
   else setAuto(false, 'apNoTarget');
 });
 // Lying after a fall: what is going on, how long yet, and a way not to wait.
@@ -533,7 +574,10 @@ function keepPace(dt: number): void {
 }
 /** The large arrow ahead: where it points now, and whether there is anywhere to go. */
 const navArrow = document.getElementById('navarrow')!, navFar = navArrow.querySelector('span')!;
-let leadTo: { x: number; z: number; r: number } | null = null;
+interface Aim { x: number; z: number; r: number; into?: number }
+let leadTo: Aim | null = null;
+/** Where the autopilot was sent: seen from afar counts as seen, but it still goes all the way (under the arch, into the cave). */
+let aimed: Aim | null = null;
 /** Angle to a place as seen by the camera: 0 ahead, to the right positive. */
 function bearing(dx: number, dz: number): number {
   const v = camera.getWorldDirection(goal);
@@ -566,6 +610,7 @@ function guide(dt: number): void {
       best = q;
     }
   }
+  if (autopilot.on) best = PLACES.find((q) => q === aimed) ?? best;
   const el = document.getElementById('goal');
   if (!el) return;
   const to = tale().target;
@@ -614,7 +659,7 @@ function avoid(): void {
   if (rocks.near(px, pz)) {
     const low = walker.pos.y - 0.42, near = (x: number, z: number) => Math.min(rocks.dist(x, low, z), rocks.dist(x, walker.pos.y + 0.2, z)), gap = near(px, pz) - 1.35;
     if (gap < 0.8) {
-      const nx = near(px + 0.2, pz) - near(px - 0.2, pz), nz = near(px, pz + 0.2) - near(px, pz - 0.2), l = Math.hypot(nx, nz) || 1, steep = THREE.MathUtils.smoothstep(l, 0.08, 0.2); // (rock underfoot is no wall)
+      const nx = near(px + 0.2, pz) - near(px - 0.2, pz), nz = near(px, pz + 0.2) - near(px, pz - 0.2), l = Math.hypot(nx, nz) || 1, steep = THREE.MathUtils.smoothstep(l, 0.08, 0.2) * THREE.MathUtils.smoothstep(masses.wall(px, walker.pos.y - 0.75, pz, -nx / l, -nz / l), -0.05, 0.1); // (rock underfoot is no wall, nor is a slope it can climb)
       const k = steep * (Math.max(0, -(vx * nx + vz * nz) / l) * (1 - THREE.MathUtils.smoothstep(gap, 0.05, 0.6)) + 0.3 * THREE.MathUtils.smoothstep(-gap, 0, 0.5));
       if (k > 0) {
         vx += (k * nx) / l;
@@ -773,6 +818,8 @@ function frame(now: number): void {
   const dh = Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), pace1 = (run || keys.has('ShiftLeft') ? 1.3 : 0.75) * (turbo ? 2 : 1);
   // (Hull frame: +x is the walker's left.)
   walker.cmd = free || pano || pay.open || !tale().alive || walker.falling ? { fwd: 0, side: 0, turn: 0 } : { fwd: f * pace1, side: -dh * 0.5, turn: -s * 0.55 };
+  // (The autopilot's map, a little in every frame, once the rock is built.)
+  if (begun && !pano && !arriving && canyon.built) autopilot.prepare(1.5);
   if (autopilot.on) {
     if (free || pano || walker.wrecked) setAuto(false, 'apOff');
     else if (Math.abs(f) + Math.abs(s) + Math.abs(dh) > 0.15) setAuto(false, 'apManual');
@@ -907,4 +954,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, voice, autopilot, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { places: PLACES, avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, voice, autopilot, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

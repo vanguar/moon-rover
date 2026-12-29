@@ -10,6 +10,7 @@ import { relief } from './relief';
  * view of the Venera 13 panorama does not change. (No small impact craters: that air stops
  * everything that would dig a crater under a kilometre or so.)
  */
+/** r: near enough to have seen it; into: the autopilot goes on until this close (right under the arch, into the cave). */
 export const PLACES = [
   { id: 'hill', x: 40, z: 88, r: 26 },
   { id: 'dunes', x: -80, z: 50, r: 30 },
@@ -17,13 +18,13 @@ export const PLACES = [
   { id: 'channel', x: 8, z: -62, r: 14 },
   { id: 'pits', x: 94, z: 8, r: 14 },
   { id: 'cliffs', x: -35, z: 103, r: 15 },
-  { id: 'arch', x: ARCH.x, z: ARCH.z, r: 13 },
-  { id: 'lake', x: LAKE.x, z: LAKE.z, r: 27 },
+  { id: 'arch', x: ARCH.x, z: ARCH.z, r: 13, into: 1.6 },
+  { id: 'lake', x: LAKE.x, z: LAKE.z, r: 27, into: 5 },
   { id: 'river', x: 6, z: -137, r: 14 },
-  { id: 'cave', x: -80, z: -141, r: 9 },
-  { id: 'cave2', x: -41, z: -93, r: 9 },
-  { id: 'drip', x: -54, z: -181, r: 8 },
-  { id: 'maze', x: -139, z: -130, r: 9 },
+  { id: 'cave', x: -80, z: -141, r: 9, into: 1.6 },
+  { id: 'cave2', x: -41, z: -93, r: 9, into: 1.6 },
+  { id: 'drip', x: -54, z: -181, r: 8, into: 1.6 },
+  { id: 'maze', x: -139, z: -130, r: 9, into: 1.6 },
 ] as const;
 const [HILL, DUNES, BLOCKS] = PLACES;
 /** Collapse pits over a lava tube: centre, radius, depth. */

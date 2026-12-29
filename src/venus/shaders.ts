@@ -540,9 +540,9 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
           if (on > 0.0) {
             // Curled plates (crust.ts): near the camera they are bodies, and here is only the floor under them; farther off
             // they are drawn: tilted, dished, with a lit rim and a gap in shadow.
-            Plate P = plateAt(p + 0.03 * (vec2(nd(p * 6.0).x, nd(p * 6.0 + 47.0).x) - 0.5));
+            Plate P = plateAt(p + 0.13 * (vec2(nd(p * 3.1).x, nd(p * 3.1 + 47.0).x) - 0.5) + 0.045 * (vec2(nd(p * 11.0).x, nd(p * 11.0 + 47.0).x) - 0.5));
             float body = 1.0 - smoothstep(${(0.74 * CRUST_REACH).toFixed(1)}, ${(0.9 * CRUST_REACH).toFixed(1)}, dist), f2 = fp * 1.2;
-            float there = step(crustGone(lake), P.rnd.y) * P.whole * on, wide = 0.018 + 0.022 * P.rnd.x;
+            float there = step(crustGone(lake), P.rnd.y) * P.whole * on, wide = 0.005 + 0.006 * P.rnd.x;
             float cut = (1.0 - smoothstep(wide, wide * 1.4 + f2, P.edge)) * min(1.0, wide * 2.2 / (f2 + 1e-4));
             float shown = there * (1.0 - body), seen = 1.0 - smoothstep(0.03, 0.14, fp);
             // The floor: finer flakes of the layer below, darker, dusty.
@@ -554,11 +554,11 @@ export const groundMaterial = (): THREE.ShaderMaterial =>
             vec3 below = c * (0.62 + 0.30 * (B.w - 0.5) * fineB) * (1.0 - 0.55 * cB);
             vec2 slB = (B.yz * 0.35 * exp(-dB / 0.015) + (vec2(B.w, fract(B.w * 7.7)) - 0.5) * 0.35) * fineB;
             float rim = exp(-max(P.edge - wide, 0.0) / 0.045);
-            vec2 tilt = (vec2(P.rnd.x, fract(P.rnd.y * 17.3)) - 0.5) * 0.42;
+            vec2 tilt = (vec2(P.rnd.x, fract(P.rnd.y * 17.3)) - 0.5) * 0.10;
             vec3 top = crustColor(p, P.rnd, rim * seen, fp);
             over = 0.24 * (1.0 - body) * on; // (this is their top: they do not shade it)
             sl *= 1.0 - 0.55 * on;
-            sl += mix(slB * on, tilt * seen + P.to * (0.42 * rim * (0.4 + P.rnd.x) + 0.10) * seen, shown);
+            sl += mix(slB * on, tilt * seen + P.to * (0.14 * rim * (0.4 + P.rnd.x) + 0.03) * seen, shown);
             // (Under the bodies little light comes in.)
             c = mix(c, mix(below, top, shown), on);
             gap = (1.0 - 0.78 * cut * shown) * (1.0 - 0.40 * there * body * smoothstep(0.0, 0.10, P.edge)) * mix(1.0, 0.86, on * (1.0 - shown));

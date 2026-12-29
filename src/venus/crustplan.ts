@@ -37,17 +37,17 @@ Plate plateAt(vec2 p) {
   return Plate(e * ${SIZE.toFixed(2)}, to, h22(id + ivec2(1013, 331)), a * ${SIZE.toFixed(2)}, 1.0 - step(0.5, texelFetch(uCrushed, id & ivec2(255, 127), 0).r));
 }
 // Share of the plates that are gone: some everywhere, most of them toward the shore.
-float crustGone(float lake) { return 0.07 + 0.9 * (1.0 - smoothstep(0.62, 0.82, lake)); }
+float crustGone(float lake) { return 0.012 + 0.95 * (1.0 - smoothstep(0.62, 0.82, lake)); }
 // The silt itself: its stains, salt and rust, in and out of the plates' middles; from the middle (0) to the rim (1).
 vec3 crustColor(vec2 p, vec2 rnd, float rim, float fp) {
   vec3 n1 = fbm(p * 0.21, fp * 0.21, 4, 0.55), n2 = fbm(p * 1.7 + 60.0, fp * 1.7, 4, 0.6), f = fbm(p * 26.0 + rnd * 40.0, fp * 26.0, 4, 0.65);
   vec3 c = mix(mix(ROSE, CREAM, 0.62) * 0.74, CREAM * 1.12, smoothstep(0.40, 0.62, n1.x + 0.25 * (n2.x - 0.5)));
   c = mix(c, mix(BRICK, ROSE, 0.55), 0.55 * smoothstep(0.52, 0.72, nd(p * 0.13 + 77.0).x));
-  c *= (0.80 + 0.40 * n2.x) * (0.70 + 0.60 * f.x) * (0.75 + 0.48 * rnd.x);
+  c *= (0.80 + 0.40 * n2.x) * (0.70 + 0.60 * f.x) * (0.88 + 0.24 * rnd.x);
   c = mix(c, c * vec3(1.07, 0.92, 0.80), 0.8 * smoothstep(0.55, 0.95, fract(rnd.y * 13.7)));
   float spot = nd(p * 5.0 + rnd * 90.0).x + 0.35 * (f.x - 0.5);
   c = mix(c, OCHRE * 0.95, 0.55 * smoothstep(0.55, 0.75, spot) * step(0.55, rnd.y) * (1.0 - rim));
   c = mix(c, CREAM * 1.5, 0.5 * smoothstep(0.62, 0.78, nd(p * 7.0 + rnd * 50.0 + 9.0).x) * step(rnd.x, 0.3) * (1.0 - rim));
-  return c * (1.0 + 0.45 * rim);
+  return c * (1.0 + 0.16 * rim);
 }
 `;

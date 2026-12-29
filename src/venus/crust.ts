@@ -8,8 +8,8 @@ import { COMMON, PETRA, shared } from './shaders';
 
 /**
  * The crust of the dried-up lake: plates of silt that shrank, split, curled up at the edges, swelled or broke away.
- * After photographs of curled mud cracks (Black Rock Creek, Wyoming; Goblin Valley, Utah; Death Valley): shells with a
- * thick pale rim and a deep shadow under it, tilted every way, of very different sizes, in the gaps a floor of finer flakes.
+ * After photographs of dry lake beds (Racetrack Playa, Death Valley; Black Rock Desert): level plates a centimetre or two
+ * thick, parted by narrow cracks; in patches they are curled (Black Rock Creek, Wyoming). In the gaps a floor of finer flakes.
  * Near the camera every plate is a body of its own; farther off the ground shader draws the same plates (CRUST_GLSL:
  * the same points, so nothing jumps where one takes over from the other).
  */
@@ -50,7 +50,7 @@ const TURN = 2 * Math.PI, WHOLE = [0.42, 0.74, 0.92, 1];
 const number = (s: Seed) => (s.iz & 127) * 256 + (s.ix & 255);
 
 /** Cells of plates to a patch, points round a plate, patches made in one frame. */
-const PATCH = 5, ROUND = TOUCH ? 14 : 26;
+const PATCH = 5, ROUND = TOUCH ? 18 : 34;
 
 export class Crust {
   readonly group = new THREE.Group();
@@ -125,7 +125,7 @@ export class Crust {
         const ox = px * PATCH + i, oz = pz * PATCH + j;
         for (const s of at(ox, oz)) {
           const lake = zone(s.x, s.z).lake;
-          if (lake < 0.6 || s.rnd[1] < 0.07 + 0.9 * (1 - smooth(0.62, 0.82, lake))) continue;
+          if (lake < 0.6 || s.rnd[1] < 0.012 + 0.95 * (1 - smooth(0.62, 0.82, lake))) continue;
           if (POSTS.some((p) => len(p.x - s.x, p.z - s.z) < p.r)) continue;
           const others: Seed[] = [];
           for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) for (const o of at(ox + a, oz + b)) if (o !== s) others.push(o);
@@ -166,7 +166,7 @@ export class Crust {
     if (!b) return false;
     if (this.giving.some((g) => g.b === b)) return true;
     // Soft silt: what bridges a hollow breaks, what lies flat holds; each load leaves it weaker.
-    const hollow = smooth(0.045, 0.13, topOf(b, x, z)), weak = 0.04 + 0.6 * hollow + 0.10 * b.tired++;
+    const hollow = smooth(0.035, 0.10, topOf(b, x, z)), weak = 0.03 + 0.6 * hollow + 0.10 * b.tired++;
     if (hash2(b.s.ix, b.s.iz, 811) < weak) this.giving.push({ b, x, z, in: 0.03 + 0.14 * Math.random() });
     return true;
   }
@@ -240,20 +240,30 @@ export class Crust {
   private plate(s: Seed, others: Seed[], full: number, { pos, info, rnd, idx }: Heap, whole?: Body, cap = 1.2): Body {
     const r = (k: number) => hash2(s.ix, s.iz, 700 + k);
     // Outline: how far the crack is in each direction, less half the gap; ragged, corners rubbed off.
-    const gap = 0.010 + 0.028 * r(1) * r(1) + 0.012 * noise2(s.x / 3, s.z / 3, 711), dir: [number, number][] = [], far: number[] = [], ang: number[] = [];
+    const gap = 0.003 + 0.004 * r(1) * r(1) + 0.006 * noise2(s.x / 3, s.z / 3, 711), dir: [number, number][] = [], far: number[] = [], ang: number[] = [];
     const count = !whole ? ROUND : cap < 0.1 ? 6 : 10, RINGS = whole ? [0.6, 1] : WHOLE, from = pos.length / 3;
     let mean = 0;
     for (let k = 0; k < count; k++) {
       const a = ((k + 0.6 * r(20 + k)) / count) * TURN, c = Math.cos(a), d = Math.sin(a);
       let t = cap;
-      for (const o of others) {
-        const bx = o.x - s.x, bz = o.z - s.z, l = len(bx, bz), k1 = (c * bx + d * bz) / l;
-        if (k1 > 1e-3) t = Math.min(t, (l / 2 - gap) / k1);
+      // (A crack wanders; the plates on both its sides follow it alike, so it stays narrow.)
+      for (let turn = 0, wx = 0, wz = 0; turn < (whole ? 1 : 4); turn++) {
+        if (turn) {
+          const x = s.x + c * t, z = s.z + d * t;
+          wx = 0.13 * (noise2(x * 3.1, z * 3.1, 721) - 0.5) + 0.045 * (noise2(x * 11, z * 11, 723) - 0.5);
+          wz = 0.13 * (noise2(x * 3.1, z * 3.1, 722) - 0.5) + 0.045 * (noise2(x * 11, z * 11, 724) - 0.5);
+        }
+        let far1 = cap;
+        for (const o of others) {
+          const bx = o.x - s.x, bz = o.z - s.z, l = len(bx, bz), k1 = (c * bx + d * bz) / l;
+          if (k1 > 1e-3) far1 = Math.min(far1, (l / 2 - gap - (wx * bx + wz * bz) / l) / k1);
+        }
+        t = turn ? 0.4 * t + 0.6 * far1 : far1;
       }
       const x = s.x + c * t, z = s.z + d * t;
       if (whole && cap > 0.1) for (let g = 0.02; g < t; g += 0.02) if (topOf(whole, s.x + c * g, s.z + d * g) <= 0) t = g;
       if (whole) t *= 0.72 + 0.28 * r(60 + k);
-      t = Math.max(whole ? 0.006 : 0.03, t * (1 - 0.09 * noise2(x * 13, z * 13, 712) - 0.17 * smooth(0.55, 0.9, noise2(x * 4.3, z * 4.3, 713))));
+      t = Math.max(whole ? 0.006 : 0.03, t * (1 - 0.02 * noise2(x * 13, z * 13, 712) - 0.10 * smooth(0.72, 0.95, noise2(x * 4.3, z * 4.3, 713))));
       dir.push([c, d]);
       ang.push(a);
       far.push(t);
@@ -261,10 +271,11 @@ export class Crust {
     }
     // (Corners rubbed off.)
     const raw = far.slice();
-    if (!whole) for (let k = 0; k < count; k++) far[k] = Math.min(raw[k], 0.64 * raw[k] + 0.18 * (raw[(k + 1) % count] + raw[(k + count - 1) % count]));
-    // Most lie nearly flat, some are rolled up like bark; a third have swelled in the middle.
-    const wild = r(2), up = full * Math.min(0.2, mean * (0.09 + 0.2 * wild + (wild > 0.78 ? 0.34 * r(3) : 0))), side = r(4) * 6.28, only = 0.25 + 0.6 * r(5);
-    const swell = full * (r(6) < 0.4 ? mean * (0.08 + 0.18 * r(7)) : 0), tx = (r(8) - 0.5) * 0.24 * full, tz = (r(9) - 0.5) * 0.24 * full, thick = Math.min(0.010 + 0.016 * r(10), mean * 0.8);
+    if (!whole) for (let k = 0; k < count; k++) far[k] = Math.min(raw[k], 0.94 * raw[k] + 0.03 * (raw[(k + 1) % count] + raw[(k + count - 1) % count]));
+    // The bed is level: thin plates side by side, their rims hardly raised. Only here and there, in patches where it dried
+    // fastest, are they dished and curled.
+    const curly = whole ? 0.3 : smooth(0.6, 0.8, noise2(s.x / 6.5, s.z / 6.5, 716)), wild = r(2), up = full * Math.min(0.11, mean * (0.018 + 0.03 * wild + curly * (0.10 + 0.22 * wild * wild))), side = r(4) * 6.28, only = 0.25 + 0.6 * r(5);
+    const swell = full * (r(6) < 0.3 ? mean * 0.05 * r(7) : 0), lean = (0.035 + 0.13 * curly) * full, tx = (r(8) - 0.5) * lean, tz = (r(9) - 0.5) * lean, thick = Math.min(0.008 + 0.008 * r(10), mean * 0.8);
     const v = (x: number, z: number, h: number, ao: number, rim: number) => {
       pos.push(x, this.height(x, z) + h, z);
       info.push(h, ao, rim);
@@ -275,7 +286,7 @@ export class Crust {
       const [c, d] = dir[k], a = Math.atan2(d, c), one = Math.max(0, Math.cos(a - side)) ** 1.5;
       const curl = up * ((1 - only) + only * 1.7 * one) * (0.55 + 0.9 * noise2(c * 1.7 + s.x * 9, d * 1.7 + s.z * 9, 714));
       const t = far[k] * q;
-      return { curl, h: 0.014 + thick * 0.5 + curl * q ** 2.6 + swell * (1 - q * q) + Math.abs(tx) * mean + Math.abs(tz) * mean + (c * tx + d * tz) * t + 0.022 * full * (noise2((s.x + c * t) * 7, (s.z + d * t) * 7, 715) - 0.5) };
+      return { curl, h: 0.004 + thick * 0.8 + curl * q ** 2.6 + swell * (1 - q * q) + Math.abs(tx) * mean + Math.abs(tz) * mean + (c * tx + d * tz) * t + 0.008 * full * (noise2((s.x + c * t) * 7, (s.z + d * t) * 7, 715) - 0.5) };
     };
     const h0 = lift(0, 0).h, rt = RINGS.map(() => [] as number[]), rh = RINGS.map(() => [] as number[]);
     const mid = v(s.x, s.z, h0, 1, 0), ring = RINGS.map((q, i) => dir.map(([c, d], k) => {
