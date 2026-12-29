@@ -39,6 +39,15 @@
       #m-heat.hot { background: #ff6a3d; }
       #mark { position: fixed; left: -8px; top: -8px; width: 12px; height: 12px; border: 2px solid #ffe9c8; border-radius: 3px; rotate: 45deg; box-shadow: 0 0 6px #0008; opacity: 0; pointer-events: none; }
       #mark.on { opacity: 0.85; }
+      /* Where to go: the same arrow on the ground ahead as on the Moon and Mars. */
+      #navarrow { position: fixed; left: 50%; bottom: 150px; width: 120px; margin-left: -60px; pointer-events: none; display: grid; justify-items: center; perspective: 420px; opacity: 0; transition: opacity 0.4s; }
+      #navarrow.on { opacity: 0.6; }
+      #navarrow svg { width: 92px; height: 110px; transform: rotateX(58deg) rotateZ(var(--rot, 0deg)); filter: drop-shadow(0 2px 6px #0008); }
+      #navarrow path { fill: #78d2ffb0; stroke: #ffffffbf; stroke-width: 3; stroke-linejoin: round; }
+      #navarrow span { margin-top: -18px; font: 600 14px/1 ui-monospace, Consolas, monospace; color: #fff; text-shadow: 0 1px 4px #000; }
+      .touch #navarrow { bottom: calc(196px + env(safe-area-inset-bottom)); scale: 0.8; }
+      @media (max-height: 520px) { .touch #navarrow { bottom: calc(26px + env(safe-area-inset-bottom)); } }
+      .pano #navarrow { display: none; }
       .touch #mission { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 48px); width: min(250px, calc(100vw - 24px)); left: calc(12px + env(safe-area-inset-left)); font-size: 13px; }
       .touch.mission #info b, .touch.mission #info .note { display: none; }
       .touch.mission #info { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 92px); }
@@ -79,6 +88,7 @@
       <div id="m-data"></div>
     </div>
     <div id="mark"></div>
+    <div id="navarrow"><svg viewBox="0 0 100 120"><path d="M50 4 L94 104 L50 80 L6 104 Z" /></svg><span></span></div>
     <div id="fact"></div>
     <div id="story"><div>
       <h2 id="story-title"></h2>

@@ -77,7 +77,7 @@ interface Fall {
   /** Hardest blow, m/s; seconds at rest, in all, in this phase, to the next sound. */
   worst: number; rest: number; time: number; t: number; knock: number;
   /** Side whose legs push (+1: the first four), tries so far. */
-  side: number; tries: number; told: boolean;
+  side: number; tries: number; told: number;
 }
 
 interface Leg {
@@ -134,6 +134,8 @@ export class Walker {
   private tick = 0;
   /** How long it has been driven on at a brink, and without support, s. */
   private dare = 0;
+  /** How long it has been driven on without getting anywhere, feet in the air, s. */
+  private stuck = 0;
   private unheld = 0;
   /** How carefully it goes, 0..1; what a slip has taught it (fades); time to the next possible slip, s. */
   care = 0;
@@ -204,7 +206,7 @@ export class Walker {
     this.wreck.reset();
     this.wrecked = this.still = this.rising = false;
     this.loose = this.caught = 0;
-    this.dare = this.unheld = this.care = this.shaken = this.wary = 0;
+    this.stuck = this.dare = this.unheld = this.care = this.shaken = this.wary = 0;
     this.footing.fill(0);
     this.felt.x = 1e9;
     for (const c of this.points) c.qx = 1e9;
@@ -290,7 +292,10 @@ export class Walker {
     const brink = this.legs.some((l) => l.hangs);
     // (A step it can climb down is no brink: there it keeps its balance whatever it is told.)
     const go = Math.hypot(c.fwd, c.side), ax = (sy * c.fwd + cy * c.side) / (go || 1), az = (cy * c.fwd - sy * c.side) / (go || 1);
-    this.dare = brink && go > 0.2 && this.legs.some((l) => l.hangs && [0, 0.7, 1.4].some((k) => this.abyss(l.x + ax * k, l.z + az * k))) ? this.dare + STEP : Math.max(0, this.dare - STEP * 2);
+    // (But driven on and on it does not stand there feeling the air for ever: it goes down.)
+    const along = ax * v.x + az * v.z;
+    this.stuck = go > 0.2 && brink && along < 0.12 ? Math.min(4, this.stuck + STEP) : Math.max(0, this.stuck - STEP * (go > 0.2 ? 0.5 : 4));
+    this.dare = go > 0.2 && this.stuck > 2 ? Math.max(1.2, this.dare + STEP) : brink && go > 0.2 && this.legs.some((l) => l.hangs && [0, 0.7, 1.4].some((k) => this.abyss(l.x + ax * k, l.z + az * k))) ? this.dare + STEP : Math.max(0, this.dare - STEP * 2);
     const slow = Math.max(this.dare > 1.1 ? 0.9 : 0, 1 - THREE.MathUtils.smoothstep(strain, 0.92, 1.1)) * (this.rising ? 0.15 : 1) * (brink ? 0.45 : 1) * (1 - 0.45 * this.care);
     w.fwd = ease(w.fwd, c.fwd * slow, 1.1 + 0.6 * Math.max(0, go - 1.3));
     w.side = ease(w.side, c.side * slow, 1.1);
@@ -524,7 +529,7 @@ export class Walker {
       l.w.fill(0);
     }
     for (const c of this.points) c.qx = 1e9;
-    this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: false };
+    this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: 0 };
     this.rising = false;
     Object.assign(this.want, { fwd: 0, side: 0, turn: 0 });
     return true;
@@ -537,7 +542,7 @@ export class Walker {
     for (const c of this.points) c.qx = 1e9;
     this.quat.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 2.9));
     this.pos.y += 0.9;
-    this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: false };
+    this.fall = { phase: 'fly', worst: 0, rest: 0, time: 0, t: 0, knock: 0, side: 0, tries: 0, told: 0 };
   }
 
   /** Caught on an upright face, high above its foot: the way out (unit x, z); else null. */
@@ -617,8 +622,10 @@ export class Walker {
   }
 
   private report(f: Fall): void {
-    if (!f.told) this.onFallen?.(f.worst, this.wrecked);
-    f.told = true;
+    // (It may lie still whole, slip farther and break only then: that is told as well, or the game never ends.)
+    const news = this.wrecked ? 2 : 1;
+    if (f.told < news) this.onFallen?.(f.worst, this.wrecked);
+    f.told = Math.max(f.told, news);
   }
 
   /** Where the motors take the joints: brace, lever the hull over, gather the feet. */

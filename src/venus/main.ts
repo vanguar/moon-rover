@@ -5,7 +5,7 @@ import { Ground } from './ground';
 import { Crust } from './crust';
 import { Lake } from './lake';
 import { Canyon } from './canyon';
-import { floorAt, riverOut, rockD, topAt } from './riverplan';
+import { caveDist, floorAt, riverD, riverOut, rockD, topAt } from './riverplan';
 import { cliffDist, outward, rockHeight } from './cliffplan';
 import { Cliffs } from './cliffs';
 import { buildLander } from './lander';
@@ -455,6 +455,18 @@ function keepPace(dt: number): void {
   const el = document.getElementById('num');
   if (el) el.textContent = `${walker.vel.length().toFixed(1)} ${T('speed')} ${walker.legs.filter((l, i) => !l.swing && !walker.wreck.lost[i]).length}/8 · ${pace.fps.toFixed(0)} ${T('fps')} ${(ratio * 100).toFixed(0)}%`;
 }
+/** The large arrow ahead: where it points now, and whether there is anywhere to go. */
+const navArrow = document.getElementById('navarrow')!, navFar = navArrow.querySelector('span')!;
+let leadTo: { x: number; z: number } | null = null;
+/** Angle to a place as seen by the camera: 0 ahead, to the right positive. */
+function bearing(dx: number, dz: number): number {
+  const v = camera.getWorldDirection(goal);
+  return Math.atan2(rightward(dx, dz), (v.x * dx + v.z * dz) / (Math.hypot(v.x, v.z) || 1));
+}
+function pointArrow(): void {
+  navArrow.classList.toggle('on', !!leadTo && begun && !walker.wrecked);
+  if (leadTo) navArrow.style.setProperty('--rot', `${bearing(leadTo.x - walker.pos.x, leadTo.z - walker.pos.z)}rad`);
+}
 function guide(dt: number): void {
   factFor -= dt;
   fact.classList.toggle('on', factFor > 0);
@@ -483,14 +495,14 @@ function guide(dt: number): void {
   const to = mission.target;
   mark.classList.toggle('on', !!to);
   if (mission.state !== 'off') best = null;
-  const aim = to ?? best;
+  const aim = (leadTo = to ?? best);
   if (!aim) {
     el.textContent = '';
     return;
   }
   bd = Math.hypot(aim.x - p.x, aim.z - p.z);
-  const dx = aim.x - p.x, dz = aim.z - p.z, right = rightward(dx, dz), ahead = Math.sqrt(Math.max(0, dx * dx + dz * dz - right * right));
-  const v = camera.getWorldDirection(goal), turn = Math.atan2(right, v.x * dx + v.z * dz > 0 ? ahead : -ahead);
+  const turn = bearing(aim.x - p.x, aim.z - p.z);
+  navFar.textContent = `${Math.round(bd)} ${T('m')}`;
   el.textContent = `${'↑↗→↘↓↙←↖'[(Math.round(turn / (Math.PI / 4)) + 8) % 8]} ${to ? to.name : T(best!.id)}, ${to ? Math.round(bd) : Math.round(bd / 5) * 5} ${T('m')}`;
 }
 const LANDER = { x: 0, z: 0, s: 1.6 };
@@ -522,9 +534,9 @@ function avoid(): void {
   // The arch, the pillars, the canyon: by the rock itself, at the height of the feet and of the hull.
   const px = walker.pos.x, pz = walker.pos.z;
   // (On top of the canyon nothing holds it back from the brink either.)
-  const above = walker.pos.y > (topAt(px, pz) + floorAt(px, pz)) / 2 && topAt(px, pz) - floorAt(px, pz) > 1.5;
-  if (masses.near(px, pz) && !(above && !lake.near(px, pz))) {
-    const low = walker.pos.y - 0.42, near = (x: number, z: number) => Math.min(masses.dist(x, low, z), masses.dist(x, walker.pos.y + 0.2, z)), gap = near(px, pz) - 1.35;
+  const above = walker.pos.y > (topAt(px, pz) + floorAt(px, pz)) / 2 && topAt(px, pz) - floorAt(px, pz) > 1.5, rocks = above ? lake : masses; // (the pillars of the lake still do)
+  if (rocks.near(px, pz)) {
+    const low = walker.pos.y - 0.42, near = (x: number, z: number) => Math.min(rocks.dist(x, low, z), rocks.dist(x, walker.pos.y + 0.2, z)), gap = near(px, pz) - 1.35;
     if (gap < 0.8) {
       const nx = near(px + 0.2, pz) - near(px - 0.2, pz), nz = near(px, pz + 0.2) - near(px, pz - 0.2), l = Math.hypot(nx, nz) || 1, steep = THREE.MathUtils.smoothstep(l, 0.08, 0.2); // (rock underfoot is no wall)
       const k = steep * (Math.max(0, -(vx * nx + vz * nz) / l) * (1 - THREE.MathUtils.smoothstep(gap, 0.05, 0.6)) + 0.3 * THREE.MathUtils.smoothstep(-gap, 0, 0.5));
@@ -703,7 +715,10 @@ function frame(now: number): void {
   const work: [number, number] = [0, 0];
   for (const l of walker.legs) if (l.swing) work[rightward(l.x - walker.pos.x, l.z - walker.pos.z) < 0 ? 0 : 1] += 0.5 * Math.sin(Math.PI * l.t);
   sound.update([Math.min(1, work[0]), Math.min(1, work[1])], free ? camera.position.distanceTo(walker.pos) : orbit.dist);
-  if (!free && !pano) guide(dt);
+  if (!free && !pano) {
+    guide(dt);
+    pointArrow();
+  }
   const blob = shared.uBlob.value;
   blob[1].set(walker.pos.x, walker.pos.y, walker.pos.z, 0.46);
   walker.legs.forEach((l, i) => blob[2 + i].set(l.x, walker.wreck.lost[i] ? -1e4 : l.y + 0.05, l.z, 0.075));
@@ -795,4 +810,4 @@ void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
