@@ -27,7 +27,6 @@ jobs:
       - run: npx playwright install webkit
       - run: npm run build
       - run: |
-          sudo safaridriver --enable
           npx vite preview --port 4173 &
           sleep 5
           node tools/apple.mjs http://localhost:4173/moon-rover/ apple-shots

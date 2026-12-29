@@ -1,11 +1,10 @@
-// The game in Safari and in WebKit (Mac, iPhone, iPad): starts every world, looks all round from every camera and
+// The game in WebKit (Mac, iPhone, iPad): starts every world, looks all round from every camera and
 // measures the frames. A black frame, broken (NaN) pixels, a lost WebGL context or a shader error fails the run.
 // On a Mac both draw through Metal, as Apple's devices do (.github/workflows/apple.yml runs it there); on Windows only
 // WebKit is there and it checks the page alone.
 //   node tools/apple.mjs <url of the game> <output folder> [name filter]
-// Names starting with "safari" need `sudo safaridriver --enable`.
-import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+// Not Safari itself: on GitHub's Macs it shows no canvas at all, not even on a blank page (checked 29.12.2026).
+import { mkdirSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { devices, webkit } from 'playwright';
 
@@ -15,17 +14,13 @@ const mac = { viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 };
 const ipad = devices['iPad Pro 11 landscape'], iphone = devices['iPhone 14 Pro landscape'];
 const MOON = '?world=moon&site=apollo15', MARS = '?world=mars&site=jezero';
 const CASES = [
-  ['safari-moon-high', null, MOON, 'high'],
-  ['safari-moon-ultra', null, MOON, 'ultra'],
-  ['safari-moon17-ultra', null, '?world=moon&site=apollo17', 'ultra'],
-  ['safari-mars-ultra', null, MARS, 'ultra'],
   ['webkit-moon-ultra', mac, MOON, 'ultra'],
   ['ipad-moon', ipad, MOON, 'auto'],
   ['ipad-mars', ipad, MARS, 'auto'],
   ['iphone-moon', iphone, MOON, 'auto'],
   ['iphone-mars', iphone, MARS, 'auto'],
   ['ipad-venus', ipad, 'venus.html', ''],
-].filter((c) => c[0].includes(only) && (c[1] || process.platform === 'darwin'));
+].filter((c) => c[0].includes(only));
 
 /** Playwright's WebKit as { go, run, shot, end }. */
 async function openWebkit(dev, quality) {
@@ -40,56 +35,13 @@ async function openWebkit(dev, quality) {
     end: () => browser.close(),
   };
 }
-/** Safari itself, by WebDriver. */
-let driver = null;
-async function openSafari(quality) {
-  if (!driver) {
-    driver = spawn('safaridriver', ['-p', '4444']);
-    await sleep(3000);
-  }
-  const call = async (path, body, method = 'POST') => {
-    const r = await fetch(`http://localhost:4444/session${path}`, { method, headers: { 'content-type': 'application/json' }, body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined });
-    const v = (await r.json()).value;
-    if (v?.error) throw new Error(`${path.split('/').slice(2).join('/')}: ${v.error}: ${v.message}`.replace(/\n/g, ' '));
-    return v;
-  };
-  const s = await call('', { capabilities: { alwaysMatch: { browserName: 'safari' } } });
-  const id = `/${s.sessionId}`;
-  console.log(`    Safari ${s.capabilities.browserVersion}`);
-  await sleep(3000);
-  // (Safari may give the tab another name when a page of another site opens in it.)
-  const tab = async () => {
-    const tabs = await call(`${id}/window/handles`, null, 'GET');
-    await call(`${id}/window`, { handle: tabs[tabs.length - 1] });
-  };
-  await tab();
-  await call(`${id}/timeouts`, { script: 300000, pageLoad: 300000 });
-  await call(`${id}/window/rect`, { width: 1280, height: 800 }).catch((e) => console.log('   ', e.message));
-  const run = (f) => call(`${id}/execute/async`, { script: `const done = arguments[0]; Promise.resolve((${f})()).then(done, (e) => done('failed: ' + e.message));`, args: [] });
-  return {
-    go: async (u) => {
-      // The settings live with the site: set them on a light page of it first.
-      await call(`${id}/url`, { url: `${base}icons/favicon-64.png` });
-      await sleep(1000);
-      await tab();
-      await run(`() => { localStorage.setItem('moon-rover-settings', JSON.stringify({ quality: ${JSON.stringify(quality)} })); }`);
-      await call(`${id}/url`, { url: u });
-      await tab();
-      await run(`() => (${prepare})('')`);
-    },
-    run,
-    shot: async (p) => writeFileSync(p.replace('.jpg', '.png'), Buffer.from(await call(`${id}/screenshot`, null, 'GET'), 'base64')),
-    end: () => call(id, null, 'DELETE'),
-  };
-}
-
 function prepare(q) {
   if (q) localStorage.setItem('moon-rover-settings', JSON.stringify({ quality: q }));
   const log = (window.__log = []);
   const err = console.error;
   console.error = (...a) => { log.push(a.map(String).join(' ').slice(0, 1200)); err(...a); };
-  addEventListener('error', (e) => log.push(`page: ${e.message}`));
-  addEventListener('unhandledrejection', (e) => log.push(`page: ${e.reason}`));
+  addEventListener('error', (e) => log.push(`page: ${e.message} ${e.error?.stack ?? ''}`));
+  addEventListener('unhandledrejection', (e) => log.push(`page: ${e.reason} ${e.reason?.stack ?? ''}`));
   addEventListener('webglcontextlost', () => log.push('WebGL context lost'), true);
 }
 
@@ -141,7 +93,7 @@ for (const [name, dev, path, quality] of CASES) {
   const errors = [];
   let p = null;
   try {
-    p = dev ? await openWebkit(dev, quality) : await openSafari(quality);
+    p = await openWebkit(dev, quality);
     await p.go(base + path);
     if (quality) {
       await p.run(`async () => { for (let i = 0; i < 600; i++) { const s = document.querySelector('#start'); if (s && s.offsetParent) return; await new Promise((k) => setTimeout(k, 500)); } throw new Error('the menu did not open'); }`);
@@ -165,6 +117,5 @@ for (const [name, dev, path, quality] of CASES) {
   if (errors.length) bad++;
   await p?.end().catch(() => undefined);
 }
-driver?.kill();
 console.log(bad ? `${bad} of ${CASES.length} with errors` : 'all fine');
 process.exit(bad ? 1 : 0);
