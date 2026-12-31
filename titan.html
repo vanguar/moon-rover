@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <link rel="icon" type="image/png" href="./icons/favicon-64.png" />
+    <title>Титан — проба участка</title>
+    <link rel="stylesheet" href="/src/venus/page.css" />
+    <link rel="stylesheet" href="/src/titan/titan.css" />
+  </head>
+  <body>
+    <div id="info">Титан: строю местность…</div>
+    <nav id="worlds"><a data-world="moon">Луна</a><a data-world="mars">Марс</a><a data-world="venus">Венера</a><b data-world="titan">Титан</b><button id="lamp" type="button" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M11 6.5c-5 0-7.5 2.4-7.5 5.5s2.5 5.5 7.5 5.5c1.6-3.4 1.6-7.6 0-11z" /><path d="M15 8.2l5.5-1.4M15.4 12H21M15 15.8l5.5 1.4" /></svg></button><button id="mute" type="button"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z" /><path class="waves" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" /><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5" /></svg></button></nav>
+    <nav id="helm"><button id="auto" type="button" aria-pressed="false">A</button><button id="align" type="button"><svg viewBox="0 0 24 24"><path d="M12 3.5v8M8.8 6.6L12 3.4l3.2 3.2" /><path d="M7.5 15.5h9v4.5h-9zM10.5 15.5l.7-2h1.6l.7 2" /></svg></button></nav>
+    <div id="mission">
+      <div id="tale"><div id="m-step"></div><div class="line"><span id="m-clock"></span><span id="m-data"></span></div></div>
+      <div class="line"><span id="core-name"></span><span id="m-temp"></span></div>
+      <div class="bar"><div id="m-heat"></div></div>
+      <div class="line"><span id="drives-name"></span></div>
+      <div class="bar"><div id="m-drives"></div></div>
+      <button id="warmth" type="button"><span></span><b></b></button>
+    </div>
+    <div id="mark"></div>
+    <div id="finder"><i></i><i></i><i></i><i></i></div>
+    <div id="navarrow"><svg viewBox="0 0 100 120"><path d="M50 4 L94 104 L50 80 L6 104 Z" /></svg><span></span></div>
+    <div id="fact"></div>
+    <div id="print"></div>
+    <div id="story"><div>
+      <h2 id="story-title"></h2>
+      <p id="story-text"></p>
+      <div id="strip"></div>
+      <div class="row"><button id="go" type="button"></button><button id="stroll" type="button"></button></div>
+    </div></div>
+    <div id="choice"><div>
+      <h2 id="choice-title"></h2>
+      <p id="choice-text"></p>
+      <div class="row"><button id="take" type="button"></button><button id="leave" type="button"></button><button id="stay" type="button"></button></div>
+    </div></div>
+    <div id="paywall"><div>
+      <h2 id="pay-title"></h2>
+      <p id="pay-text"></p>
+      <div class="row"><button id="pay-buy" type="button"></button><a id="pay-menu"></a></div>
+      <p id="pay-status"></p>
+    </div></div>
+    <div id="touch">
+      <div id="stick"><div id="knob"></div></div>
+      <div id="keys">
+        <button id="run" type="button" data-i="run">Бегом</button>
+        <button id="leap" type="button" data-i="leap">Прыжок</button>
+      </div>
+    </div>
+    <script type="module" src="/src/titan/main.ts"></script>
+  </body>
+</html>

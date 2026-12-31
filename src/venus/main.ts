@@ -11,6 +11,7 @@ import { cliffDist, outward, rockHeight } from './cliffplan';
 import { Cliffs } from './cliffs';
 import { buildLander } from './lander';
 import { blow, wind } from './wind';
+import { stick } from './stick';
 import { shineOn, sun } from './sun';
 import { bakeGrit, COMMON, groundMaterial, LIGHT, occluderMaterial, shared, skyMaterial } from './shaders';
 import { Footprints } from './footprints';
@@ -19,6 +20,7 @@ import { Mission } from './mission';
 import { Voice } from './voice';
 import { Autopilot } from './autopilot';
 import { drives } from './drives';
+import { Pace } from './pace';
 import { setupPaywall } from './paywall';
 import { PLACES, zone } from './places';
 import { Rockfall } from './rockfall';
@@ -384,8 +386,7 @@ canvas.addEventListener('pointermove', (e) => {
   p.y = e.clientY;
 });
 
-// Touch: a stick (forward / turn, as far as it is pushed) and buttons.
-const stick = { x: 0, y: 0 };
+// Touch: a stick (stick.ts) and buttons.
 let run = false;
 /** Doubles whatever pace it goes at. */
 let turbo = false;
@@ -476,35 +477,6 @@ lampButton.addEventListener('click', () => {
   lampButton.blur();
 });
 {
-  const base = document.getElementById('stick')!, knob = document.getElementById('knob')!;
-  let id = -1;
-  const move = (e: PointerEvent) => {
-    if (e.pointerId !== id) return;
-    const r = base.getBoundingClientRect(), R = r.width / 2;
-    let x = (e.clientX - r.left - R) / R, y = (e.clientY - r.top - R) / R;
-    const l = Math.max(1, Math.hypot(x, y));
-    x /= l;
-    y /= l;
-    knob.style.transform = `translate(${x * 46}px, ${y * 46}px)`;
-    // (A small dead zone, so that straight ahead stays straight.)
-    const dead = (v: number) => Math.sign(v) * Math.max(0, Math.abs(v) - 0.14) / 0.86;
-    stick.x = dead(x);
-    stick.y = -dead(y);
-  };
-  const end = (e: PointerEvent) => {
-    if (e.pointerId !== id) return;
-    id = -1;
-    stick.x = stick.y = 0;
-    knob.style.transform = '';
-  };
-  base.addEventListener('pointerdown', (e) => {
-    id = e.pointerId;
-    base.setPointerCapture(id);
-    move(e);
-  });
-  base.addEventListener('pointermove', move);
-  base.addEventListener('pointerup', end);
-  base.addEventListener('pointercancel', end);
   for (const b of document.querySelectorAll<HTMLButtonElement>('#keys button')) {
     const { hold, tap } = b.dataset;
     if (hold) {
@@ -526,10 +498,10 @@ function setFree(on: boolean): void {
   free = on;
   label();
 }
-const RATIO_MIN = TOUCH ? 0.8 : 0.6, RATIO_MAX = Math.min(devicePixelRatio, TOUCH ? 2 : 1.5);
-let ratio = Math.min(devicePixelRatio, TOUCH ? 1.3 : 1); // raised when there is room (keepPace)
+// (Raised when there is room.)
+const pace = new Pace(renderer, Math.min(devicePixelRatio, TOUCH ? 1.3 : 1), TOUCH ? 0.8 : 0.6, Math.min(devicePixelRatio, TOUCH ? 2 : 1.5));
 function resize(): void {
-  renderer.setPixelRatio(ratio);
+  renderer.setPixelRatio(pace.ratio);
   renderer.setSize(innerWidth, innerHeight);
   camera.aspect = innerWidth / innerHeight;
   // Upright phone: a taller view, or the walker would not fit across.
@@ -544,35 +516,12 @@ label();
 
 let last = performance.now(), ready = false, arriving = true;
 const lastAt = new THREE.Vector2(1e9, 0);
-/**
- * Keep the pace: fewer pixels when frames come late, more again when there is room. Every change makes all the edges in
- * the picture jump and costs a long frame, so after the first seconds it is slow to act, and does not try twice what failed.
- */
-const pace = { t: 0, n: 0, fps: 60, good: 0, late: 0, age: 0, raised: 1e9, cap: 9 };
-let lock = false;
 function keepPace(dt: number): void {
-  pace.t += dt;
-  pace.n++;
-  if (pace.t < 0.8) return;
-  pace.fps = pace.n / pace.t;
-  pace.t = pace.n = 0;
-  const max = Math.min(RATIO_MAX, pace.cap), settling = (pace.age += 1) < 10;
-  let r = ratio;
-  pace.late = pace.fps < (settling ? 52 : 47) ? pace.late + 1 : 0;
-  pace.good = pace.fps > 57 ? pace.good + 1 : 0;
-  pace.raised++;
-  if (lock) r = ratio;
-  else if (pace.late >= (settling ? 1 : 4) && ratio > RATIO_MIN) {
-    if (pace.raised < 60) pace.cap = ratio / 1.1; // (it was the last step up that was too much)
-    r = Math.max(RATIO_MIN, ratio * Math.max(0.75, Math.min(0.92, Math.sqrt(pace.fps / 60))));
-    pace.late = pace.good = 0;
-  } else if (pace.good > (settling ? 3 : 24) && ratio * 1.05 < max) {
-    r = Math.min(max, ratio * 1.12);
-    pace.good = pace.raised = 0;
-  }
-  if (Math.abs(r - ratio) > 0.01) { ratio = r; renderer.setPixelRatio(r); panoDrawn = false; }
+  const changed = pace.update(dt);
+  if (changed === null) return;
+  if (changed) panoDrawn = false;
   const el = document.getElementById('num');
-  if (el) el.textContent = `${walker.vel.length().toFixed(1)} ${T('speed')} ${walker.legs.filter((l, i) => !l.swing && !walker.wreck.lost[i]).length}/8 · ${pace.fps.toFixed(0)} ${T('fps')} ${(ratio * 100).toFixed(0)}%`;
+  if (el) el.textContent = `${walker.vel.length().toFixed(1)} ${T('speed')} ${walker.legs.filter((l, i) => !l.swing && !walker.wreck.lost[i]).length}/8 · ${pace.fps.toFixed(0)} ${T('fps')} ${(pace.ratio * 100).toFixed(0)}%`;
 }
 /** The large arrow ahead: where it points now, and whether there is anywhere to go. */
 const navArrow = document.getElementById('navarrow')!, navFar = navArrow.querySelector('span')!;
@@ -958,7 +907,7 @@ function frame(now: number): void {
   // The canyon grows a little in every frame, wherever the player is; arriving beside it, faster.
   const by = canyon.near(px, pz);
   if (!canyon.built && canyon.build(px, pz, arriving && by ? 60 : TOUCH ? 3 : 5)) occAt.x = 1e9;
-  ready = st.done && (canyon.built || !by || !lock);
+  ready = st.done && (canyon.built || !by || !pace.lock);
   if (ready) arriving = false;
   if (st.changed || crust.changed || Math.hypot(px - occAt.x, pz - occAt.y) > 1.5) renderOcc(px, pz);
   crust.changed = false;
@@ -985,4 +934,4 @@ if (!ITCH) void loadTelegram().then((wa) => {
 });
 
 // For tools/venus-shots.mjs.
-Object.assign(window, { venus: { places: PLACES, avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, voice, autopilot, drives, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { ratio = r; renderer.setPixelRatio(r); lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });
+Object.assign(window, { venus: { places: PLACES, avoid, lake, crust, canyon, masses, lampOn: () => lampOn, wind, sun, riverPlan: { rockD, riverD, caveDist, topAt, floorAt }, air, camera, aimAt, solid, clear, voice, autopilot, drives, renderFrame: () => renderer.render(scene, camera), mission, falls, cliffs, cliffDist, sound, ground, seen, scene, renderer, stones, setRatio: (r: number) => { pace.set(r); pace.lock = true; }, view, orbit, walker, pace, cpu, keys, ratio: () => pace.ratio, setFree, setPano, setWhite, isReady: () => ready, info: renderer.info } });

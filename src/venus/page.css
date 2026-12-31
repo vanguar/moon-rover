@@ -1,0 +1,104 @@
+/* Shared by venus.html and titan.html. */
+html, body { margin: 0; height: 100%; background: #2a1808; overflow: hidden; font: 14px system-ui, sans-serif; color: #ffe9c8; }
+canvas { display: block; touch-action: none; }
+body { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+#info { position: fixed; left: 14px; bottom: 12px; text-shadow: 0 1px 3px #000; line-height: 1.45; pointer-events: none; }
+#info b { font-weight: 600; }
+#worlds { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(var(--top, 12px) + env(safe-area-inset-top)); display: flex; gap: 8px; }
+#worlds a, #worlds b { padding: 9px 14px; border-radius: 999px; border: 1.5px solid #ffe9c866; background: #2a180866; color: #ffe9c8; font: 600 14px system-ui, sans-serif; text-decoration: none; }
+#worlds button { width: 40px; padding: 0; border-radius: 999px; border: 1.5px solid #ffe9c866; background: #2a180866; color: #ffe9c8; display: grid; place-items: center; cursor: pointer; }
+#worlds svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#worlds #twice { font: 700 14px system-ui, sans-serif; }
+#worlds #twice.on, #worlds #lamp.on { background: #ffe9c8cc; color: #2a1808; }
+#worlds button.off .waves, #worlds button:not(.off) .cross { display: none; }
+/* Autopilot, and the camera back behind the walker. */
+#helm { position: fixed; right: calc(12px + env(safe-area-inset-right)); top: calc(var(--top, 12px) + env(safe-area-inset-top) + 48px); display: flex; gap: 8px; }
+#helm button { width: 44px; height: 44px; padding: 0; border-radius: 50%; border: 1.5px solid #ffe9c866; background: #2a180866; color: #ffe9c8; font: 700 17px system-ui, sans-serif; display: grid; place-items: center; cursor: pointer; }
+#helm button.on { background: #ffe9c8cc; color: #2a1808; }
+#helm svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.touch #helm { right: auto; top: auto; left: calc(34px + env(safe-area-inset-left)); bottom: calc(176px + env(safe-area-inset-bottom)); gap: 18px; }
+.touch #helm button { width: 50px; height: 50px; }
+.pano #helm { display: none; }
+@media (max-height: 520px) { .touch #helm { flex-direction: column; gap: 12px; left: calc(176px + env(safe-area-inset-left)); bottom: calc(40px + env(safe-area-inset-bottom)); } }
+#fact { position: fixed; left: 50%; top: calc(var(--top, 12px) + env(safe-area-inset-top) + 118px); transform: translateX(-50%); width: min(460px, calc(100vw - 48px)); box-sizing: border-box; padding: 11px 15px; border-radius: 12px; background: #2a1808cc; line-height: 1.4; opacity: 0; transition: opacity 0.5s; pointer-events: none; }
+#fact.on { opacity: 1; }
+/* It lies there: why, how long, and a button not to wait. */
+#lying { position: fixed; left: 50%; bottom: calc(180px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; display: none; align-items: center; gap: 14px; width: max-content; max-width: min(460px, calc(100vw - 32px)); box-sizing: border-box; padding: 10px 14px; border-radius: 12px; background: #2a1808e6; border: 1px solid #ffc83d73; line-height: 1.35; }
+#lying.on { display: flex; }
+#lying button { flex: none; padding: 11px 15px; border: 0; border-radius: 10px; background: #ffc83d; color: #2a1808; font: 700 15px system-ui, sans-serif; cursor: pointer; }
+#lying button[hidden] { display: none; }
+.touch #lying { bottom: calc(262px + env(safe-area-inset-bottom)); }
+@media (max-height: 520px) { .touch #lying { bottom: calc(14px + env(safe-area-inset-bottom)); max-width: min(360px, calc(100vw - 480px)); flex-direction: column; gap: 8px; text-align: center; } }
+/* The real picture stays in its archive: NSSDCA says it is not necessarily in the public domain. */
+#real { position: fixed; left: 50%; bottom: calc(50% - 10.3vw - 62px); transform: translateX(-50%); display: none; white-space: nowrap; padding: 11px 16px; border-radius: 12px; border: 1.5px solid #ffe9c866; background: #2a1808e6; color: #ffe9c8; font-weight: 600; text-decoration: none; }
+#real.on { display: block; }
+@media (max-width: 440px) { #worlds { gap: 5px; } #worlds a, #worlds b { padding: 9px 10px; } #worlds button { width: 38px; } }
+@media (max-height: 520px) { #real { bottom: auto; top: calc(var(--top, 12px) + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); transform: none; } }
+/* The scanner's picture: nothing of the walker's controls over it. */
+.pano #info, .pano #stick, .pano [data-hold], .pano [data-tap="run"] { display: none; }
+.pano [data-tap="white"] { grid-column: span 2; }
+@media (max-height: 520px) { .pano #fact { top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); left: calc(12px + env(safe-area-inset-left)); transform: none; width: min(460px, calc(100vw - 220px)); } }
+/* The mission: clock, heat, what to do now. */
+#mission { position: fixed; left: calc(14px + env(safe-area-inset-left)); top: calc(var(--top, 12px) + env(safe-area-inset-top)); width: 270px; display: none; text-shadow: 0 1px 3px #000; line-height: 1.4; pointer-events: none; }
+.mission #mission { display: block; }
+.pano #mission { display: none; }
+#m-step { font-weight: 600; font-size: 15px; }
+#mission .line { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+#mission .bar { height: 6px; margin: 4px 0; border-radius: 3px; background: #2a180899; overflow: hidden; }
+#m-heat { height: 100%; width: 0; border-radius: 3px; background: #ffc83d; transition: width 0.3s linear; }
+#m-heat.hot { background: #ff6a3d; }
+#m-drives { height: 100%; width: 0; border-radius: 3px; background: #ffc83d; transition: width 0.3s linear; }
+#m-drives.hot { background: #ff6a3d; }
+#drives.hot { font-weight: 700; }
+#mark { position: fixed; left: -8px; top: -8px; width: 12px; height: 12px; border: 2px solid #ffe9c8; border-radius: 3px; rotate: 45deg; box-shadow: 0 0 6px #0008; opacity: 0; pointer-events: none; }
+#mark.on { opacity: 0.85; }
+/* Where to go: the same arrow on the ground ahead as on the Moon and Mars. */
+#navarrow { position: fixed; left: 50%; bottom: 150px; width: 120px; margin-left: -60px; pointer-events: none; display: grid; justify-items: center; perspective: 420px; opacity: 0; transition: opacity 0.4s; }
+#navarrow.on { opacity: 0.6; }
+#navarrow svg { width: 92px; height: 110px; transform: rotateX(58deg) rotateZ(var(--rot, 0deg)); filter: drop-shadow(0 2px 6px #0008); }
+#navarrow path { fill: #78d2ffb0; stroke: #ffffffbf; stroke-width: 3; stroke-linejoin: round; }
+#navarrow span { margin-top: -18px; font: 600 14px/1 ui-monospace, Consolas, monospace; color: #fff; text-shadow: 0 1px 4px #000; }
+.touch #navarrow { bottom: calc(196px + env(safe-area-inset-bottom)); scale: 0.8; }
+@media (max-height: 520px) { .touch #navarrow { bottom: calc(26px + env(safe-area-inset-bottom)); } }
+.pano #navarrow { display: none; }
+.touch #mission { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 48px); width: min(250px, calc(100vw - 24px)); left: calc(12px + env(safe-area-inset-left)); font-size: 13px; }
+.touch.mission #info b, .touch.mission #info .note { display: none; }
+.touch.mission #info { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 118px); }
+.touch.mission #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 222px); }
+@media (max-height: 520px) { .touch.mission #mission { top: calc(var(--top, 8px) + env(safe-area-inset-top)); } .touch.mission #info { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 104px); width: 250px; font-size: 11px; line-height: 1.3; } }
+@media (max-height: 520px) { .touch.mission #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 48px); left: auto; right: calc(12px + env(safe-area-inset-right)); transform: none; width: min(400px, calc(100vw - 300px)); } }
+#paywall { position: fixed; inset: 0; z-index: 9; display: none; place-items: center; padding: 16px; background: #0c0602b8; }
+#story, #choice { position: fixed; inset: 0; z-index: 8; display: none; place-items: center; padding: 16px; background: #0c060266; }
+#paywall.on, #story.on, #choice.on { display: grid; }
+#paywall > div, #story > div, #choice > div { width: min(520px, 100%); box-sizing: border-box; max-height: 100%; overflow-y: auto; padding: 20px 22px; border-radius: 16px; background: #2a1808f7; border: 1px solid #ffc83d73; font-size: 16px; line-height: 1.5; }
+#paywall h2, #story h2, #choice h2 { margin: 0 0 8px; color: #ffc83d; }
+#paywall p, #story p, #choice p { margin: 0 0 14px; }
+#paywall .row, #story .row, #choice .row { display: flex; gap: 10px; flex-wrap: wrap; }
+#pay-buy, #pay-menu, #go, #go2, #stroll, #choice button { padding: 13px 20px; border-radius: 12px; border: 1px solid #ffe9c866; font: 700 16px system-ui, sans-serif; text-decoration: none; background: none; color: #ffe9c8; }
+#pay-buy, #go { background: #ffc83d; color: #2a1808; border: 0; }
+#go2[hidden] { display: none; }
+/* The voice from under the clouds: how loud it is, and the bearings on a map. */
+#sig, #tale-map { display: none; }
+.voice #sig { display: block; margin-top: 4px; }
+#m-sig { height: 100%; width: 0; border-radius: 3px; background: #ffe07a; transition: width 0.15s linear; }
+.voice #tale-map { display: block; width: 116px; height: 116px; margin-top: 8px; border-radius: 10px; border: 1.5px solid #ffe9c866; opacity: 0.88; }
+.touch.voice #tale-map { width: 96px; height: 96px; }
+.touch.voice #info { display: none; }
+.touch.voice #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 302px); }
+@media (max-height: 520px) {
+  .voice #tale-map, .touch.voice #tale-map { position: fixed; width: 104px; height: 104px; margin: 0; right: calc(12px + env(safe-area-inset-right)); top: calc(var(--top, 12px) + env(safe-area-inset-top) + 46px); }
+  .touch.voice #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 48px); right: calc(128px + env(safe-area-inset-right)); width: min(400px, calc(100vw - 420px)); }
+}
+#pay-buy:disabled { opacity: 0.6; }
+#paywall #pay-status { margin: 12px 0 0; }
+#pay-status:empty { display: none; }
+#worlds b { background: #ffe9c8cc; color: #2a1808; }
+.touch #info { margin-top: 48px; }
+#touch { display: none; }
+.touch #touch { display: block; }
+.touch #info { left: calc(12px + env(safe-area-inset-left)); right: 12px; bottom: auto; top: calc(var(--top, 8px) + env(safe-area-inset-top)); font-size: 12px; }
+#stick { position: fixed; left: calc(26px + env(safe-area-inset-left)); bottom: calc(30px + env(safe-area-inset-bottom)); width: 132px; height: 132px; border-radius: 50%; border: 2px solid #ffe9c866; background: #2a180844; touch-action: none; }
+#knob { position: absolute; left: 39px; top: 39px; width: 54px; height: 54px; border-radius: 50%; background: #ffe9c8aa; pointer-events: none; }
+#keys { position: fixed; right: calc(16px + env(safe-area-inset-right)); bottom: calc(30px + env(safe-area-inset-bottom)); display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+#keys button { min-width: 78px; height: 52px; border-radius: 12px; border: 1.5px solid #ffe9c866; background: #2a180866; color: #ffe9c8; font: 600 13px system-ui, sans-serif; touch-action: none; }
+#keys button.on { background: #ffe9c8cc; color: #2a1808; }

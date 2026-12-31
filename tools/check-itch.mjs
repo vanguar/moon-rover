@@ -23,7 +23,7 @@ const errors = [];
 const total = files.reduce((s, f) => s + f.size, 0);
 const longest = files.reduce((a, f) => (f.path.length > a.length ? f.path : a), '');
 const biggest = files.reduce((a, f) => (f.size > a.size ? f : a), { path: '', size: 0 });
-for (const p of ['index.html', 'venus.html']) if (!files.some((f) => f.path === p)) errors.push(`no ${p} at the root`);
+for (const p of ['index.html', 'venus.html', 'titan.html']) if (!files.some((f) => f.path === p)) errors.push(`no ${p} at the root`);
 if (files.length > MAX_FILES) errors.push(`${files.length} files, the limit is ${MAX_FILES}`);
 if (total > MAX_TOTAL) errors.push(`${total} bytes in all, the limit is ${MAX_TOTAL}`);
 for (const f of files) {
@@ -41,7 +41,7 @@ for (const f of files) {
 
 // The itch build: relative addresses only, no service worker, no Telegram, no payment backend.
 if (files.some((f) => f.path === 'sw.js' || f.path.endsWith('.webmanifest'))) errors.push('PWA files in the itch build');
-for (const f of files.filter((x) => /^((?:index|venus)\.html|assets\/.*\.(js|css))$/.test(x.path))) {
+for (const f of files.filter((x) => /^((?:index|venus|titan)\.html|assets\/.*\.(js|css))$/.test(x.path))) {
   const s = readFileSync(join(root, f.path), 'utf8');
   if (/\b(?:src|href)="\/(?!\/)/.test(s)) errors.push(`${f.path}: absolute address in the HTML`);
   for (const bad of ['/moon-rover/', 'telegram-web-app.js', 'workers.dev', 'serviceWorker.register']) if (s.includes(bad)) errors.push(`${f.path}: contains ${bad}`);

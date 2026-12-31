@@ -1,0 +1,37 @@
+/* Titan only; everything else is shared with Venus (src/venus/page.css). */
+#mission { display: block; }
+#tale { display: none; margin-bottom: 6px; }
+.mission #tale { display: block; }
+#m-heat { background: #ffb84a; }
+#m-heat.hot { background: #7fc4ff; }
+#m-drives { background: #ff8b4a; }
+#warmth { pointer-events: auto; margin-top: 6px; padding: 8px 14px; border-radius: 999px; border: 1.5px solid #ffe9c866; background: #2a180899; color: #ffe9c8; font: 600 14px system-ui, sans-serif; cursor: pointer; }
+#warmth b { color: #ffc83d; margin-left: 6px; }
+/* The viewfinder: four corners, bright once the subject is in it. */
+#finder { position: fixed; left: 29%; right: 29%; top: 22.5%; bottom: 22.5%; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+#finder.on { opacity: 0.55; }
+#finder.good { opacity: 1; }
+#finder i { position: absolute; width: 30px; height: 30px; border: 2.5px solid #ffe9c8; }
+#finder.good i { border-color: #9dff9d; }
+#finder i:nth-child(1) { left: 0; top: 0; border-right: 0; border-bottom: 0; }
+#finder i:nth-child(2) { right: 0; top: 0; border-left: 0; border-bottom: 0; }
+#finder i:nth-child(3) { left: 0; bottom: 0; border-right: 0; border-top: 0; }
+#finder i:nth-child(4) { right: 0; bottom: 0; border-left: 0; border-top: 0; }
+/* A picture just taken, then all of them at the end. */
+#print { position: fixed; right: calc(14px + env(safe-area-inset-right)); bottom: calc(14px + env(safe-area-inset-bottom)); opacity: 0; transform: translateY(14px); transition: opacity 0.4s, transform 0.4s; pointer-events: none; }
+#print.on { opacity: 1; transform: none; }
+.touch #print { bottom: calc(190px + env(safe-area-inset-bottom)); }
+#print canvas, #strip canvas { display: block; width: 210px; height: auto; border: 3px solid #14100b; border-radius: 3px; box-shadow: 0 3px 14px #000a; }
+#strip { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#strip:not(:empty) { margin-bottom: 16px; }
+#strip canvas { width: 100%; box-sizing: border-box; box-shadow: none; }
+#keys #leap, #keys #run { height: 74px; min-width: 84px; user-select: none; }
+.touch #helm { bottom: calc(178px + env(safe-area-inset-bottom)); }
+.touch #mission { top: calc(var(--top, 8px) + env(safe-area-inset-top) + 48px); }
+.touch #info, .touch.mission #info { display: none; }
+.touch #fact, .touch.mission #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 262px); }
+@media (max-height: 520px) {
+  .touch #mission, .touch.mission #mission { top: calc(var(--top, 8px) + env(safe-area-inset-top)); }
+  .touch #fact, .touch.mission #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 48px); left: auto; right: calc(12px + env(safe-area-inset-right)); transform: none; width: min(400px, calc(100vw - 300px)); }
+  .touch #helm { bottom: calc(40px + env(safe-area-inset-bottom)); }
+}

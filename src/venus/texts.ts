@@ -1,20 +1,7 @@
+import { TITAN_STRINGS } from '../i18nTitan';
 import { VENUS_STRINGS } from '../i18nVenus';
 import { ITCH } from '../platform';
-import { telegramLang } from '../telegram';
-
-/** Language chosen in the game's settings; this page speaks Russian or English for now. */
-function chosen(): string {
-  try {
-    const s = JSON.parse(localStorage.getItem('moon-rover-settings') ?? '{}') as { lang?: string };
-    if (s.lang) return s.lang;
-  } catch {
-    /* storage unavailable */
-  }
-  return (telegramLang() ?? navigator.language).slice(0, 2).toLowerCase();
-}
-const code = chosen(), RU = ['ru', 'uk', 'be', 'kk'].includes(code);
-/** For texts that exist in all languages of the game (the purchase). */
-export const LANG = code in VENUS_STRINGS ? code : RU ? 'ru' : 'en';
+import { RU } from './lang';
 
 const TEXTS = {
   title: ['Венера, место посадки «Венеры-13»', 'Venus, the Venera 13 landing site'],
@@ -219,7 +206,7 @@ document.title = (VENUS_STRINGS[RU ? 'ru' : 'en'] ?? {}).worldVenus ?? 'Venus';
 for (const el of document.querySelectorAll<HTMLElement>('[data-i]')) el.textContent = T(el.dataset.i as keyof typeof TEXTS);
 for (const el of document.querySelectorAll<HTMLElement>('#worlds [data-world]')) {
   const w = el.dataset.world!;
-  el.textContent = w === 'venus' ? document.title : WORLDS[w][RU ? 0 : 1];
+  el.textContent = w === 'venus' ? document.title : w === 'titan' ? TITAN_STRINGS[RU ? 'ru' : 'en'].worldTitan : WORLDS[w][RU ? 0 : 1];
   // (?world= also keeps the bot's ?startapp=venus from leading straight back here.)
-  if (el instanceof HTMLAnchorElement) el.href = `./${ITCH ? 'index.html' : ''}?world=${w}${location.hash}`; // (itch.io serves no folder addresses)
+  if (el instanceof HTMLAnchorElement) el.href = w === 'titan' ? `titan.html${location.hash}` : `./${ITCH ? 'index.html' : ''}?world=${w}${location.hash}`; // (itch.io serves no folder addresses)
 }

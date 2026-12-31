@@ -60,9 +60,9 @@ export class Garage {
     if (!this.preview.available) document.querySelector<HTMLElement>('.vtab[data-v="3d"]')!.style.display = 'none';
     document.querySelectorAll<HTMLButtonElement>('.world').forEach((b) => {
       b.classList.toggle('on', b.dataset.world === world);
-      if (b.dataset.world === 'venus') {
-        // Venus has its own engine and page (venus.html, src/venus/).
-        b.addEventListener('click', () => location.assign(`venus.html${location.hash}`));
+      if (b.dataset.world === 'venus' || b.dataset.world === 'titan') {
+        // They have engines and pages of their own (venus.html, titan.html; src/venus/, src/titan/).
+        b.addEventListener('click', () => location.assign(`${b.dataset.world}.html${location.hash}`));
         return;
       }
       b.addEventListener('click', () => {

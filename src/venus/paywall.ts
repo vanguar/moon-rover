@@ -1,12 +1,12 @@
 import { TELEGRAM_STRINGS } from '../i18nTelegram';
 import { TG_API, Trial, TRIAL_SECONDS, type TgWebApp } from '../telegram';
-import { LANG } from './texts';
+import { LANG } from './lang';
 
 const DICT = TELEGRAM_STRINGS as Record<string, Record<string, string>>;
 const t = (k: string) => DICT[LANG]?.[k] ?? DICT.en[k] ?? k;
 
 /**
- * The same trial and purchase as on the Moon and Mars (src/telegram.ts): the two free minutes
+ * The trial and purchase on the pages of Venus and Titan, the same as on the Moon and Mars (src/telegram.ts): the two free minutes
  * are shared by all worlds, one payment opens everything. Outside Telegram it is free, as they are.
  */
 export function setupPaywall(wa: TgWebApp, playing: () => boolean): { readonly open: boolean } {

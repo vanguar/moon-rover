@@ -69,6 +69,13 @@ body.switching .m-wrap { opacity: 0.55; transition: opacity 0.3s; }
   background-size: 200% 100%;
   animation: planet-spin 40s linear infinite reverse;
 }
+/* Haze hides everything; only its thin bluish edge tells it from a ball. */
+.planet.titan {
+  background:
+    radial-gradient(ellipse 100% 30% at 50% 8%, #c98a3a, transparent 85%),
+    radial-gradient(circle at 42% 40%, #eeb35c, #b06f26);
+  box-shadow: 0 0 4px 1px #8fb4e655;
+}
 @keyframes planet-spin { from { background-position: 0 0; } to { background-position: -200% 0; } }
 .world-note { font: 13px var(--mono); color: var(--dim); }
 /* Landing sites of the current world (shown when it has more than one). */
