@@ -707,7 +707,7 @@ export class Game {
     this.eva = new Astronaut(this.terrain, ground, x, z, Math.atan2(f.x, f.z), (px, pz, br) => this.hardwareAt(px, pz, br));
     void setModelDetail(this.eva.object, this.q.roverDetail);
     if (!this.footprints) {
-      this.footprints = new Footprints(this.terrain, this.sunDir, 0.5 / world().radius);
+      this.footprints = new Footprints(this.terrain, this.sunDir);
       this.scene.add(this.footprints.mesh);
       this.footprints.mesh.renderOrder = 0.9; // before the crew's old prints: these lie over them
     }
@@ -1735,7 +1735,7 @@ export class Game {
     if (s?.alsep) spots.push({ x: s.alsep.x, z: s.alsep.z, n: 260, r: 5 });
     for (const h of this.terrain.meta.hardware ?? []) spots.push({ x: h.x, z: h.z, n: 45, r: 1.8 });
     if (s?.lrv) spots.push({ x: s.lrv.x, z: s.lrv.z, n: 140, r: 3 });
-    const prints = new Footprints(this.terrain, this.sunDir, 0.5 / world().radius, spots.reduce((n, p) => n + p.n, 200));
+    const prints = new Footprints(this.terrain, this.sunDir, spots.reduce((n, p) => n + p.n, 200));
     // (Not on the pads, nor under the engine.)
     const pads = [0, 1, 2, 3].map((i) => [L.x + Math.cos((i * Math.PI) / 2) * 4.1, L.z + Math.sin((i * Math.PI) / 2) * 4.1]);
     prints.trample(lm, spots, (x, z) => Math.hypot(x - L.x, z - L.z) < 1.9 || pads.some(([a, b]) => Math.hypot(x - a, z - b) < 0.65) || this.solids.some((o) => Math.hypot(x - o.x, z - o.z) < o.r + 0.15));

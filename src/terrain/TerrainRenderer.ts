@@ -4,6 +4,7 @@ import type { QualitySettings } from '../config';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
 import { GROUND_TILE_GLSL } from '../render/groundTile';
 import { MOON_TILE_GLSL } from '../render/moonTile';
+import { soil } from '../render/soilMark';
 import { MARS_SOIL_GLSL } from '../render/marsSoil';
 import { chunkIndex } from './chunkIndex';
 import { PAVE_BURY, PAVE_MIN, PAVE_N, PAVE_RANGE, PAVE_SIZE } from './Pavement';
@@ -96,6 +97,8 @@ export class TerrainRenderer {
       t.needsUpdate = true;
     }
     ortho.colorSpace = THREE.SRGBColorSpace;
+    soil.uSoilMap.value = ortho;
+    soil.uSoilSize.value.set(meta.sizeX, meta.sizeZ);
     const dtmNormals = this.buildNormalTexture(terrain);
     ortho.anisotropy = 8;
     ortho.generateMipmaps = true;
