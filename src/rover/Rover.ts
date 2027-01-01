@@ -7,6 +7,7 @@ import { applyWear, WEAR_HITS } from './models/wear';
 import { RoverDamage } from './Damage';
 import { disposeTree } from '../render/dispose';
 import type { RoverModel } from './models/kit';
+import { LRV_CHEVRONS } from './model';
 import type { RoverSpec } from './specs';
 
 export interface DriveInput {
@@ -717,7 +718,7 @@ export class Rover {
         // Motion blur of the chevrons only when they really smear (> ~1/3 pitch per frame
         // at 60 Hz, i.e. above ~12 km/h), eased over time so it never flickers; the
         // chevrons themselves stay solid.
-        const travel = Math.abs(this.wheelRimSpeed[i]) / 60 / ((2 * Math.PI * this.wheelRadius) / 18);
+        const travel = Math.abs(this.wheelRimSpeed[i]) / 60 / ((2 * Math.PI * this.wheelRadius) / LRV_CHEVRONS);
         const target = THREE.MathUtils.smoothstep(travel, 0.3, 0.6) * 0.6;
         wv.blurMat.opacity += (target - wv.blurMat.opacity) * Math.min(1, dt * 3);
       }

@@ -3,6 +3,7 @@ import { shadowMix } from '../render/ShadowBaker';
 import type { QualitySettings } from '../config';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
 import { GROUND_TILE_GLSL } from '../render/groundTile';
+import { MOON_TILE_GLSL } from '../render/moonTile';
 import { MARS_SOIL_GLSL } from '../render/marsSoil';
 import { chunkIndex } from './chunkIndex';
 import { PAVE_BURY, PAVE_MIN, PAVE_N, PAVE_RANGE, PAVE_SIZE } from './Pavement';
@@ -28,7 +29,7 @@ export class TerrainRenderer {
   readonly group = new THREE.Group();
   /** The ground material in use (one per quality variant, see setQuality). */
   material: THREE.MeshLambertMaterial;
-  /** Shader variants by key (ground level, crater shadows). */
+  /** Shader variants by key (ground level). */
   private variants = new Map<string, THREE.MeshLambertMaterial>();
   readonly uniforms: {
     uRover: { value: THREE.Vector2 };
@@ -145,7 +146,7 @@ export class TerrainRenderer {
       paveTex.needsUpdate = true;
     }
     this.material = makeLunar(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'terrain', (shader) => {
-      // (GROUND and CRATER_SHADOWS come from the variant's material.defines.)
+      // (GROUND comes from the variant's material.defines.)
       shader.defines = { ...(shader.defines ?? {}), MARS: this.mars ? 1 : 0, PAVE: paveTex ? 1 : 0 };
       Object.assign(shader.uniforms, {
         uOrtho: { value: ortho },
@@ -268,6 +269,8 @@ ${NOISE_GLSL}
 ${MARS_SOIL_GLSL}
 #if MARS > 0
 ${GROUND_TILE_GLSL}
+#else
+${MOON_TILE_GLSL}
 #endif
 // Weight of the photo tile (i, j): 0 if not in the atlas, fading in after it arrives.
 float detFade(vec2 ij) {
@@ -309,157 +312,6 @@ bool craterAt(vec2 p, float reach, vec2 c, vec2 ij, float cell, float seed, out 
   depth = 2.0 * R * (0.006 + 0.016 * age * age + 0.055 * pow(age, 10.0) + 0.12 * fresh) * CRATER_D;
   rim = depth * (0.05 + 0.35 * fresh);
   return true;
-}
-// Cast shadows of sub-metre craters (low Sun: the up-Sun inner wall is in shadow).
-// Marches the bowl profile toward the Sun; returns 1 lit .. 0 shadowed.
-float craterShadow(vec2 p, float cell, float seed, vec2 s2, float tanEl) {
-  vec2 c = floor(p / cell);
-  float lit = 1.0;
-  for (int j = -uOne; j <= uOne; j++) {
-    for (int i = -uOne; i <= uOne; i++) {
-      vec2 ctr; float R, depth, rim, fresh;
-      if (!craterAt(p, 1.0, c, vec2(float(i), float(j)), cell, seed, ctr, R, depth, rim, fresh)) continue;
-      vec2 d = p - ctr;
-      float q0 = length(d) / R, b0 = 1.0 - q0 * q0;
-      float h0 = -depth * b0 * b0;
-      for (int k = 1; k <= uFive; k++) {
-        float sk = float(k) * 0.4 * R;
-        float q = length(d + s2 * sk) / R;
-        float b = max(1.0 - q * q, 0.0);
-        float e = (q - 1.0) / mix(0.4, 0.22, fresh);
-        float hk = -depth * b * b + rim * exp(-e * e);
-        lit = min(lit, smoothstep(-0.004, 0.004, h0 + sk * tanEl - hk));
-      }
-    }
-  }
-  return lit;
-}
-// Lunar rock fragments lying on the regolith: one irregular clast per occupied cell.
-// Returns (dh/dx, dh/dz, coverage, cast shadow on the soil: 1 lit .. 0); tone = clast albedo factor.
-vec4 clastField(vec2 p, float cell, float seed, float density, vec2 s2, float cotEl, float fp, out float tone) {
-  vec2 c = floor(p / cell);
-  vec4 acc = vec4(0.0, 0.0, 0.0, 1.0);
-  float best = 0.0;
-  tone = 1.0;
-  for (int j = -uOne; j <= uOne; j++) {
-    for (int i = -uOne; i <= uOne; i++) {
-      vec2 id = mod(c + vec2(float(i), float(j)), 4096.0);
-      if (lhash12(id + seed) > density) continue;
-      vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 5.1), lhash12(id + seed + 9.7))) * cell;
-      // Size-frequency: many small fragments, few large ones.
-      float R = cell * (0.06 + 0.26 * pow(lhash12(id + seed + 2.3), 2.6));
-      // A fragment smaller than about a pixel is not drawn, nor is its shadow: a shadow
-      // without the stone that casts it reads as a black dash (pepper on the plain).
-      float vis = smoothstep(0.4 * fp, 1.2 * fp, R);
-      if (vis <= 0.0) continue;
-      vec2 d = p - ctr;
-      // Cheap reject: beyond the clast and its longest possible shadow.
-      float reach = R * 1.4 + min(R * cotEl, 3.0 * cell);
-      if (dot(d, d) > reach * reach) continue;
-      float a = lhash12(id + seed + 7.7) * 6.2832;
-      vec2 e = vec2(dot(d, vec2(cos(a), sin(a))), dot(d, vec2(-sin(a), cos(a)))) * vec2(1.0, 1.0 + 0.7 * lhash12(id + seed + 1.9));
-      float ang = atan(e.y, e.x);
-      // Angular outline (impact fragments are blocky, not round).
-      float r = length(e) * (1.0 + 0.16 * sin(ang * 3.0 + lhash12(id + seed + 3.3) * 6.28) + 0.1 * sin(ang * 5.0 + seed) + 0.05 * sin(ang * 9.0));
-      float H = R * (0.55 + 0.45 * lhash12(id + seed + 4.4));
-      if (r < R) {
-        float q = r / R;
-        float k = sqrt(max(1.0 - q * q, 1e-3));
-        float h = H * k;
-        if (h * vis > best) {
-          best = h * vis;
-          // Rounded-blocky profile; faceted by a little noise so tops are not flat plates.
-          float sl = clamp(-H / R * q / max(k, 0.12), -5.0, 5.0);
-          vec3 fn = lnoised((p - ctr) / R * 2.3 + id);
-          acc.xy = ((r > 1e-5 ? d / length(d) : vec2(0.0)) * sl + fn.yz * 0.35) * vis;
-          acc.z = smoothstep(1.0, 0.86, q) * vis;
-          // Breccias and anorthosite are brighter than the soil, basalts darker; dust-coated tops.
-          // Basalt (darker) to breccia/anorthosite (brighter) than the soil; mottled grain.
-          tone = (0.55 + 0.75 * lhash12(id + seed + 6.6)) * (0.8 + 0.4 * fn.x) * (0.85 + 0.3 * lnoised(p * 90.0 + id).x);
-        }
-      } else {
-        // Shadow of the clast on the soil, swept down-Sun (length H·cot(elevation)).
-        float L = min(H * cotEl, 3.0 * cell);
-        float t = dot(d, -s2);
-        float perp = length(d + s2 * t);
-        float w = R * 0.85 * sqrt(max(1.0 - t / (L + 0.5 * R), 0.0));
-        if (t > 0.0 && w > 1e-4) acc.w = min(acc.w, mix(1.0, smoothstep(w * 0.75, w, perp), vis)); // (smoothstep with equal edges is undefined)
-      }
-    }
-  }
-  return acc;
-}
-// Crumbly soil surface: rounded clods of random size at random spots, 3 sizes (cells of
-// 7, 3 and 1.2 cm) - a jittered cell sow, no noise lattice, so no squares or mazes.
-// Each clod also casts its shadow down-Sun (s2: toward the Sun, cotEl = cot elevation),
-// all in one pass. Faded as it shrinks below a few pixels. Returns (height m, slope, lit).
-vec4 crumb(vec2 p, float fp, vec2 s2, float cotEl) {
-  vec3 acc = vec3(0.0);
-  float shadowH = 0.0;
-  // Four sizes: decimetre clods (seen out to ~15 m, as the lumpy ground of AS11-40-5880),
-  // then 7, 3 and 1.3 cm cells.
-  float cell = 0.17;
-  for (int o = 0; o < 4; o++) {
-    // A long fade: a crumb gives way to the soil around it as it shrinks from ~12 px to ~2 px.
-    float wo = 1.0 - smoothstep(cell * 0.05, cell * 0.3, fp);
-    if (wo > 0.0) {
-      float seed = 41.0 + float(o) * 17.0;
-      // The 3×3 search is centred half a cell toward the Sun: it sees every clod whose
-      // body (≤ ½ cell) covers p and every one whose shadow (≤ 1 cell) reaches it.
-      vec2 c = floor((p + s2 * cell * 0.5) / cell);
-      vec3 oc = vec3(0.0);
-      for (int j = -uOne; j <= uOne; j++) {
-        for (int i = -uOne; i <= uOne; i++) {
-          vec2 id = mod(c + vec2(float(i), float(j)), 4096.0);
-          vec2 cw = (c + vec2(float(i), float(j))) * cell;
-          // Not a pavement: most of the surface is fine powder; clods gather in patches
-          // (kicked-up, compacted soil) and thin out to almost none elsewhere.
-          // The smallest (granules) cover most of the ground: the soil is a loose, lumpy mass.
-          float dens = o == 0 ? 0.04 + 0.22 * smoothstep(0.4, 0.8, lnoised(cw * 0.7 + seed).x)
-                     : o == 1 ? 0.06 + 0.25 * smoothstep(0.4, 0.8, lnoised(cw * 1.6 + seed).x)
-                     : o == 2 ? 0.15 + 0.45 * smoothstep(0.3, 0.8, lnoised(cw * 1.6 + seed).x)
-                     : 0.4 + 0.45 * smoothstep(0.2, 0.7, lnoised(cw * 1.6 + seed).x);
-          if (lhash12(id + seed + 0.6) > dens) continue;
-          vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 5.1), lhash12(id + seed + 9.7))) * cell;
-          // Size-frequency: many small clods, few big.
-          float R = cell * (0.14 + 0.36 * pow(lhash12(id + seed + 2.3), 2.0));
-          vec2 d = p - ctr;
-          // Rounded crumbs stand about half as high as they are wide (no flat flakes).
-          float H = R * (0.3 + 0.35 * lhash12(id + seed + 4.4)) * wo;
-          float L = min(H * cotEl, cell);
-          if (dot(d, d) > (R + L) * (R + L)) continue;
-          // A little elongated and turned at random.
-          float an = lhash12(id + seed + 7.7) * 6.2832, ca = cos(an), sa = sin(an);
-          float sy = 1.0 + 0.5 * lhash12(id + seed + 1.9);
-          vec2 e = vec2(dot(d, vec2(ca, sa)), dot(d, vec2(-sa, ca))) * vec2(1.0, sy);
-          // Ragged outline (crumbs break off), not a round blob.
-          float ang = atan(e.y, e.x), ph = lhash12(id + seed + 3.3) * 6.28;
-          float rag = 1.0 + 0.18 * sin(ang * 3.0 + ph) + 0.1 * sin(ang * 5.0 + ph * 2.0) + 0.06 * sin(ang * 8.0 + ph * 3.0);
-          float Rr = R / rag;
-          float q = dot(e, e) / (Rr * Rr);
-          if (q < 1.0) {
-            // Steep-sided, round-topped clod (h = H·√k): a crisp edge and a crisp shadow.
-            float sk = sqrt(max(1.0 - q, 1e-3));
-            if (H * sk > oc.x) {
-              vec2 ge = -H / sk / (Rr * Rr) * e * vec2(1.0, sy);
-              float gl = length(ge);
-              ge *= min(gl, 4.0) / max(gl, 1e-5);
-              oc = vec3(H * sk, ca * ge.x - sa * ge.y, sa * ge.x + ca * ge.y);
-            }
-          } else {
-            // Its shadow on the soil: the ray from its top falls to the ground over L.
-            float t = dot(d, -s2);
-            float perp = length(d + s2 * t);
-            float w = R * 0.9 * sqrt(max(1.0 - t / (L + 0.5 * R), 0.0));
-            if (t > 0.0 && w > 1e-4) shadowH = max(shadowH, H * max(1.0 - t / max(L, 1e-4), 0.0) * (1.0 - smoothstep(w * 0.7, w, perp)));
-          }
-        }
-      }
-      acc += oc;
-    }
-    cell *= 0.42;
-  }
-  return vec4(acc, 1.0 - smoothstep(-0.0002, 0.0004, shadowH - acc.x));
 }
 // Sub-metre craters (below DTM and mesh resolution): one random crater per cell,
 // parabolic bowl + raised rim; returns (height, d/dx, d/dz).
@@ -625,7 +477,9 @@ float fp = max(length(fwidth(vWorldP.xz)), 1e-4);
 vec2 grad = vec2(0.0);
 float albedoVar = 0.0;
 float freq = 0.3, amp = 0.16;
-#if GROUND == 0
+#if MARS == 0
+#define OCTAVES 2 // (the finer relief of the Moon is in its tiles)
+#elif GROUND == 0
 #define OCTAVES 4
 #else
 #define OCTAVES 6
@@ -651,17 +505,7 @@ for (int o = 0; o < OCTAVES; o++) {
   albedoVar += (nd.x - 0.5) * w * (o < 3 ? 0.10 : 0.05);
   freq *= 2.6; amp *= 0.33;
 }
-// Craterlets: 0.6 m and 2 m cells, faded when smaller than a pixel.
-float ejecta = 0.0, ejDummy = 0.0;
-#if MARS == 0
-// Fade by screen footprint, gently, so craterlets do not vanish a few metres away.
-float wc1 = clamp(1.6 - fp * 0.9, 0.0, 1.0);
-// 2-6 m craters: below what the 2 m DTM resolves, above the 2.2 m field.
-float wc0 = clamp(1.6 - fp * 1.2, 0.0, 1.0);
-if (wc0 > 0.0) grad += craterField(vWorldP.xz + 31.0, 7.0, 53.0, ejecta).yz * wc0;
-ejecta *= wc0;
-if (wc1 > 0.0) grad += craterField(vWorldP.xz, 2.2, 11.0, ejecta).yz * wc1;
-#endif
+float ejDummy = 0.0;
 float slopeAlb = 1.0;
 #if MARS == 0 && GROUND > 0
 {
@@ -671,10 +515,9 @@ float slopeAlb = 1.0;
   // (the mare plain has its own real craters), each size while bigger than ~2 px.
   float massif = 1.0 - smoothstep(0.93, 0.98, normalize(vNormalW).y);
   if (massif > 0.0) {
-    float wm1 = clamp(1.6 - fp * 0.12, 0.0, 1.0), wm2 = clamp(1.6 - fp * 0.4, 0.0, 1.0), wm3 = clamp(1.6 - fp * 1.2, 0.0, 1.0);
+    float wm1 = clamp(1.6 - fp * 0.12, 0.0, 1.0), wm2 = clamp(1.6 - fp * 0.4, 0.0, 1.0);
     if (wm1 > 0.0) grad += craterField(vWorldP.xz, 40.0, 71.0, ejDummy).yz * wm1 * massif * 0.7;
     if (wm2 > 0.0) grad += craterField(vWorldP.xz + 13.0, 12.0, 83.0, ejDummy).yz * wm2 * massif * 0.8;
-    if (wm3 > 0.0) grad += craterField(vWorldP.xz + 7.0, 4.0, 97.0, ejDummy).yz * wm3 * massif * 0.8;
     vec3 hm = lnoised(vWorldP.xz * 0.07 + 5.5);
     grad += hm.yz * 0.07 * 1.2 * massif * clamp(1.6 - fp * 0.3, 0.0, 1.0);
     // The slope's frame from the smoothed DTM normal (the mesh normal jumps triangle to
@@ -716,10 +559,6 @@ float slopeAlb = 1.0;
     }
   }
 }
-#endif
-#if GROUND > 1 && MARS == 0
-float wc2 = clamp(1.6 - fp * 3.0, 0.0, 1.0);
-if (wc2 > 0.0) grad += craterField(vWorldP.xz, 0.7, 29.0, ejecta).yz * wc2;
 #endif
 #if MARS > 0
 // HiRISE photographed the floor with the Sun ~35° high: the transverse ripples
@@ -1067,90 +906,25 @@ for (int k = 0; k < 12; k++) {
   float halo = q < 1.0 ? 0.8 : exp(-(q - 1.0) * 1.3) * rays;
   diffuseColor.rgb *= 1.0 + 0.9 * halo;
 }
-// Sun geometry for sub-pixel cast shadows.
-vec2 s2 = uSunShadow.xy;
-float cotEl = uSunShadow.z;
-microLit = 1.0;
-// Cast shadows inside craterlets (9 cells × 5 march steps): 2 m field from Medium up,
-// the 0.7 m field on Ultra.
-#if GROUND > 0 && CRATER_SHADOWS > 0
-// Shadows only near: farther the relief shading alone reads.
-float wc0s = wc0 * (1.0 - smoothstep(0.12, 0.3, fp));
-if (wc0s > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz + 31.0, 7.0, 53.0, s2, 1.0 / cotEl), wc0s));
-if (wc1 > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz, 2.2, 11.0, s2, 1.0 / cotEl), wc1));
-#endif
-#if GROUND > 2
-if (wc2 > 0.0) microLit = min(microLit, mix(1.0, craterShadow(vWorldP.xz, 0.7, 29.0, s2, 1.0 / cotEl), wc2));
-#endif
-// Rock fragments and clods: more on bright (fresh, blocky) ejecta, as on every Apollo
-// surface photograph; brighter than the soil, with hard shadows down-Sun.
-float fresh = smoothstep(0.9, 1.6, ortho / max(textureLod(uOrtho, mapUv, 6.0).r, 0.02));
-// Fresh small craters: immature, brighter ejecta strewn with blocks.
-diffuseColor.rgb *= 1.0 + 0.45 * ejecta;
-fresh = max(fresh, ejecta);
-float wl1 = clamp(1.6 - fp * 2.2, 0.0, 1.0);
-float wl2 = clamp(1.6 - fp * 7.0, 0.0, 1.0);
-float clastMask = 0.0, clastTone = 1.0, tn;
-if (wl1 > 0.0) {
-  vec4 cl = clastField(vWorldP.xz, 0.55, 61.0, mix(0.07, 0.3, fresh), s2, cotEl, fp, tn);
-  grad += cl.xy * wl1;
-  clastMask = cl.z * wl1;
-  clastTone = tn;
-  microLit = min(microLit, mix(1.0, cl.w, wl1));
-}
-#if GROUND < 2
-wl2 = 0.0; // fine gravel only on High and Ultra
-#endif
-if (wl2 > 0.0) {
-  vec4 cg = clastField(vWorldP.xz, 0.14, 83.0, mix(0.22, 0.45, fresh), s2, cotEl, fp, tn);
-  grad += cg.xy * wl2 * 0.8;
-  if (cg.z * wl2 > clastMask) { clastMask = cg.z * wl2 * 0.9; clastTone = tn; }
-  microLit = min(microLit, mix(1.0, cg.w, wl2 * 0.9));
-}
-#if GROUND > 1
-// Close up (a pixel under ~5 mm) the soil is no smooth powder: a crumbly mat of
-// centimetre clods (agglutinates, soil aggregates), granules and chips, each with a
-// tiny shadow in the low Sun - as in the Apollo close-up stereo frames (AS11-45-6699,
-// AS12-57-8448) and around every bootprint.
-// (Ultra out to ~15 m; High only to ~8 m - the decimetre clods cost a few ms a frame.)
-#if GROUND > 2
-float wl3 = 1.0 - smoothstep(0.03, 0.06, fp);
-#else
-float wl3 = 1.0 - smoothstep(0.016, 0.032, fp);
-#endif
-if (wl3 > 0.0) {
-  // Clods and chips, 3-15 mm, close to the soil's own tone.
-  float wl3c = 1.0 - smoothstep(0.002, 0.009, fp);
-  vec4 cc = clastField(vWorldP.xz + 3.7, 0.05, 97.0, 0.5, s2, cotEl, fp, tn);
-  grad += cc.xy * wl3c * 0.6;
-  if (cc.z * wl3c > clastMask) { clastMask = cc.z * wl3c * 0.8; clastTone = mix(1.0, tn, 0.3) / 1.15; }
-  microLit = min(microLit, mix(1.0, cc.w, wl3c * 0.85));
-  // Crumbly relief between them, 3.5 cm to 2 mm clods, each with its shadow.
-  vec4 cr = crumb(vWorldP.xz, fp, s2, cotEl);
-  grad += cr.yz;
-  float litC = cr.w;
-  // Powder between the clods: millimetre roughness (rotated value noise, Nyquist-faded).
-  float wpw = 1.0 - smoothstep(0.0015, 0.004, fp);
-  if (wpw > 0.0) {
-    mat2 Rp = mat2(0.28, 0.96, -0.96, 0.28);
-    vec3 pw = lnoised(Rp * vWorldP.xz * 160.0 + 3.0);
-    grad += (pw.yz * Rp) * 160.0 * 0.0007 * wpw;
-  }
-  microLit = min(microLit, mix(1.0, litC, wl3 * 0.8));
-  // Hollows between the lumps a little darker (shadowed multiple scattering).
-  diffuseColor.rgb *= 1.0 + (min(cr.x * 120.0, 0.6) - 0.1) * 0.25 * wl3;
-  // Millimetre grains: a stipple only where a pixel is under ~1.5 mm.
-  float wg = clamp(1.5 - fp * 700.0, 0.0, 1.0);
-  if (wg > 0.0) diffuseColor.rgb *= 1.0 + (smoothstep(0.6, 0.8, lnoised(mat2(0.6, 0.8, -0.8, 0.6) * vWorldP.xz * 380.0 + 9.0).x) * 0.3 - 0.06) * wg;
-}
-#endif
-diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * clastTone * 1.15, clastMask);
-// Granular speckle of the soil itself (cm-sized aggregates).
-float wsp = clamp(1.5 - fp * 25.0, 0.0, 1.0);
-if (wsp > 0.0) {
-  vec3 gn = lnoised(vWorldP.xz * 38.0);
-  grad += gn.yz * 0.012 * wsp;
-  diffuseColor.rgb *= 1.0 + (lnoised(mat2(0.8, 0.6, -0.6, 0.8) * vWorldP.xz * 70.0).x - 0.5) * 0.16 * wsp;
+// The regolith's relief at three scales (src/render/moonTile.ts): worn craters a few metres
+// wide, dents and bumps, clods and crust - with their shadows, out to the horizon.
+{
+  vec2 gx = dFdx(vWorldP.xz), gy = dFdy(vWorldP.xz);
+  // Rougher round fresh craters (paler in the photograph) and in patches of its own.
+  float fresh = smoothstep(0.9, 1.6, ortho / max(textureLod(uOrtho, mapUv, 6.0).r, 0.02));
+  float rough = clamp(smoothstep(0.35, 0.7, lnoised(vWorldP.xz * 0.011 + 13.0).x * 0.6 + lnoised(vWorldP.xz * 0.043 + 3.0).x * 0.4) + fresh, 0.05, 0.95);
+  float w0 = 1.0 - smoothstep(0.1, 0.3, fp);
+  vec4 t0 = w0 > 0.0 ? moonTile(vWorldP.xz, gx, gy, 0, rough) : vec4(0.0);
+  // (The fine relief bites into the outlines of the coarse: close up these would be blurred blots.)
+  vec2 pc = vWorldP.xz + t0.xy * 0.07 * w0;
+  vec4 t1 = moonTile(pc, gx, gy, 1, rough), t2 = moonTile(pc + t1.xy * 0.2, gx, gy, 2, rough);
+  grad += t2.xy + t1.xy + t0.xy * w0;
+  // The shadows are those of level ground: a slope turned to the Sun has fewer.
+  float face = dot(normalize(vNormalW), normalize(vec3(uSunShadow.x * uSunShadow.z, 1.0, uSunShadow.y * uSunShadow.z))) * sqrt(1.0 + uSunShadow.z * uSunShadow.z);
+  float lit = t2.z * t1.z * mix(1.0, t0.z, w0);
+  // (The photograph's brightness is the mean of light and shade: what the shadows take, the rest gives back.)
+  microLit = mix(lit * 1.2, 1.0, smoothstep(1.3, 2.4, face));
+  diffuseColor.rgb *= 1.0 + 1.3 * (t2.w + t1.w + t0.w * w0);
 }
 #endif
 // Baked far-field cast shadow of the DTM; faded out where the real-time shadow map is valid.
@@ -1355,15 +1129,14 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
   /** Resolves when the ground shader of the last chosen quality is in use. */
   variantReady: Promise<void> = Promise.resolve();
 
-  /** (Mars has no craterlet fields: levels 1-3 are the same shader there.) */
+  /** (What differs: the filter of the photographs, the photo tiles; on Mars levels 1-3 are the same.) */
   private variantKey(q: QualitySettings): string {
-    return this.mars ? `${Math.min(q.ground, 1)}-0` : `${q.ground}-${q.craterShadows ? 1 : 0}`;
+    return `${Math.min(q.ground, this.mars ? 1 : 2)}`;
   }
 
   private setupVariant(m: THREE.MeshLambertMaterial, q: QualitySettings): void {
     const key = this.variantKey(q);
-    const [ground, cs] = key.split('-').map(Number);
-    m.defines = { ...(m.defines ?? {}), GROUND: ground, CRATER_SHADOWS: cs };
+    m.defines = { ...(m.defines ?? {}), GROUND: Number(key) };
     m.customProgramCacheKey = () => `lunar-terrain-${key}`;
     m.needsUpdate = true;
   }

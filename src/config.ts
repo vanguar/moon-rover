@@ -19,10 +19,8 @@ export interface QualitySettings {
   maxRocks: number;
   dustParticles: number;
   stars: number;
-  /** Ground shader variant: 0 = the plain one for the weakest GPUs, 1-3 = craterlet fields (Moon). */
+  /** Ground shader variant: 0 = the plain one for the weakest GPUs, 1-3 = finer filtering and photo tiles. */
   ground: 0 | 1 | 2 | 3;
-  /** Cast shadows inside the ground shader's craterlets. */
-  craterShadows: boolean;
   /** Subdivision of the cobbles' and the gravel's shapes (3 = full). */
   rockDetail: 1 | 2 | 3;
   gravelDetail: 1 | 2 | 3;
@@ -42,31 +40,31 @@ const PRESETS: Record<QualityLevel, Omit<QualitySettings, 'level' | 'pixelRatio'
     maxPixelRatio: 1, minPixelRatio: 0.55, shadowMapSize: 1024, shadowRange: 20, drawDistance: 900,
     lodSegments: [128, 64, 32, 16, 8], lodDistances: [40, 150, 400, 800],
     rockRadius: 64, rockDensity: 0.3, maxRocks: 1200, dustParticles: 600, stars: 1500,
-    ground: 0, craterShadows: false, rockDetail: 1, gravelDetail: 1, rockLod: 90, rockShadowRange: 25, rockMinAngle: 0.004, roverDetail: 0.3,
+    ground: 0, rockDetail: 1, gravelDetail: 1, rockLod: 90, rockShadowRange: 25, rockMinAngle: 0.004, roverDetail: 0.3,
   },
   low: {
     maxPixelRatio: 1.25, minPixelRatio: 0.75, shadowMapSize: 2048, shadowRange: 30, drawDistance: 1600,
     lodSegments: [128, 64, 32, 16, 8], lodDistances: [90, 340, 900, 1700],
     rockRadius: 110, rockDensity: 0.45, maxRocks: 2500, dustParticles: 1200, stars: 2500,
-    ground: 1, craterShadows: false, rockDetail: 2, gravelDetail: 1, rockLod: 100, rockShadowRange: 45, rockMinAngle: 0.002, roverDetail: 0.5,
+    ground: 1, rockDetail: 2, gravelDetail: 1, rockLod: 100, rockShadowRange: 45, rockMinAngle: 0.002, roverDetail: 0.5,
   },
   medium: {
     maxPixelRatio: 1.25, minPixelRatio: 0.75, shadowMapSize: 2048, shadowRange: 40, drawDistance: 2600,
     lodSegments: [128, 64, 32, 16, 8], lodDistances: [150, 580, 1500, 2700],
     rockRadius: 170, rockDensity: 0.7, maxRocks: 6000, dustParticles: 2500, stars: 4500,
-    ground: 1, craterShadows: true, rockDetail: 3, gravelDetail: 2, rockLod: 130, rockShadowRange: 100, rockMinAngle: 0.0012, roverDetail: 1,
+    ground: 1, rockDetail: 3, gravelDetail: 2, rockLod: 130, rockShadowRange: 100, rockMinAngle: 0.0012, roverDetail: 1,
   },
   high: {
     maxPixelRatio: 1.5, minPixelRatio: 0.75, shadowMapSize: 4096, shadowRange: 50, drawDistance: 3800,
     lodSegments: [256, 128, 64, 32, 16], lodDistances: [90, 380, 900, 1900],
     rockRadius: 240, rockDensity: 1.0, maxRocks: 12000, dustParticles: 5000, stars: 7000,
-    ground: 2, craterShadows: true, rockDetail: 3, gravelDetail: 3, rockLod: 160, rockShadowRange: Infinity, rockMinAngle: 0.0012, roverDetail: 1,
+    ground: 2, rockDetail: 3, gravelDetail: 3, rockLod: 160, rockShadowRange: Infinity, rockMinAngle: 0.0012, roverDetail: 1,
   },
   ultra: {
     maxPixelRatio: 3, minPixelRatio: 0.75, shadowMapSize: 4096, shadowRange: 70, drawDistance: 5000,
     lodSegments: [256, 128, 64, 32, 16], lodDistances: [140, 500, 1200, 2500],
     rockRadius: 320, rockDensity: 1.2, maxRocks: 20000, dustParticles: 8000, stars: 9000,
-    ground: 3, craterShadows: true, rockDetail: 3, gravelDetail: 3, rockLod: 160, rockShadowRange: Infinity, rockMinAngle: 0.0012, roverDetail: 1,
+    ground: 3, rockDetail: 3, gravelDetail: 3, rockLod: 160, rockShadowRange: Infinity, rockMinAngle: 0.0012, roverDetail: 1,
   },
 };
 

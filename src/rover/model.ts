@@ -5,6 +5,8 @@ import { InstrumentPanel } from './InstrumentPanel';
 import { approach, bakeByMaterial, canvasTex, type RoverAnimState, type RoverModel, type WheelVisual } from './models/kit';
 
 export const WHEEL_VIS_R = 0.409;
+/** Titanium chevrons round one tyre (the prints in Tracks.ts use the same number). */
+export const LRV_CHEVRONS = 30;
 
 /** Box with rounded edges (real panels and boxes have bent edges and radii, not knife edges). */
 function rbox(w: number, h: number, d: number): THREE.BufferGeometry {
@@ -71,7 +73,9 @@ export function buildLrvModel(): RoverModel {
   const mylar = new THREE.MeshStandardMaterial({ color: 0xf2f2f4, metalness: 1, roughness: 0.08 });
   const whitePaint = new THREE.MeshStandardMaterial({ color: 0xe9e7e2, metalness: 0, roughness: 0.55 });
   const mirror = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 1, roughness: 0.02 });
-  const fenderMat = new THREE.MeshStandardMaterial({ color: 0x9ea6ae, metalness: 0.15, roughness: 0.55, side: THREE.DoubleSide });
+  // Fibreglass, copper-brown under the dust (AS15-88-11901, AS16-113-18339), not bare metal.
+  const fenderMat = new THREE.MeshStandardMaterial({ color: 0x5e483c, metalness: 0.05, roughness: 0.7, side: THREE.DoubleSide });
+  const cloth = new THREE.MeshStandardMaterial({ color: 0xd9d6cd, metalness: 0, roughness: 0.95 }); // Beta cloth
   const webbing = new THREE.MeshStandardMaterial({ color: 0x6f7c88, metalness: 0, roughness: 0.95, side: THREE.DoubleSide });
   const black = new THREE.MeshStandardMaterial({ color: 0x141516, metalness: 0.2, roughness: 0.7 });
   const lens = new THREE.MeshStandardMaterial({ color: 0x101820, metalness: 0.3, roughness: 0.05 });
@@ -137,6 +141,8 @@ export function buildLrvModel(): RoverModel {
     tube(V(0, 0.12, 0), p, 0.006, alu, hga);
   }
   tube(V(0, 0.12, 0), V(0, 0.32, 0), 0.01, alu, hga);
+  // Its white coaxial cable, hanging in a loop to the relay (AS15-88-11901).
+  add(new THREE.TubeGeometry(new THREE.CatmullRomCurve3([V(-0.5, 1.9, 1.48), V(-0.42, 1.55, 1.44), V(-0.36, 0.98, 1.5), V(-0.2, 0.74, 1.56), V(-0.1, 0.62, 1.53), V(-0.08, 0.5, 1.48)]), 32, 0.008, 6), cloth, 0, 0, 0);
   // TV camera (GCTA) on its mast: pan/tilt head, white body with mirror radiator, lens and sunshade.
   tube(V(-0.12, 0.52, 1.58), V(-0.12, 1.12, 1.6), 0.022, alu);
   const tvHead = new THREE.Group();
@@ -194,7 +200,7 @@ export function buildLrvModel(): RoverModel {
   // ---- Aft chassis: tool & sample pallet, sample bags, gnomon and tongs.
   add(rbox(1.3, 0.3, 0.55), gold, 0, 0.08, -1.3);
   add(rbox(1.25, 0.04, 0.5), alu, 0, 0.25, -1.3);
-  for (const [x, z] of [[-0.35, -1.25], [0.0, -1.35], [0.35, -1.25]] as const) add(rbox(0.28, 0.3, 0.2), webbing, x, 0.42, z);
+  for (const [x, z] of [[-0.35, -1.25], [0.0, -1.35], [0.35, -1.25]] as const) add(rbox(0.28, 0.3, 0.2), cloth, x, 0.42, z);
   tube(V(0.55, 0.25, -1.5), V(0.62, 1.2, -1.6), 0.01, alu);
   tube(V(-0.5, 0.25, -1.55), V(-0.55, 0.95, -1.6), 0.008, alu);
 
@@ -204,20 +210,26 @@ export function buildLrvModel(): RoverModel {
   // spun-aluminium hub disc, traction drive; a fender above each.
   const wheelPos = LRV_WHEELS;
   // Spun aluminium, dusty: in the photographs the discs read light grey, not as mirrors of the black sky.
-  const hubMat = new THREE.MeshStandardMaterial({ color: 0xc3c6c9, metalness: 0.45, roughness: 0.5, side: THREE.DoubleSide });
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0x9fa2a5, metalness: 0.45, roughness: 0.5, side: THREE.DoubleSide });
   const weave = weaveTexture(8);
-  weave.repeat.set(40, 3); // 0.83 mm zinc-coated piano wire, woven in a fine diamond pattern
-  const tireGeo = new THREE.CylinderGeometry(WHEEL_VIS_R, WHEEL_VIS_R, 0.23, 72, 3, true);
+  weave.repeat.set(40, 6); // 0.83 mm zinc-coated piano wire, woven in a fine diamond pattern
+  // The mesh bulges out over the rim of the disc (AS17-147-22526): tread, shoulders, side walls.
+  const tireGeo = new THREE.LatheGeometry(
+    [[0.255, -0.075], [0.3, -0.103], [0.35, -0.115], [0.392, -0.108], [WHEEL_VIS_R, -0.085], [WHEEL_VIS_R, 0], [WHEEL_VIS_R, 0.085], [0.392, 0.108], [0.35, 0.115], [0.3, 0.103], [0.255, 0.075]].map(([r, y]) => new THREE.Vector2(r, y)),
+    72,
+  );
   tireGeo.rotateZ(Math.PI / 2);
   const bumpGeo = new THREE.CylinderGeometry(0.31, 0.31, 0.18, 64, 1, true);
   bumpGeo.rotateZ(Math.PI / 2);
-  const flangeGeo = new THREE.TorusGeometry(WHEEL_VIS_R - 0.004, 0.01, 8, 96);
+  const flangeGeo = new THREE.TorusGeometry(0.256, 0.009, 8, 72);
   flangeGeo.rotateY(Math.PI / 2);
   const hubDisc = new THREE.LatheGeometry(
-    [new THREE.Vector2(0.001, 0.06), new THREE.Vector2(0.1, 0.055), new THREE.Vector2(0.2, 0.03), new THREE.Vector2(0.3, 0.0), new THREE.Vector2(0.39, -0.02)],
+    [[0.001, 0.035], [0.075, 0.035], [0.085, 0.022], [0.15, 0.03], [0.205, 0.045], [0.235, 0.055], [0.256, 0.055]].map(([r, y]) => new THREE.Vector2(r, y)),
     64,
   );
   hubDisc.rotateZ(-Math.PI / 2);
+  const capGeo = new THREE.CylinderGeometry(0.045, 0.055, 0.05, 24);
+  capGeo.rotateZ(Math.PI / 2);
   const driveGeo = new THREE.CylinderGeometry(0.11, 0.11, 0.16, 40);
   driveGeo.rotateZ(Math.PI / 2);
   // V-shaped chevron: two titanium strips across the tread.
@@ -225,10 +237,15 @@ export function buildLrvModel(): RoverModel {
     const parts: THREE.BufferGeometry[] = [];
     for (const s of [-1, 1]) {
       // Titanium chevrons cover ~50 % of the tread (LRV Operations Handbook): wide strips.
-      const b = new THREE.BoxGeometry(0.125, 0.008, 0.055, 4, 1, 2);
+      const b = new THREE.BoxGeometry(0.112, 0.006, 0.043, 2, 1, 1);
       b.rotateY(s * 0.5);
-      b.translate(s * 0.052, WHEEL_VIS_R + 0.004, s * -0.018);
+      b.translate(s * 0.047, WHEEL_VIS_R + 0.003, s * -0.018);
       parts.push(b);
+      // Its end is bent down over the shoulder.
+      const e = new THREE.BoxGeometry(0.006, 0.055, 0.04);
+      e.rotateZ(s * 0.3);
+      e.translate(s * 0.108, WHEEL_VIS_R - 0.028, s * -0.046);
+      parts.push(e);
     }
     return mergeGeometries(parts)!;
   })();
@@ -246,6 +263,14 @@ export function buildLrvModel(): RoverModel {
     g.fillRect(0, 0, 16, 64);
   });
 
+  // The fenders sit on the wheels' drives and go up, down and round with them. (Fixed to the
+  // chassis, the chevrons came through them whenever the suspension was pressed in.)
+  const fenders: THREE.Group[] = [];
+  const shell = new THREE.CylinderGeometry(0.455, 0.455, 0.3, 48, 1, true, Math.PI * 0.05, Math.PI * 0.9);
+  shell.rotateZ(Math.PI / 2);
+  const lip = new THREE.TorusGeometry(0.453, 0.008, 6, 48, Math.PI * 0.9);
+  lip.rotateZ(Math.PI * 0.05);
+  lip.rotateY(Math.PI / 2);
   const wheels: WheelVisual[] = wheelPos.map(([x, z]) => {
     const steer = new THREE.Group();
     steer.position.set(x, -0.35, z);
@@ -254,7 +279,7 @@ export function buildLrvModel(): RoverModel {
     steer.add(spin);
     const uniforms = { uCenter: { value: new THREE.Vector3() }, uDown: { value: new THREE.Vector3(0, -1, 0) }, uDefl: { value: 0.02 } };
     const tireMat = deformable(
-      new THREE.MeshStandardMaterial({ color: 0xb3b0a8, metalness: 0.8, roughness: 0.5, alphaMap: weave, alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ color: 0x85827b, metalness: 0.7, roughness: 0.55, alphaMap: weave, alphaTest: 0.45, alphaToCoverage: true, side: THREE.DoubleSide }),
       uniforms,
     );
     // Opaque: transparent chevrons over the alpha-tested wire mesh flickered (sorting).
@@ -262,24 +287,29 @@ export function buildLrvModel(): RoverModel {
     const flangeMat = deformable(new THREE.MeshStandardMaterial({ color: 0xb8b9bc, metalness: 0.85, roughness: 0.3 }), uniforms);
     add(tireGeo, tireMat, 0, 0, 0, spin);
     add(bumpGeo, anod, 0, 0, 0, spin);
-    add(flangeGeo, flangeMat, 0.115, 0, 0, spin);
-    add(flangeGeo, flangeMat, -0.115, 0, 0, spin);
+    add(flangeGeo, flangeMat, 0.075, 0, 0, spin);
+    add(flangeGeo, flangeMat, -0.075, 0, 0, spin);
     const outward = Math.sign(x);
     // The spun-aluminium disc is a thin dish seen from either side (single-sided, it was
     // culled on one side of the rover and the wheel read as an empty hoop).
     const disc = add(hubDisc, hubMat, outward * 0.02, 0, 0, spin);
     if (outward < 0) disc.rotation.y = Math.PI;
     add(driveGeo, anod, -outward * 0.06, 0, 0, spin);
+    add(capGeo, anod, outward * 0.07, 0, 0, spin);
     const chevs: THREE.BufferGeometry[] = [];
     const m4 = new THREE.Matrix4();
-    for (let k = 0; k < 18; k++) chevs.push(chevGeo.clone().applyMatrix4(m4.makeRotationX((k / 18) * Math.PI * 2)));
+    for (let k = 0; k < LRV_CHEVRONS; k++) chevs.push(chevGeo.clone().applyMatrix4(m4.makeRotationX((k / LRV_CHEVRONS) * Math.PI * 2)));
     add(mergeGeometries(chevs)!, chevronMat, 0, 0, 0, spin);
     const blurMat = new THREE.MeshBasicMaterial({ map: blurTex, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
     const blur = add(blurGeo, blurMat, 0, 0, 0, steer);
     blur.castShadow = false;
-    // Fender covering the top 150° of the wheel.
-    const f = add(new THREE.CylinderGeometry(0.47, 0.47, 0.32, 48, 1, true, Math.PI * 0.08, Math.PI * 0.84), fenderMat, x, -0.33, z);
-    f.rotation.set(0, 0, Math.PI / 2);
+    const f = new THREE.Group();
+    f.position.copy(steer.position);
+    root.add(f);
+    add(mergeGeometries([shell, lip.clone().translate(0.15, 0, 0), lip.clone().translate(-0.15, 0, 0)])!, fenderMat, 0, 0, 0, f);
+    // The strut that holds it, from the inboard side of the drive.
+    tube(V(-outward * 0.14, 0, 0), V(-outward * 0.15, 0.45, 0), 0.01, fenderMat, f);
+    fenders.push(f);
     return { steer, spin, uniforms, blurMat, chevronMat };
   });
 
@@ -298,9 +328,11 @@ export function buildLrvModel(): RoverModel {
   }
 
   // Merge static parts per material (hundreds of meshes -> a handful of draw calls).
-  bakeByMaterial(root, new Set<THREE.Object3D>([stick, panel.group, tvHead, ...wheels.map((w) => w.steer)]));
+  bakeByMaterial(root, new Set<THREE.Object3D>([stick, panel.group, tvHead, ...fenders, ...wheels.map((w) => w.steer)]));
+  for (const f of fenders) bakeByMaterial(f, new Set());
   for (const w of wheels) bakeByMaterial(w.spin, new Set());
 
+  const axle = new THREE.Vector3();
   const cockpitAnchor = new THREE.Object3D();
   cockpitAnchor.position.set(0.4, 1.22, -0.34);
   root.add(cockpitAnchor);
@@ -320,6 +352,13 @@ export function buildLrvModel(): RoverModel {
       stick.rotation.z = -a * 0.6;
     },
     animate(st: RoverAnimState) {
+      fenders.forEach((f, i) => {
+        const s = wheels[i].steer;
+        f.position.copy(s.position);
+        // (The wheel's own turn includes its rolling: only the heading of its axle counts.)
+        axle.set(1, 0, 0).applyQuaternion(s.quaternion);
+        f.rotation.y = Math.atan2(-axle.z, axle.x);
+      });
       // GCTA TV camera: slow survey pan when parked (it was driven from Houston), forward while driving.
       const pan = st.parked || st.preview ? Math.sin(st.time * 0.25) * 1.1 : 0;
       tvHead.rotation.y = approach(tvHead.rotation.y, pan, 1.5, st.dt);

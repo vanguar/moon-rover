@@ -17,6 +17,7 @@ import type { Physics } from './physics/Physics';
 import { APOLLO15_EVA1, lunarSky } from './astro/ephemeris';
 import { setSurfacePhotometry } from './render/lunar';
 import { bakeGroundTile } from './render/groundTile';
+import { MoonTiles } from './render/moonTile';
 import { ShadowBaker } from './render/ShadowBaker';
 import { Rover } from './rover/Rover';
 import { buildLunarModule, loadNasaModel } from './rover/models/nasa';
@@ -122,6 +123,8 @@ export class Game {
   /** Simulated UTC time (ms) and its rate relative to real time (Moon). */
   simTime: number;
   timeScale = 60;
+  /** Relief of the regolith with its shadows (Moon). */
+  private moonTiles?: MoonTiles;
   private baker: ShadowBaker | null = null;
   private starFrame0 = new THREE.Matrix4();
   private envSun = new THREE.Vector3();
@@ -264,7 +267,7 @@ export class Game {
     setSurfacePhotometry(W.id, W.radius);
     this.q = nearShadows(quality);
     this.autoQuality = auto;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: world().atmosphere });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: true });
     this.renderer.setPixelRatio(quality.pixelRatio);
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -324,7 +327,11 @@ export class Game {
     this.shadowMask = this.readMask(baked);
     // (Made here, not downloaded. Full size where a pixel can show millimetres.)
     const tile = mars ? bakeGroundTile(this.renderer, quality.ground > 1 ? 1536 : quality.ground > 0 ? 1024 : 512) : undefined;
-    this.terrainR = new TerrainRenderer(terrain, ortho, baked, quality, extras.farShadow, extras.farAlbedo, (m) => this.compileFor(m), tile?.texture);
+    if (!mars) {
+      this.moonTiles = new MoonTiles(this.renderer, quality.ground > 0 ? 1024 : 512, quality.ground > 1 ? 16 : quality.ground > 0 ? 8 : 4);
+      this.moonTiles.setSun(this.sunDir, true);
+    }
+    this.terrainR = new TerrainRenderer(terrain, ortho, baked, quality, extras.farShadow, extras.farAlbedo, (m) => this.compileFor(m), tile?.texture ?? this.moonTiles?.texture);
     this.scene.add(this.terrainR.group);
     if (terrain.meta.detail && quality.level !== 'low' && quality.level !== 'min') {
       this.detail = new DetailTiles(this.renderer, terrain, `${import.meta.env.BASE_URL}${site().dataDir}`);
@@ -361,6 +368,7 @@ export class Game {
     if (!mars) {
       this.addLunarModule(terrain.meta.landing.x, terrain.meta.landing.z);
       this.addApolloHardware();
+      this.addCrewPrints();
     }
     physics.updatePatch(startX, startZ, true);
     this.rover = this.makeRover(spec.heli ? ROVERS.perseverance : spec, startX, startZ, START_YAW);
@@ -701,6 +709,7 @@ export class Game {
     if (!this.footprints) {
       this.footprints = new Footprints(this.terrain, this.sunDir, 0.5 / world().radius);
       this.scene.add(this.footprints.mesh);
+      this.footprints.mesh.renderOrder = 0.9; // before the crew's old prints: these lie over them
     }
     const fp = this.footprints;
     this.eva.onStep = (lx, lz, yaw, v, side) => {
@@ -887,7 +896,7 @@ export class Game {
     // Bloom (with MSAA in an HDR target) is the costliest pass: only on Ultra.
     if (this.q.level !== 'ultra') return;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: world().atmosphere });
+    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: true });
     const c = new EffectComposer(this.renderer, rt);
     c.addPass(new RenderPass(this.scene, this.camera));
     // Lens bloom: only the sun disc and specular glints exceed the threshold.
@@ -1717,6 +1726,23 @@ export class Game {
     }, camHdg);
   }
 
+  /** Soil trodden by the crew round the lander, the flag and the instruments. */
+  private addCrewPrints(): void {
+    const s = this.terrain.meta.sites, L = this.terrain.meta.landing;
+    if (!L) return;
+    const lm = { x: L.x, z: L.z, n: 1400, r: 10 }, flag = s?.flag ?? { x: L.x + 8, z: L.z - 6 };
+    const spots = [lm, { x: flag.x, z: flag.z, n: 260, r: 3.2 }];
+    if (s?.alsep) spots.push({ x: s.alsep.x, z: s.alsep.z, n: 260, r: 5 });
+    for (const h of this.terrain.meta.hardware ?? []) spots.push({ x: h.x, z: h.z, n: 45, r: 1.8 });
+    if (s?.lrv) spots.push({ x: s.lrv.x, z: s.lrv.z, n: 140, r: 3 });
+    const prints = new Footprints(this.terrain, this.sunDir, 0.5 / world().radius, spots.reduce((n, p) => n + p.n, 200));
+    // (Not on the pads, nor under the engine.)
+    const pads = [0, 1, 2, 3].map((i) => [L.x + Math.cos((i * Math.PI) / 2) * 4.1, L.z + Math.sin((i * Math.PI) / 2) * 4.1]);
+    prints.trample(lm, spots, (x, z) => Math.hypot(x - L.x, z - L.z) < 1.9 || pads.some(([a, b]) => Math.hypot(x - a, z - b) < 0.65) || this.solids.some((o) => Math.hypot(x - o.x, z - o.z) < o.r + 0.15));
+    this.scene.add(prints.mesh);
+    this.surfaceKit.push(prints.mesh);
+  }
+
   /** The parked LRV and the ALSEP at their surveyed positions. */
   private addApolloHardware(): void {
     const s = this.terrain.meta.sites;
@@ -1856,6 +1882,7 @@ export class Game {
     this.sky.setCelestial(this.sunDir, earth, new THREE.Quaternion().setFromRotationMatrix(rot), st.gameToEarth);
     this.terrainR.setSun(this.sunDir);
     this.baker?.setSun(this.sunDir, jump);
+    this.moonTiles?.setSun(this.sunDir, jump);
     if (jump) this.baker?.bakeAll();
     // Under heavy load the shadow re-bake runs every other frame.
     else if (this.governor.relief < 2 || (this.idleTick++ & 1)) this.baker?.update(this.governor.relief < 2 ? dt : dt * 2);

@@ -29,7 +29,9 @@ const BOULDER_P_SLOPE = 0.12;
 const BOULDER_P_PAVE = 0.05;
 const BOULDER_P_MAX = BOULDER_P0 + BOULDER_P_SLOPE + BOULDER_P_PAVE;
 /** Gravel layer (5–30 cm) in the 3 × 3 cells around the rover, per m² (Mars: the most it may come to). */
-const GRAVEL = { moon: 0.12, mars: 1.1 };
+const GRAVEL = { moon: 0.7, mars: 1.1 };
+/** The Moon: stones at Taurus-Littrow against Hadley's mare, which is poor in them (AS17-145 and AS15-82 pans). */
+const MOON_SITE: Record<string, number> = { apollo17: 2.6, apollo15: 1.4 };
 const GRAVEL_CAP = Math.ceil((9 * CELL * CELL * GRAVEL.mars * 1.2) / VARIANTS) + 32;
 /** Mars: diameters of the gravel layer and of the cobbles drawn everywhere, m. */
 const MARS_D = { gravel: [0.1, 0.25], cobble: [0.25, 2.2] } as const;
@@ -241,8 +243,9 @@ function lunarBlockGeometry(seed: number, tint: RockTint, detail: number): THREE
         v.addScaledVector(nn, target - k);
       }
     }
-    // Faces are not polished: shallow pitting and a little relief.
-    v.multiplyScalar(1 + fbm(n, v, 7.0, 2) * 0.018 + fbm(n, v, 17.0, 1) * 0.008);
+    // A broken face is no plane: steps where a flake came off, hollows, worn corners, pits.
+    const a = n(v.x * 2.1 + 5, v.y * 2.1, v.z * 2.1);
+    v.multiplyScalar(1 - 0.07 * THREE.MathUtils.smoothstep(a, 0.0, 0.16) - 0.06 * THREE.MathUtils.smoothstep(a, 0.34, 0.46) + 0.16 * fbm(n, v, 2.9, 2) + fbm(n, v, 7.0, 2) * 0.06 + fbm(n, v, 17.0, 1) * 0.016);
     v.multiply(el);
     p.setXYZ(i, v.x, v.y, v.z);
   }
@@ -652,7 +655,7 @@ export class Rocks {
     this.q = quality;
     const cave = (terrain.meta as { cave?: { x: number; z: number; rimY: number; holeR: number[] } }).cave;
     if (cave) this.hole = { x: cave.x, z: cave.z, r: Math.max(...cave.holeR) + 3, rimY: cave.rimY };
-    this.abundance = terrain.meta.rockAbundance ?? (terrain.meta.body === 'mars' ? 5 : 1);
+    this.abundance = terrain.meta.rockAbundance ?? (terrain.meta.body === 'mars' ? 5 : MOON_SITE[currentSite().id] ?? 1);
     this.mars = terrain.meta.body === 'mars';
     this.nv = this.mars ? VARIANTS + PAVERS : VARIANTS;
     this.casters = new Array<number>(this.nv).fill(0);
@@ -669,11 +672,17 @@ export class Rocks {
       if (s.backshell) this.clear.push({ x: s.backshell.x, z: s.backshell.z, r: 3.5 });
       for (const h of terrain.meta.hardware ?? []) this.clear.push({ x: h.x, z: h.z, r: 1.2 });
     }
+    else {
+      const s = terrain.meta.sites ?? {}, L = terrain.meta.landing;
+      this.clear = [{ x: L.x, z: L.z, r: 5 }];
+      for (const p of [s.lm, s.flag]) if (p) this.clear.push({ x: p.x, z: p.z, r: p === s.lm ? 7 : 1.5 });
+      for (const h of terrain.meta.hardware ?? []) this.clear.push({ x: h.x, z: h.z, r: 1.2 });
+    }
     // Moon: grey basalt/breccia; Mars: dark grey-brown basalt under a coat of ferric dust.
     const mars = terrain.meta.body === 'mars';
     const tint: RockTint = mars
       ? { base: new THREE.Color(0.2, 0.19, 0.172), dust: new THREE.Color(0.29, 0.195, 0.128) }
-      : { base: new THREE.Color(0.18, 0.175, 0.168), dust: null }; // basalt / breccia, albedo ~0.1-0.15
+      : { base: new THREE.Color(0.15, 0.146, 0.14), dust: null }; // basalt / breccia, albedo ~0.1-0.15
     const mat = makeLunar(new THREE.MeshLambertMaterial({ color: 0xffffff, vertexColors: true }), 'rock', (shader) => {
       shader.defines = { ...(shader.defines ?? {}), ROCK_MARS: mars ? 1 : 0, ROCK_PHOTO: photo ? 1 : 0 };
       if (photo) shader.uniforms.uRockPhoto = { value: photo };
@@ -872,6 +881,15 @@ float rockH(vec3 p, vec3 w) {
   // Relief from the photograph's brightness: fractures, flakes and grains of real rock.
   H = dot(gPhoto, vec3(0.33)) * 0.006 * detail + H * 0.4;
 #endif
+#if ROCK_MARS == 0
+  // Breccia: knobs and hollows from a hand down to a finger, sharp only where a flake has gone.
+  float d2 = 1.0 - smoothstep(0.03, 0.14, fw), big = min(1.0, vRockS * 3.0);
+  if (d2 * big > 0.0) {
+    vec4 l1 = triG(vRockP * 3.1 + 2.0, w), l2 = triG(vRockP * 9.7 + 8.0, w);
+    relief = (l1.yzw * -RIDGE(l1.x) * 0.04 * 6.2 + l2.yzw * 0.03 * 9.7) * d2 * big;
+    if (detail > 0.0) relief += triG(vRockP * 31.0 + 1.0, w).yzw * 0.009 * 31.0 * detail;
+  }
+#endif
 #if ROCK_MARS > 0
   // Sulfate is harder than the host rock: the veins stand out as low ridges.
   H += veinNet(vRockP, w, fw) * 0.0025;
@@ -952,7 +970,7 @@ float rockH(vec3 p, vec3 w) {
     }
   }
 #else
-  diffuseColor.rgb *= gPhoto / 0.5 * (1.0 + 0.3 * mott);
+  diffuseColor.rgb *= mix(vec3(1.0), gPhoto / 0.5, 0.55) * (1.0 + 0.3 * mott);
 #endif
 #else
   diffuseColor.rgb *= (1.0 + grains + mott) * (1.0 - 0.55 * pit * detail);
@@ -990,20 +1008,20 @@ float rockH(vec3 p, vec3 w) {
 #if ROCK_MARS == 0
   // Lunar rocks carry a thin coat of fine soil on their upper faces (zap pits, dust).
   float up = smoothstep(0.35, 0.9, normalize(vRockN).y) * (0.5 + 0.5 * tri(vRockP * 4.0, w));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.196, 0.19), up * 0.5);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.15, 0.147, 0.143), up * 0.6);
   // Soil fillet: regolith banked against the foot of the block by impacts and creep -
   // the base takes the soil's tone, with a ragged edge (no line where rock meets ground).
   // (Some 10-30 cm high whatever the block's size: on a house-sized boulder only a skirt.)
   float bandW = 0.32 * min(1.0, 0.8 / max(vRockS, 0.01));
   float fil = 1.0 - smoothstep(-0.62, -0.62 + bandW, vRockY + (tri(vRockP * 6.0, w) - 0.5) * 0.18 * min(1.0, 0.8 / max(vRockS, 0.01)));
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.19, 0.187, 0.18), fil * 0.85);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.138, 0.134), fil * 0.85);
 #endif
 }`,
         );
     });
     // The shadow is cast by the lit side: the far one, three.js's choice, is under the ground on a
     // stone sunk in it, and the stone threw no shadow at all.
-    if (mars) mat.shadowSide = THREE.FrontSide;
+    mat.shadowSide = THREE.FrontSide;
     for (let v = 0; v < this.nv; v++) {
       // Cobbles are small on screen: low-poly but smooth, lumpy shapes.
       // Mars: half the variants are rounded (delta cobbles, wind-worn), half angular
@@ -1026,7 +1044,7 @@ float rockH(vec3 p, vec3 w) {
       const gm = new THREE.InstancedMesh(this.gravelShape(v, quality), mat, GRAVEL_CAP);
       this.prep(gm);
       // (On Mars the near gravel makes the ground: without its shadows it floats.)
-      gm.castShadow = this.mars && quality.ground > 1;
+      gm.castShadow = quality.ground > 1;
       this.gravelMeshes.push(gm);
       this.coarseMeshes.push(this.coarseMesh(v, mat));
     }
@@ -1191,7 +1209,7 @@ float rockH(vec3 p, vec3 w) {
       this.group.remove(coarse);
       coarse.dispose();
       this.gravelMeshes[v].geometry = this.gravelShape(v, q);
-      this.gravelMeshes[v].castShadow = this.mars && q.ground > 1;
+      this.gravelMeshes[v].castShadow = q.ground > 1;
     }
     this.cellKey = '';
     this.boulderKey = '';
@@ -1450,18 +1468,25 @@ float rockH(vec3 p, vec3 w) {
     const x0 = cx * CELL, z0 = cz * CELL;
     // (The weakest devices: as many as before the size law, the painted pebbles do the rest.)
     if (this.sizes) return this.sow(this.sizes.gravel, x0, z0, rnd, this.q.ground === 0 ? 0.35 : this.q.ground === 1 ? 0.6 : 0.85);
-    const n = Math.floor(CELL * CELL * GRAVEL.moon * this.q.rockDensity);
+    // (Candidates at the densest, thinned to fields of stones with bare soil between them.)
+    const most = Math.min(1, this.abundance / 2.6), n = Math.floor(CELL * CELL * GRAVEL.moon * 1.9 * [0.1, 0.18, 1, 1][Math.min(3, this.q.ground)]);
     const out: Rock[] = [];
     for (let i = 0; i < n; i++) {
       const x = x0 + rnd() * CELL, z = z0 + rnd() * CELL;
-      const r = Math.min(0.3, 0.045 * Math.pow(1 - rnd() * 0.999, -1 / 1.9));
-      const sx = r * (0.8 + rnd() * 0.6), sy = r * (0.4 + rnd() * 0.4), sz = r * (0.8 + rnd() * 0.6);
-      const y = t.height(x, z) - sy * 0.35;
+      const r = Math.min(0.25, 0.03 * Math.pow(1 - rnd() * 0.999, -1 / 1.8)), sown = rnd() * 1.9;
+      if (sown > most * strewn(x, z) + 3 * t.blockyAt(x, z, this.tmpB) || this.cleared(x, z, r)) continue;
+      const sx = r * (0.8 + rnd() * 0.6), sy = r * (0.5 + rnd() * 0.5), sz = r * (0.8 + rnd() * 0.6);
+      const y = t.height(x, z) + sy * (0.22 - 0.45 * rnd());
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.8, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.8));
       if (this.overHole(x, z, y)) continue;
       out.push({ x, y, z, r, sx, sy, sz, q, v: Math.floor(rnd() * VARIANTS), albedo: 0.7 + rnd() * 0.7 });
     }
     return out;
+  }
+
+  /** Ground kept open: under the lander, the flag, the instruments. */
+  private cleared(x: number, z: number, r: number): boolean {
+    return this.clear.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < (c.r + r) ** 2);
   }
 
   /** The stones of one cell on Mars, by the size law above, gathered in fields. */
@@ -1473,7 +1498,7 @@ float rockH(vec3 p, vec3 w) {
       const x = x0 + rnd() * CELL, z = z0 + rnd() * CELL;
       if (rnd() * 3 > strewn(x, z)) continue;
       const r = law.draw(rnd);
-      if (this.clear.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < (c.r + r) ** 2)) continue;
+      if (this.cleared(x, z, r)) continue;
       // Height about half the diameter (measured at every landing site), flags among them.
       const sx = r * (0.85 + rnd() * 0.5), sz = r * (0.75 + rnd() * 0.4), sy = r * (0.5 + rnd() * 0.5);
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.7, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.7));
@@ -1500,7 +1525,7 @@ float rockH(vec3 p, vec3 w) {
         const a = gauss() * L * 1.5, b = gauss() * W * 1.5, x = cx + sx * a - sz * b, z = cz + sz * a + sx * b;
         // Many of a hand's length, a few a metre and more across.
         const r = Math.min(1.1, 0.13 * big * Math.pow(1 - rnd() * 0.985, -1 / 1.9));
-        if (this.clear.some((o) => (x - o.x) ** 2 + (z - o.z) ** 2 < (o.r + r) ** 2)) continue;
+        if (this.cleared(x, z, r)) continue;
         // (Their tops stand 3-25 cm out of the sand.)
         const h = Math.min(0.34, r * (0.3 + 0.45 * rnd())), s = PAVER_SAND + (rnd() - 0.35) * 0.3;
         t.normal(x, z, this.tmpN, 0.8);
@@ -1548,7 +1573,7 @@ float rockH(vec3 p, vec3 w) {
     // fresh craters; the mature plain between keeps fewer (Apollo pans and LROC NAC
     // boulder maps). Candidates are thinned by that weight: ~half the old density on the
     // plain, up to ~1.6x and bigger blocks on rims and ejecta.
-    const n = Math.floor(density * (0.5 + rnd()) * 1.6);
+    const n = Math.floor(density * (0.5 + rnd()) * 2.4);
     const rimG = this.rimGrid(cx, cz);
     const out: Rock[] = [];
     for (let i = 0; i < n; i++) {
@@ -1561,7 +1586,7 @@ float rockH(vec3 p, vec3 w) {
       const ix = Math.min(3, Math.floor(gx)), iz = Math.min(3, Math.floor(gz)), tx = gx - ix, tz = gz - iz;
       const rim = (rimG[iz * 5 + ix] * (1 - tx) + rimG[iz * 5 + ix + 1] * tx) * (1 - tz) + (rimG[iz * 5 + 5 + ix] * (1 - tx) + rimG[iz * 5 + 6 + ix] * tx) * tz;
       const blocky = this.terrain.blockyAt(x, z, this.tmpB);
-      if (keep * 1.6 > 0.55 + 2.0 * rim + 3.0 * blocky) continue;
+      if (keep * 2.4 > 0.6 * strewn(x, z) + 2.0 * rim + 3.0 * blocky || this.cleared(x, z, r)) continue;
       // Bigger where the ground was excavated: on a fresh crater's ejecta the blocks
       // follow their own size law, scaled with the crater (the largest ~0.08 R).
       r *= 1 + 1.2 * rim;
@@ -1569,7 +1594,8 @@ float rockH(vec3 p, vec3 w) {
       if (blocky > 0.05 && rnd() < blocky * 0.7) r = Math.max(r, Math.min(0.08 * cR, 0.006 * cR * Math.pow(1 - rnd() * 0.999, -1 / 2.0)));
       if (r > 1.5) r = 1.5;
       const sx = r * (0.8 + rnd() * 0.5), sy = r * (0.45 + rnd() * 0.45), sz = r * (0.8 + rnd() * 0.5);
-      const y = t.height(x, z) - sy * 0.3;
+      // Some lie on the soil, most have sunk or been banked up to the waist.
+      const y = t.height(x, z) + sy * (0.2 - 0.5 * rnd());
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.6, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.6));
       // Fresh rock is brighter than space-weathered regolith; albedo varies by lithology.
       if (this.overHole(x, z, y)) continue;
@@ -1850,6 +1876,16 @@ float rockH(vec3 p, vec3 w) {
     for (let bz = b0z; bz <= b1z; bz++)
       for (let bx = b0x; bx <= b1x; bx++) for (const i of this.boulderGrid.get(cellId(bx, bz)) ?? []) test(this.boulders[i]);
     return top;
+  }
+
+  /** The stoniest spot within `reach` of a point (for checks). */
+  densest(x: number, z: number, reach: number): [number, number, number] {
+    let best: [number, number, number] = [x, z, -1];
+    for (let i = -reach; i <= reach; i += 8) for (let j = -reach; j <= reach; j += 8) {
+      const s = strewn(x + i, z + j) + 3 * this.terrain.blockyAt(x + i, z + j, this.tmpB);
+      if (s > best[2]) best = [x + i, z + j, s];
+    }
+    return best;
   }
 
   count(): number {

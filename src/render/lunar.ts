@@ -31,6 +31,9 @@ float lunarReflectance( vec3 N, vec3 L, vec3 V ) {
 	float gd = degrees( g );
 	float Lw = clamp( 1.0 - 0.019 * gd + 2.42e-4 * gd * gd - 1.46e-6 * gd * gd * gd, 0.0, 1.0 );
 	float f = ( 1.0 - Lw ) * mu0 + Lw * 2.0 * mu0 / ( mu0 + mu + 1e-3 );
+	// (At the terminator the Lommel-Seeliger term jumps from its full value to nothing when seen
+	// along the ground: a ragged black edge. A real surface goes dark by degrees.)
+	f *= smoothstep( 0.0, 0.09, mu0 );
 	// Mars soils are close to Lambertian (dusty, multiple scattering).
 	f = mix( f, mu0, uLambertW );
 	float B = 1.0 + uOppB0 / ( 1.0 + tan( min( g, 3.0 ) * 0.5 ) / uOppH );
