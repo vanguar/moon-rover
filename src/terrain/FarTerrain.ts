@@ -225,7 +225,7 @@ float fDust = 0.15 + 0.35 * smoothstep(0.9, 1.15, fa / max(textureLod(uFarAlb, v
 #if PANO > 0
 if (onRing) fDust = 0.3;
 #endif
-diffuseColor.rgb = fa * 0.9 * mix(vec3(0.58, 0.585, 0.575), vec3(1.08, 0.86, 0.69), fDust) * 1.9;
+diffuseColor.rgb = fa * 0.9 * mix(MARS_SAND, MARS_DUST, fDust) * 1.7;
 #if PANO > 0
 float pxF = length(fwidth(vWP.xz));
 float soilW = onRing ? 0.0 : 1.0 - pan.a;
@@ -263,7 +263,7 @@ diffuseColor.rgb *= mix(1.0, pan.r, pan.a);
 #elif FAR_DUST > 0
 // Mars without a far mosaic (Pavonis): the dust mantle simply goes on, at the mean albedo of
 // the near photo. (The lunar grey used here before drew a white rim along the horizon.)
-diffuseColor.rgb = textureLod(uOrtho, vec2(0.5), 12.0).r * 0.9 * (0.94 + 0.12 * nB.x) * mix(vec3(0.58, 0.585, 0.575), vec3(1.08, 0.86, 0.69), 0.5) * 1.9;
+diffuseColor.rgb = textureLod(uOrtho, vec2(0.5), 12.0).r * 0.9 * (0.94 + 0.12 * nB.x) * mix(MARS_SAND, MARS_DUST, 0.5) * 1.7;
 #if PANO == 2
 // (Curiosity's panorama is coarse, 0.12 degrees a pixel: the fine grain of the soil stays, subdued.)
 vec3 soilF = marsSoil(vWP.xz, length(fwidth(vWP.xz)));

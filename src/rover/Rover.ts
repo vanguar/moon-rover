@@ -42,6 +42,18 @@ interface WheelUnit {
   axle: RAPIER.RevoluteImpulseJoint;
   /** Local offset of each body relative to the chassis at rest (for teleports). */
   offset: THREE.Vector3;
+  /** What the strut slides on: the chassis, or a rocker or bogie; and where on it. */
+  mount: RAPIER.RigidBody;
+  at: THREE.Vector3;
+}
+
+/** One side of a rocker-bogie suspension. */
+interface Side {
+  rocker: RAPIER.RigidBody;
+  bogie: RAPIER.RigidBody;
+  pivot: RAPIER.RevoluteImpulseJoint;
+  rockerAt: THREE.Vector3;
+  bogieAt: THREE.Vector3;
 }
 
 export class Rover {
@@ -117,6 +129,16 @@ export class Rover {
   isRock: (c: RAPIER.Collider) => number = () => 0;
 
   private units: WheelUnit[] = [];
+  /** Rocker-bogie: left and right (none: each wheel sprung on the chassis). */
+  private sides: Side[] = [];
+  /** Stiffness and damping of the differential. */
+  private diffK = 0;
+  private diffC = 0;
+  /** Turning on the spot: 0 (wheels steer) .. 1 (corner wheels set across), and how long it has been asked for, s. */
+  private pivot = 0;
+  private pivotAsk = 0;
+  /** Friction last set on each wheel. */
+  private mu: number[] = [];
   private chassisColliders: RAPIER.Collider[] = [];
   private lastSusp: number[];
   // Tuning derived from the spec and the world's gravity.
@@ -211,7 +233,7 @@ export class Rover {
       w.createCollider(
         R.ColliderDesc.cuboid(bx, by, bz)
           .setTranslation(ox, oy, oz)
-          .setMassProperties(mass, com, { x: inertia[0], y: inertia[1], z: inertia[2] }, { x: 0, y: 0, z: 0, w: 1 })
+          .setMassProperties(spec.bogie ? mass * 0.84 : mass, com, { x: inertia[0], y: inertia[1], z: inertia[2] }, { x: 0, y: 0, z: 0, w: 1 })
           .setFriction(0.6).setRestitution(0.1).setCollisionGroups(cg)
           .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS).setContactForceEventThreshold(thresh),
         this.body,
@@ -228,8 +250,12 @@ export class Rover {
     const axleRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
     const r = spec.wheelRadius, ww = spec.wheelWidth;
     const border = Math.min(0.08, r * 0.2, ww * 0.35);
-    for (const [wx, wz] of spec.wheels) {
+    if (spec.bogie) this.buildSides(q, new THREE.Vector3(x, y, z));
+    for (const [i, [wx, wz]] of spec.wheels.entries()) {
       const offset = new THREE.Vector3(wx, spec.axleY, wz);
+      const side = this.sides[i % 2];
+      const mount = !side ? this.body : i < 2 ? side.rocker : side.bogie;
+      const at = !side ? offset.clone() : offset.clone().sub(i < 2 ? side.rockerAt : side.bogieAt);
       const p = offset.clone().applyQuaternion(q).add(new THREE.Vector3(x, y, z));
       const mk = (extra?: number) => {
         const d = R.RigidBodyDesc.dynamic().setTranslation(p.x, p.y, p.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCanSleep(false);
@@ -252,7 +278,7 @@ export class Rover {
           .setContactForceEventThreshold(450 * scale),
         wheel,
       );
-      const susp = w.createImpulseJoint(R.JointData.prismatic({ x: wx, y: spec.axleY, z: wz }, O, { x: 0, y: 1, z: 0 }), this.body, strut, true) as RAPIER.PrismaticImpulseJoint;
+      const susp = w.createImpulseJoint(R.JointData.prismatic({ x: at.x, y: at.y, z: at.z }, O, { x: 0, y: 1, z: 0 }), mount, strut, true) as RAPIER.PrismaticImpulseJoint;
       susp.setLimits(-spec.travel, spec.travel);
       susp.configureMotorModel(R.MotorModel.ForceBased);
       susp.configureMotorPosition(0, this.springK, this.damperC);
@@ -264,7 +290,7 @@ export class Rover {
       const axle = w.createImpulseJoint(R.JointData.revolute(O, O, { x: 1, y: 0, z: 0 }), knuckle, wheel, true) as RAPIER.RevoluteImpulseJoint;
       axle.configureMotorModel(R.MotorModel.ForceBased);
       axle.setContactsEnabled(false);
-      this.units.push({ strut, knuckle, wheel, collider, susp, steer, axle, offset });
+      this.units.push({ strut, knuckle, wheel, collider, susp, steer, axle, offset, mount, at });
     }
 
     this.model = spec.build();
@@ -289,11 +315,78 @@ export class Rover {
   dispose(): void {
     const w = this.physics.world;
     for (const u of this.units) for (const b of [u.wheel, u.knuckle, u.strut]) w.removeRigidBody(b);
+    for (const s of this.sides) for (const b of [s.bogie, s.rocker]) w.removeRigidBody(b);
     w.removeRigidBody(this.body);
     this.units = [];
+    this.sides = [];
     this.damage.dispose();
     this.object.removeFromParent();
     disposeTree(this.object);
+  }
+
+  /** The rockers and bogies of both sides, hinged on the chassis. */
+  private buildSides(q: THREE.Quaternion, at: THREE.Vector3): void {
+    const { spec } = this, { R, world: w } = this.physics, b = spec.bogie!;
+    const O = { x: 0, y: 0, z: 0 }, X = { x: 1, y: 0, z: 0 };
+    const base = spec.wheels[0][1] - spec.wheels[4][1];
+    const link = (p: THREE.Vector3, m: number, l: number) => {
+      const c = p.clone().applyQuaternion(q).add(at);
+      const I = (m * l * l) / 8;
+      return w.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(c.x, c.y, c.z).setRotation({ x: q.x, y: q.y, z: q.z, w: q.w }).setCanSleep(false)
+        .setAdditionalMassProperties(m, O, { x: I, y: I, z: I * 0.3 }, { x: 0, y: 0, z: 0, w: 1 }));
+    };
+    for (const s of [1, -1]) {
+      const rockerAt = new THREE.Vector3(b.rocker[0] * s, b.rocker[1], b.rocker[2]), bogieAt = new THREE.Vector3(b.bogie[0] * s, b.bogie[1], b.bogie[2]);
+      const rocker = link(rockerAt, spec.mass * 0.05, base * 0.7), bogie = link(bogieAt, spec.mass * 0.03, base * 0.5);
+      const pivot = w.createImpulseJoint(R.JointData.revolute(rockerAt, O, X), this.body, rocker, true) as RAPIER.RevoluteImpulseJoint;
+      const hinge = w.createImpulseJoint(R.JointData.revolute(bogieAt.clone().sub(rockerAt), O, X), rocker, bogie, true) as RAPIER.RevoluteImpulseJoint;
+      // Hard stops, and a little friction in the bogie's bearing.
+      pivot.setLimits(-0.42, 0.42);
+      hinge.setLimits(-0.6, 0.6);
+      pivot.configureMotorModel(R.MotorModel.ForceBased);
+      hinge.configureMotorModel(R.MotorModel.ForceBased);
+      hinge.configureMotorVelocity(0, spec.mass * world().gravity * base * 0.006);
+      pivot.setContactsEnabled(false);
+      hinge.setContactsEnabled(false);
+      this.sides.push({ rocker, bogie, pivot, rockerAt, bogieAt });
+    }
+    // The body's weight a quarter of the wheelbase off the pivots tips it by about half a degree.
+    this.diffK = (spec.mass * world().gravity * base * 0.25) / 0.01;
+    this.diffC = 1.2 * Math.sqrt(this.diffK * spec.mass) * base * 0.3;
+  }
+
+  /** Angle of a rocker on the chassis and its rate, rad and rad/s, about the chassis' x axis. */
+  private rockerAngle(s: Side): [number, number] {
+    const r = s.rocker.rotation(), a = s.rocker.angvel(), c = this.body.angvel(), q = this.chassisQuat(new THREE.Quaternion());
+    const ax = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    const d = q.invert().multiply(this.tq.set(r.x, r.y, r.z, r.w));
+    return [2 * Math.atan2(d.w < 0 ? -d.x : d.x, Math.abs(d.w)), (a.x - c.x) * ax.x + (a.y - c.y) * ax.y + (a.z - c.z) * ax.z];
+  }
+
+  /**
+   * The differential: the rockers may turn against each other freely, together only with the
+   * body. Each is driven to half the difference of the two, so only their sum is resisted.
+   */
+  private differential(): void {
+    if (this.sides.length < 2) return;
+    const [a, va] = this.rockerAngle(this.sides[0]), [b, vb] = this.rockerAngle(this.sides[1]);
+    this.sides[0].pivot.configureMotor((a - b) / 2, (va - vb) / 2, this.diffK, this.diffC);
+    this.sides[1].pivot.configureMotor((b - a) / 2, (vb - va) / 2, this.diffK, this.diffC);
+  }
+
+  /**
+   * Where a wheel points and how fast it rolls relative to the rover (1: as the middle of the
+   * rover). Six-wheelers: every wheel square to the line to the common centre of the turn, the
+   * outer ones faster; on the spot the corner wheels stand across and the sides run against each other.
+   */
+  private wheelAim(i: number): [angle: number, pace: number] {
+    const { spec } = this, [x, z] = spec.wheels[i];
+    if (!spec.bogie) return [this.steerAngle * spec.steer[i], 1];
+    const zf = spec.wheels[0][1], t = Math.tan(this.steerAngle) / zf;
+    let angle = spec.steer[i] ? Math.atan2(z * t, Math.max(0.15, 1 - x * t)) : 0;
+    const pace = Math.hypot(1 - x * t, spec.steer[i] ? z * t : 0);
+    if (spec.steer[i]) angle += (Math.atan2(x > 0 ? -z : z, Math.abs(x)) - angle) * this.pivot;
+    return [angle, pace];
   }
 
   private chassisQuat(out: THREE.Quaternion): THREE.Quaternion {
@@ -395,17 +488,27 @@ export class Rover {
     }
     const parked = input.handbrake || this.parkBrake;
     if (this.parkBrake) drive = 0;
+    this.outer = spec.bogie ? Math.max(...spec.wheels.map((_, i) => this.wheelAim(i)[1])) : 1;
     const powerAvail = this.battery > 0 ? 1 : 0.1;
     const derate = THREE.MathUtils.clamp(1 - (Math.max(...this.motorTemp) - 120) / 40, 0.3, 1);
     // Skid steering: the sides are driven differentially (and counter-rotate to pivot in place).
     const turn = spec.skid ? -input.steer : 0;
 
+    // Turning on the spot, as the real ones do at every change of course (Curiosity and
+    // Perseverance rarely drive an arc): steering without throttle while standing.
+    const spot = !!spec.bogie && !parked && this.stall <= 0 && input.throttle <= 0.01 && input.brake <= 0.01 && Math.abs(input.steer) > 0.3 && Math.abs(speed) < 0.3;
+    this.pivotAsk = spot ? this.pivotAsk + dt : 0;
+    this.pivot = THREE.MathUtils.clamp(this.pivot + (this.pivotAsk > 0.25 ? 1.8 : -2.5) * dt, 0, 1);
+    const spin = spot && this.pivot > 0.9 ? -input.steer : 0;
+    this.differential();
+
     let mech = 0, load = 0;
     for (let i = 0; i < n; i++) {
       const u = this.units[i];
-      u.steer.configureMotorPosition(this.steerAngle * spec.steer[i], this.steerK, this.steerK * 0.05);
+      const [aim, pace] = this.wheelAim(i);
+      u.steer.configureMotorPosition(aim, this.steerK, this.steerK * 0.05);
       const left = spec.wheels[i][0] > 0;
-      let d = drive;
+      let d = spin !== 0 ? (left ? -spin : spin) * 0.7 : drive * (spec.bogie && this.pivot > 0.3 ? 0 : 1);
       if (spec.skid && turn !== 0) {
         // Turning left (turn > 0): the left side is the inner one. It slows, and reverses for a pivot turn.
         const inner = (left && turn > 0) || (!left && turn < 0);
@@ -418,7 +521,7 @@ export class Rover {
       const omega = this.wheelOmega(u);
       const rim = omega * this.wheelRadius;
       const dirRim = d >= 0 ? rim : -rim;
-      const curve = Math.max(0, 1 - Math.max(0, dirRim) / vmax);
+      const curve = Math.max(0, 1 - Math.max(0, dirRim) / (spin !== 0 ? vmax * 0.35 : vmax * Math.min(1, pace / this.outer)));
       const dmg = this.wheelDamage[i] ?? 0;
       // A damaged wheel delivers less torque; a dead one (dmg 1) none, and it drags.
       const tq = d * this.stallTorque * curve * powerAvail * derate * (1 - Math.min(1, dmg) * 0.85);
@@ -432,7 +535,7 @@ export class Rover {
       // Note: a factor of exactly 0 makes Rapier lock the joint; use a negligible value to free it.
       const damp = parked ? 4000 * (this.steerK / 3000) : brake * this.brakeDamp;
       // A wrecked wheel (jammed drive, bent rim) drags.
-      const drag = Math.max(0, dmg - 0.6) * this.brakeDamp * 0.6;
+      const drag = Math.max(0, dmg - 0.6) * this.brakeDamp * 0.6 + this.soil(i, rim);
       u.axle.configureMotorVelocity(0, Math.max(damp + drag, 1e-6));
       mech += Math.abs(tq * omega);
       load += (Math.abs(d) * curve * powerAvail) / n;
@@ -477,6 +580,27 @@ export class Rover {
     this.battTemp += ((current * 0.15 - (this.battTemp - 22) * 0.6) * dt) / 3000;
   }
 
+  /** Pace of the outermost wheel in the present turn: that one runs at the full speed, the rest slower. */
+  private outer = 1;
+
+  /**
+   * The ground under a wheel on Mars. Loose sand yields: less grip than bedrock (friction
+   * angle ~30 deg of the soil against the cleats on rock) and rolling resistance from the rut
+   * it has to press (about a tenth of the load, a few hundredths on plates). Returns the
+   * damping that stands for that resistance, N m s, and sets the wheel's friction.
+   */
+  private soil(i: number, rim: number): number {
+    if (!this.spec.bogie) return 0;
+    const p = this.wheelWorld[i], sand = 1 - this.terrain.bedrock(p.x, p.z);
+    const mu = MU_REGOLITH * (1 - 0.14 * sand);
+    if (Math.abs(mu - (this.mu[i] ?? MU_REGOLITH)) > 0.01) {
+      this.mu[i] = mu;
+      this.units[i].collider.setFriction(mu);
+    }
+    const resist = (0.03 + 0.07 * sand) * this.wheelLoad[i] * this.wheelRadius;
+    return resist / Math.max(0.3, Math.abs(rim) / this.wheelRadius);
+  }
+
   /** Contact force events from the physics step: knocks on rocks and the chassis. */
   onContacts(events: ContactForce[]): void {
     for (const e of events) {
@@ -494,7 +618,8 @@ export class Rover {
       const scale = this.steerK / 3000;
       const excess = (e.force / scale - (wheel >= 0 ? 450 : 0)) / 1000;
       if (excess <= 0.05) continue;
-      const strength = Math.min(2.5, excess * (rock ? 1.2 : 0.6));
+      // (Without springs the same blow makes a shorter, higher peak of force.)
+      const strength = Math.min(2.5, excess * (rock ? 1.2 : 0.6) * (wheel >= 0 && this.spec.bogie ? 0.6 : 1));
       this.knocks.push({ wheel, strength, hard: rock ? 1 : wheel === -1 ? 0.8 : 0.3 });
       // Damage: only real blows on rock (a wheel hitting a block at speed, the belly
       // grounding on one); driving over regolith or bumps does nothing.
@@ -571,19 +696,24 @@ export class Rover {
       this.wheelSlip[i] = contact ? this.wheelRimSpeed[i] - this.speed : 0;
       // Suspension: strut displacement along the chassis Y.
       const sp = u.strut.translation(), bt = this.body.translation();
-      const binv = this.chassisQuat(this.tq).invert();
-      const local = this.tv.set(sp.x - bt.x, sp.y - bt.y, sp.z - bt.z).applyQuaternion(binv);
-      const comp = local.y - this.spec.axleY; // + = compressed
-      this.wheelImpact[i] = dt > 0 ? (comp - this.lastSusp[i]) / dt : 0;
-      this.lastSusp[i] = comp;
-      this.wheelLoad[i] = contact ? Math.max(0, this.springK * (comp + 0.4 * this.spec.travel)) : 0;
+      const local = this.tv.set(sp.x - bt.x, sp.y - bt.y, sp.z - bt.z).applyQuaternion(this.chassisQuat(this.tq).invert());
+      const lift = local.y - this.spec.axleY; // + = compressed
+      this.wheelImpact[i] = dt > 0 ? (lift - this.lastSusp[i]) / dt : 0;
+      this.lastSusp[i] = lift;
+      // The load is read off the strut itself, on whatever carries it.
+      let comp = lift;
+      if (this.sides.length) {
+        const m = u.mount.translation(), mr = u.mount.rotation();
+        comp = this.tv.set(sp.x - m.x, sp.y - m.y, sp.z - m.z).applyQuaternion(this.tq.set(mr.x, mr.y, mr.z, mr.w).invert()).y - u.at.y;
+      }
+      const preload = this.sides.length ? 0 : 0.4 * this.spec.travel;
+      this.wheelLoad[i] = contact ? Math.max(0, this.springK * (comp + preload)) : 0;
 
       // Tyre flattening from the wheel load; motion blur of chevrons beyond ~1/3 pitch per frame (LRV wire-mesh tyre).
       if (wv.uniforms && wv.blurMat && wv.chevronMat) {
-        const loadN = contact ? Math.max(0, this.springK * (comp + 0.4 * this.spec.travel)) : 0;
         wv.uniforms.uCenter.value.set(wp.x, wp.y, wp.z);
         wv.uniforms.uDown.value.copy(down);
-        wv.uniforms.uDefl.value = contact ? THREE.MathUtils.clamp(loadN / this.tyreK, 0.008, 0.08) : 0;
+        wv.uniforms.uDefl.value = contact ? THREE.MathUtils.clamp(this.wheelLoad[i] / this.tyreK, 0.008, 0.08) : 0;
         // Motion blur of the chevrons only when they really smear (> ~1/3 pitch per frame
         // at 60 Hz, i.e. above ~12 km/h), eased over time so it never flickers; the
         // chevrons themselves stay solid.
@@ -633,15 +763,20 @@ export class Rover {
     this.body.setRotation(rot, true);
     this.body.setLinvel(zero, true);
     this.body.setAngvel(zero, true);
-    for (const u of this.units) {
-      const p = u.offset.clone().applyQuaternion(q).add(new THREE.Vector3(x, y, z));
-      for (const b of [u.strut, u.knuckle, u.wheel]) {
+    const put = (at: THREE.Vector3, bodies: RAPIER.RigidBody[]) => {
+      const p = at.clone().applyQuaternion(q).add(new THREE.Vector3(x, y, z));
+      for (const b of bodies) {
         b.setTranslation({ x: p.x, y: p.y, z: p.z }, true);
         b.setRotation(rot, true);
         b.setLinvel(zero, true);
         b.setAngvel(zero, true);
       }
+    };
+    for (const s of this.sides) {
+      put(s.rockerAt, [s.rocker]);
+      put(s.bogieAt, [s.bogie]);
     }
+    for (const u of this.units) put(u.offset, [u.strut, u.knuckle, u.wheel]);
   }
 
   /** Set the whole rover's pose by hand (the crew heaving it back onto its wheels). */

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { dataUrl } from '../../version';
 import { realisticLmMaterials } from './lmMaterials';
 import { bakeByMaterial, type RoverAnimState, type RoverModel, type WheelVisual } from './kit';
@@ -104,6 +105,8 @@ export const PERSE_GLB_WHEELS: [number, number][] = [
 ];
 export const PERSE_GLB_AXLE = -0.4;
 const PERSE_WHEEL_Y = 0.2625; // wheel centre above the model's ground plane
+/** Pivots of its suspension (left side, chassis frame), measured on the model: the rocker's big hub and the bogie's pin. */
+export const PERSE_GLB_LINKAGE = { rocker: [0.8, 0.23, 0.21] as [number, number, number], bogie: [0.8, 0.0, -0.54] as [number, number, number] };
 
 /** Split every mesh under `src` into per-wheel geometries (triangles nearest each centre). */
 function splitWheels(src: THREE.Object3D, centres: THREE.Vector3[], radius: number): THREE.Group[] {
@@ -174,6 +177,145 @@ function splitWheels(src: THREE.Object3D, centres: THREE.Vector3[], radius: numb
   return out;
 }
 
+/** What a piece of the suspension moves with. */
+type Limb = 'bar' | `${'rocker' | 'bogie' | 'front' | 'rear'}${'L' | 'R'}`;
+
+/**
+ * The model's suspension is one fixed mesh: taken apart into its connected pieces, sorted by
+ * where they are, and put together again as links that follow the wheels - the differential
+ * bar on the deck, and on each side the rocker, the bogie and the forks of the two steered
+ * wheels. One material for all (its greys go into the vertex colours): nine draw calls.
+ */
+class PerseSuspension {
+  readonly group = new THREE.Group();
+  private limbs = new Map<Limb, THREE.Group>();
+  private v = new THREE.Vector3();
+  private q = new THREE.Quaternion();
+  private static readonly X = new THREE.Vector3(1, 0, 0);
+  private static readonly Y = new THREE.Vector3(0, 1, 0);
+
+  /** `src`: the mesh in its place on the model, whose root is at the origin (chassis frame). */
+  constructor(src: THREE.Object3D) {
+    const pieces = new Map<Limb, { p: number[]; n: number[]; c: number[] }>();
+    const a = new THREE.Vector3(), nm = new THREE.Matrix3();
+    src.updateWorldMatrix(true, true);
+    src.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const pos = mesh.geometry.getAttribute('position'), nor = mesh.geometry.getAttribute('normal'), ix = mesh.geometry.index;
+      const count = ix ? ix.count : pos.count, at = (i: number) => (ix ? ix.getX(i) : i);
+      nm.getNormalMatrix(mesh.matrixWorld);
+      // Connected pieces: vertices at the same place are one (union-find).
+      const same = new Map<string, number>(), id = new Int32Array(pos.count), P: number[] = [];
+      for (let i = 0; i < pos.count; i++) {
+        a.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        const key = `${Math.round(a.x * 2000)},${Math.round(a.y * 2000)},${Math.round(a.z * 2000)}`;
+        let k = same.get(key);
+        if (k === undefined) {
+          same.set(key, (k = P.length / 3));
+          P.push(a.x, a.y, a.z);
+        }
+        id[i] = k;
+      }
+      const up = Array.from({ length: P.length / 3 }, (_, i) => i);
+      const find = (i: number) => {
+        while (up[i] !== i) i = up[i] = up[up[i]];
+        return i;
+      };
+      for (let t = 0; t < count; t += 3) {
+        const r = find(id[at(t)]);
+        up[find(id[at(t + 1)])] = r;
+        up[find(id[at(t + 2)])] = r;
+      }
+      const boxes = new Map<number, THREE.Box3>();
+      for (let i = 0; i < up.length; i++) {
+        const r = find(i);
+        if (!boxes.has(r)) boxes.set(r, new THREE.Box3());
+        boxes.get(r)!.expandByPoint(a.set(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]));
+      }
+      const grey = (mesh.material as THREE.MeshStandardMaterial).color ?? new THREE.Color(0.3, 0.3, 0.3);
+      for (let t = 0; t < count; t++) {
+        const limb = PerseSuspension.limbOf(boxes.get(find(id[at(t - (t % 3))]))!);
+        let out = pieces.get(limb);
+        if (!out) pieces.set(limb, (out = { p: [], n: [], c: [] }));
+        const k = id[at(t)] * 3;
+        out.p.push(P[k], P[k + 1], P[k + 2]);
+        a.fromBufferAttribute(nor, at(t)).applyMatrix3(nm).normalize();
+        out.n.push(a.x, a.y, a.z);
+        out.c.push(grey.r, grey.g, grey.b);
+      }
+    });
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.45 });
+    for (const [limb, d] of pieces) {
+      const origin = this.rest(limb), g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(d.p, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(d.n, 3));
+      g.setAttribute('color', new THREE.Float32BufferAttribute(d.c, 3));
+      g.translate(-origin.x, -origin.y, -origin.z);
+      const whole = mergeVertices(g, 1e-4), m = new THREE.Mesh(whole, mat), holder = new THREE.Group();
+      g.dispose();
+      m.castShadow = m.receiveShadow = true;
+      holder.position.copy(origin);
+      holder.add(m);
+      this.group.add(holder);
+      this.limbs.set(limb, holder);
+    }
+  }
+
+  /** Sorted by the piece's box (chassis frame). */
+  private static limbOf(b: THREE.Box3): Limb {
+    const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2, side = x > 0 ? 'L' : 'R', top = b.max.y;
+    const out = Math.max(Math.abs(b.min.x), Math.abs(b.max.x));
+    if (out < 0.68 && top > 0.24 && (Math.abs(x) < 0.55 || z < -0.08)) return 'bar';
+    // Below the steering actuators the forks turn with the wheel.
+    const fork = top < 0.0;
+    if (z > 0.3) return fork && z > 0.9 ? `front${side}` : `rocker${side}`;
+    if (z < -0.95 && fork) return `rear${side}`;
+    return z > -0.62 && top > 0.085 ? `rocker${side}` : `bogie${side}`;
+  }
+
+  private rest(limb: Limb): THREE.Vector3 {
+    const s = limb.endsWith('L') ? 1 : -1, { rocker, bogie } = PERSE_GLB_LINKAGE;
+    if (limb === 'bar') return new THREE.Vector3(0, 0.5, -0.14);
+    if (limb.startsWith('rocker')) return new THREE.Vector3(rocker[0] * s, rocker[1], rocker[2]);
+    if (limb.startsWith('bogie')) return new THREE.Vector3(bogie[0] * s, bogie[1], bogie[2]);
+    const [x, z] = PERSE_GLB_WHEELS[(limb.startsWith('front') ? 0 : 4) + (s > 0 ? 0 : 1)];
+    return new THREE.Vector3(x, PERSE_GLB_AXLE, z);
+  }
+
+  /** From the wheels as they are now (chassis frame). */
+  update(wheels: WheelVisual[], w: THREE.Vector3[]): void {
+    const { rocker, bogie } = PERSE_GLB_LINKAGE, W = PERSE_GLB_WHEELS;
+    const tilt: number[] = [];
+    for (const k of [0, 1]) {
+      const s = k ? 'R' : 'L';
+      // Turned about x: from the line pivot - front wheel, and the line rear - middle wheel.
+      const a = Math.atan2(w[k].z - rocker[2], w[k].y - rocker[1]) - Math.atan2(W[k][1] - rocker[2], PERSE_GLB_AXLE - rocker[1]);
+      const th = Math.atan2(Math.sin(a), Math.cos(a));
+      const be = -Math.atan2(w[k + 2].y - w[k + 4].y, w[k + 2].z - w[k + 4].z);
+      tilt.push(th);
+      const R = this.limbs.get(`rocker${s}`), B = this.limbs.get(`bogie${s}`);
+      if (R) R.rotation.x = th;
+      if (B) {
+        const dy = bogie[1] - rocker[1], dz = bogie[2] - rocker[2], c = Math.cos(th), n = Math.sin(th);
+        B.position.set(B.position.x, rocker[1] + dy * c - dz * n, rocker[2] + dy * n + dz * c);
+        B.rotation.x = be;
+      }
+      for (const [limb, i, on] of [[`front${s}`, k, th], [`rear${s}`, k + 4, be]] as [Limb, number, number][]) {
+        const f = this.limbs.get(limb);
+        if (!f) continue;
+        // The wheel's axle tells which way it is steered.
+        const ax = this.v.set(1, 0, 0).applyQuaternion(wheels[i].steer.quaternion);
+        f.position.copy(w[i]);
+        f.quaternion.setFromAxisAngle(PerseSuspension.X, on).multiply(this.q.setFromAxisAngle(PerseSuspension.Y, Math.atan2(-ax.z, ax.x)));
+      }
+    }
+    // The bar's ends are linked to the rockers ~0.28 m above their pivots, 0.64 m out.
+    const bar = this.limbs.get('bar');
+    if (bar) bar.rotation.y = (-(tilt[0] - tilt[1]) / 2) * (0.28 / 0.64);
+  }
+}
+
 /** Perseverance from the NASA model; null until the model is loaded. */
 export function buildPerseveranceGlb(): RoverModel | null {
   const g = nasaModel('perseverance');
@@ -197,7 +339,7 @@ export function buildPerseveranceGlb(): RoverModel | null {
 
   const centres = PERSE_GLB_WHEELS.map(([x, z]) => new THREE.Vector3(x, PERSE_WHEEL_Y, z));
   const wheelNode = scene.getObjectByName('Wheels_objs');
-  const parts = wheelNode ? splitWheels(wheelNode, centres, 0.42) : centres.map(() => new THREE.Group());
+  const parts = wheelNode ? splitWheels(wheelNode, centres, 0.5) : centres.map(() => new THREE.Group());
   // The centres above are approximate; a wheel spinning about a point off its own
   // axis wobbles. Re-centre each wheel's geometry on its real hub (bounding-box centre
   // in the axle-normal plane) so it turns true about the physics wheel's axle.
@@ -212,6 +354,12 @@ export function buildPerseveranceGlb(): RoverModel | null {
       const m = o as THREE.Mesh;
       if (m.isMesh) m.geometry.translate(0, -c.y, -c.z);
     });
+  }
+  const fixed = scene.getObjectByName('suspension');
+  const links = fixed ? new PerseSuspension(fixed) : null;
+  if (fixed && links) {
+    fixed.removeFromParent();
+    root.add(links.group);
   }
   const wheels: WheelVisual[] = PERSE_GLB_WHEELS.map(([x, z], i) => {
     const steer = new THREE.Group();
@@ -258,6 +406,7 @@ export function buildPerseveranceGlb(): RoverModel | null {
       if (s.preview) {
         for (const w of wheels) w.spin.rotation.x += s.dt * 0.8;
       }
+      links?.update(wheels, s.wheelLocal);
     },
   };
 }

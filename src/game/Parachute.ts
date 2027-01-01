@@ -39,7 +39,11 @@ export class Parachute {
     this.n = N;
     const y0 = t.height(cx, cz), grid = Math.ceil(34 / CELL) + 1, h = ((grid - 1) * CELL) / 2;
     const ground = new Float32Array(grid * grid);
-    for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) ground[j * grid + i] = t.height(cx - h + i * CELL, cz - h + j * CELL) - y0;
+    for (let j = 0; j < grid; j++) for (let i = 0; i < grid; i++) {
+      // (The highest of the ground about: the sheet spans what is smaller than its mesh.)
+      const x = cx - h + i * CELL, z = cz - h + j * CELL, o = CELL * 0.4;
+      ground[j * grid + i] = Math.max(t.height(x, z), t.height(x + o, z + o), t.height(x - o, z + o), t.height(x + o, z - o), t.height(x - o, z - o)) - y0;
+    }
     this.group.position.set(cx, y0, cz);
 
     // One more column of vertices closes the seam of the texture.
@@ -77,6 +81,9 @@ export class Parachute {
     const { t, cx, cz, anchor } = this, R = this.rings, S = this.secs, y0 = this.group.position.y;
     const id = (i: number, k: number) => i * S + ((k + S) % S);
     const ground = (x: number, z: number) => t.height(cx + x, cz + z) - y0;
+    // Where cloth lies (0.4 m cells): the lines pass under it.
+    const cell = (x: number, z: number) => Math.floor(x / 0.4) * 4096 + Math.floor(z / 0.4), under = new Set<number>();
+    for (let q = 0; q < this.n; q++) under.add(cell(p[q * 3], p[q * 3 + 2]));
     // Suspension lines (Technora, ~3 mm): from the hem in slack curves to the riser.
     const lines = 80, segs = 26, side = 3;
     const la = new THREE.Vector2(anchor.x - cx, anchor.z - cz);
@@ -89,16 +96,15 @@ export class Parachute {
       const q = id(R - 1, Math.round((l / lines) * S)) * 3;
       const ax = p[q], ay = p[q + 1], az = p[q + 2];
       this.hem0.set([ax, ay, az], l * 3);
-      const s1 = rnd() * 6.28, s2 = rnd() * 6.28, amp = 0.5 + rnd() * 1.3, spread = (rnd() - 0.5) * 0.35;
+      const s1 = rnd() * 6.28, s2 = rnd() * 6.28, amp = 0.25 + rnd() * 0.8, spread = (rnd() - 0.5) * 0.35;
       const pt = (s: number) => {
         // Gathered into the riser over the last metres.
-        const b = s * s * (3 - 2 * s) * 0.35 + s * 0.65, fan = Math.sin(Math.PI * s);
+        const b = 1 - (1 - s) ** 2.1, fan = Math.sin(Math.PI * s);
         const w = fan * (amp * Math.sin(s * 5 + s1) + 0.4 * amp * Math.sin(s * 13 + s2) + 0.1 * Math.sin(s * 37 + s1));
         const x = ax + (conf.x + spread * dir.y - ax) * b - dir.y * w, z = az + (conf.y - spread * dir.x - az) * b + dir.x * w;
         const lift = 0.012 + 0.03 * Math.max(0, Math.sin(s * 19 + s2)) ** 4;
-        const inHeap = Math.max(0, 1 - s * 9);
         const gy = ground(x, z);
-        return new THREE.Vector3(x, Math.max(gy + lift, ay * inHeap), z);
+        return new THREE.Vector3(x, s > 0 && under.has(cell(x, z)) ? gy - 0.03 : Math.max(gy + lift, ay * Math.max(0, 1 - s * 9)), z);
       };
       const base = pos.length / 3, d = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
       for (let i = 0; i <= segs; i++) {
@@ -182,7 +188,7 @@ function clothMaterial(): THREE.MeshStandardMaterial {
 // Creases of thin cloth: sharp ridges of a folded noise at two sizes (m).
 vec2 creaseSlope(vec2 q, float fw) {
 vec2 s = vec2(0.0);
-float f = 1.3, h = 0.022;
+float f = 1.1, h = 0.055;
 mat2 r = mat2(0.8, 0.6, -0.6, 0.8), m = r;
 for (int i = 0; i < 4; i++) {
   vec3 n = lnoised(m * q * f + float(i) * 7.3);
@@ -207,8 +213,11 @@ normal = normalize(abs(det) * normal - sign(det) * (dot(cs, dFdx(vCl)) * r1 + do
 vec3 nw = normalize(cross(dFdx(vClW), dFdy(vClW)));
 float flatUp = smoothstep(0.55, 0.98, abs(nw.y));
 float d = lnoised(vCl * 0.55 + 3.0).x * 0.6 + lnoised(vCl * 2.3).x * 0.4;
-float dust = clamp(0.3 + 0.6 * smoothstep(0.3, 0.75, d) * (0.45 + 0.55 * flatUp), 0.0, 0.85);
-diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.95, 0.9, 0.84), vec3(0.4, 0.26, 0.165), dust);
+float dust = clamp(0.5 + 0.45 * smoothstep(0.3, 0.72, d) * (0.45 + 0.55 * flatUp), 0.0, 0.9);
+diffuseColor.rgb = mix(diffuseColor.rgb * vec3(0.95, 0.9, 0.84), vec3(0.43, 0.265, 0.18), dust);
+// Sand blown into the folds and over the edges.
+float sandy = smoothstep(0.62, 0.72, lnoised(vClW.xz * 0.9 + 11.0).x * 0.7 + lnoised(vClW.xz * 3.7).x * 0.3) * flatUp;
+diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.29, 0.17, 0.11), sandy * 0.85);
 }`)
       .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
 #if NUM_DIR_LIGHTS > 0

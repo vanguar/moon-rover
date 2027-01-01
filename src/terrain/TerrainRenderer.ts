@@ -832,13 +832,18 @@ dustF = mix(dustF * 0.5, 1.0, matW);
   grad += gw * wP;
   // Plates lighter, dusty grey-tan; cracks and sand pockets darker.
   float hm = PAVE_MIN + h0 * PAVE_RANGE;
-  paveShade = mix(1.0, mix(0.86, 1.1, smoothstep(0.0, 0.04, hm)), matW * clamp(1.4 - fp * 3.0, 0.0, 1.0));
+  // (Sand drifts over their lower parts: what shows is patches a metre or so across, ragged.)
+  float wS = matW * clamp(1.4 - fp * 3.0, 0.0, 1.0);
+  if (wS > 0.0) {
+    float drift = 0.024 + 0.03 * lnoised(vWorldP.xz * 0.37 + 3.0).x;
+#if GROUND > 0
+    drift += 0.012 * (lnoised(vWorldP.xz * 1.9 + 8.0).x - 0.5) + 0.007 * (lnoised(vWorldP.xz * 7.7).x - 0.5);
+#endif
+    paveShade = mix(1.0, mix(0.78, 1.16, smoothstep(drift - 0.006, drift + 0.009, hm)), wS);
+  }
 }
 #endif
-// Calibrated on Perseverance natural-colour frames of the Jezero floor (PIA24264,
-// Kodiak PIA24802): ground R/G ≈ 1.1-1.2, G/B ≈ 1.15-1.25 - butterscotch-brown with
-// grey, not orange.
-vec3 darkSoil = vec3(0.58, 0.585, 0.575), brightDust = vec3(1.08, 0.86, 0.69);
+vec3 darkSoil = MARS_SAND, brightDust = MARS_DUST;
 // Brightness difference kept smaller than in the orbital photo; the hue carries it.
 float albM = mix(aLocal, alb, 0.75);
 // Dust settled by storms: a bright ochre veil, thickest in sheltered and flat spots,
@@ -846,7 +851,7 @@ float albM = mix(aLocal, alb, 0.75);
 float veil = uStorm.y * (0.55 + 0.45 * lnoised(vWorldP.xz * 0.07 + 5.0).x);
 dustF = mix(dustF, 1.0, veil * 0.8);
 albM = mix(albM, max(albM, aLocal * 1.12), veil);
-diffuseColor.rgb = albM * mix(darkSoil, brightDust, dustF) * 1.9 * paveShade;
+diffuseColor.rgb = albM * mix(darkSoil, brightDust, dustF) * 1.7 * paveShade;
 diffuseColor.rgb *= mix(vec3(1.0), marsSoil(vWorldP.xz, fp), 1.0 - 0.7 * veil);
 // Funnel of a skylight (Pavonis): loose dust at its angle of repose. Rills run down to the
 // throat, and dust avalanches leave dark streaks that start at a point and spread downhill,
@@ -907,9 +912,15 @@ if (uStorm.x > 0.02) {
   grad *= 1.0 - 0.6 * uStorm.x;
 }
 #if PAVE > 0
-// Exposed rock: dust-coated grey-brown basalt, less saturated than the sand around it.
-float rockW = matW * smoothstep(1.0, 1.08, paveShade) * clamp(1.4 - fp * 3.0, 0.0, 1.0);
-diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.12, 0.98, 0.86), rockW * 0.55);
+// Exposed rock: pale ochre plates, coarse-grained and pitted, the dust worn off in spots
+// down to grey rock ("paver stones", PIA24746, PIA24836).
+float rockW = matW * smoothstep(0.98, 1.12, paveShade) * clamp(1.4 - fp * 3.0, 0.0, 1.0);
+if (rockW > 0.0 && GROUND > 0) {
+  float bare = smoothstep(0.52, 0.78, lnoised(vWorldP.xz * 2.3 + 19.0).x * 0.6 + lnoised(vWorldP.xz * 9.1 + 4.0).x * 0.4);
+  float pit = lnoised(mat2(0.6, 0.8, -0.8, 0.6) * vWorldP.xz * 34.0).x - 0.5;
+  diffuseColor.rgb *= 1.0 + pit * 0.45 * rockW * clamp(1.5 - fp * 16.0, 0.0, 1.0);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.02, 0.79, 0.64), rockW * bare * 0.6);
+}
 #endif
 // The landing of Mars 2020 (HiRISE PIA24333, Ingenuity PIA25217-19): dust blown and
 // thrown about in ragged rays - bright round the backshell, a dark wedge where the descent
@@ -987,34 +998,40 @@ if (wr > 0.0 && GROUND > 0) {
 }
 // Pebbles and gravel lying on the surface (Jezero floor): two size classes, more on the
 // pavement than in the sand; dark basalt with a thin dust coat on top.
-float wp1 = clamp(1.6 - fp * 3.5, 0.0, 1.0);
-float wp2 = clamp(1.6 - fp * 10.0, 0.0, 1.0);
+float wp1 = clamp(1.6 - fp * 40.0, 0.0, 1.0);
+float wp2 = clamp(1.6 - fp * 90.0, 0.0, 1.0);
 float pebbleMask = 0.0, pebH = 0.0, phS;
 // Each pebble casts a small shadow on the sand, away from the Sun (its height × cot(el)).
 vec2 s2p = uSunShadow.xy;
 float cotP = min(uSunShadow.z, 6.0);
 if (wp1 > 0.0) {
-  float d1 = mix(0.16, 0.06, sandy);
-  vec4 pb = pebbleField(vWorldP.xz, 0.3, 61.0, d1, pebH);
-  grad += pb.yz * wp1 * 0.8;
+  // (Gathered in drifts with clean sand between, as the wind leaves them.)
+#if GROUND > 0
+  float lag = smoothstep(0.3, 0.7, lnoised(vWorldP.xz * 0.45 + 27.0).x);
+#else
+  float lag = 0.5;
+#endif
+  float d1 = mix(0.2, 0.12, sandy) * (0.25 + 1.5 * lag);
+  vec4 pb = pebbleField(vWorldP.xz, 0.085, 61.0, d1, pebH);
+  grad += pb.yz * wp1 * 1.5;
   pebbleMask = max(pebbleMask, pb.w * wp1);
 #if GROUND > 0
-  vec4 ps = pebbleField(vWorldP.xz + s2p * 0.03 * cotP, 0.3, 61.0, d1, phS);
+  vec4 ps = pebbleField(vWorldP.xz + s2p * 0.011 * cotP, 0.085, 61.0, d1, phS);
   microLit = min(microLit, 1.0 - 0.6 * ps.w * (1.0 - pb.w) * wp1);
 #endif
 }
 if (wp2 > 0.0 && GROUND > 0) {
   float d2 = mix(0.4, 0.18, sandy), ph2;
-  vec4 pg = pebbleField(vWorldP.xz, 0.09, 83.0, d2, ph2);
-  grad += pg.yz * wp2 * 0.6;
+  vec4 pg = pebbleField(vWorldP.xz, 0.036, 83.0, d2, ph2);
+  grad += pg.yz * wp2 * 1.2;
   if (pg.w * wp2 * 0.85 > pebbleMask) { pebbleMask = pg.w * wp2 * 0.85; pebH = ph2; }
-  vec4 ps = pebbleField(vWorldP.xz + s2p * 0.012 * cotP, 0.09, 83.0, d2, phS);
+  vec4 ps = pebbleField(vWorldP.xz + s2p * 0.005 * cotP, 0.036, 83.0, d2, phS);
   microLit = min(microLit, 1.0 - 0.5 * ps.w * (1.0 - pg.w) * wp2);
 }
 #if GROUND > 0
 // Close up: the grains, chips and crust of the real ground (tools/prepare_groundtex.py).
 float wgp = uGroundOn * clamp(1.5 - fp * 45.0, 0.0, 1.0);
-if (wgp > 0.0) diffuseColor.rgb *= mix(vec3(1.0), groundPhoto(vWorldP.xz), wgp * 0.8);
+if (wgp > 0.0) diffuseColor.rgb *= mix(vec3(1.0), groundPhoto(vWorldP.xz), wgp * 0.4);
 #endif
 // Fine granule speckle below the pebbles.
 float wsp = clamp(1.5 - fp * 25.0, 0.0, 1.0);
@@ -1023,7 +1040,7 @@ if (wsp > 0.0) diffuseColor.rgb *= 1.0 + (lnoised(mat2(0.8, 0.6, -0.6, 0.8) * vW
 // Clasts: dark grey basalt, partly dust-coated (varies clast to clast).
 // Each its own: dark basalt of varying tone, a fifth light-toned (altered, sulfate-
 // bearing), mottled inside, and a dust coat from thin to thick.
-vec3 basalt = vec3(0.075, 0.062, 0.055) * (0.55 + 0.9 * fract(pebH * 7.31)) * (0.75 + 0.5 * lnoised(vWorldP.xz * 45.0 + pebH * 61.0).x);
+vec3 basalt = vec3(0.19, 0.15, 0.125) * (0.65 + 0.7 * fract(pebH * 7.31)) * (0.75 + 0.5 * lnoised(vWorldP.xz * 45.0 + pebH * 61.0).x);
 // Light-toned ones: a little paler than the sand, not brighter (they read as glowing dots).
 vec3 lightRock = diffuseColor.rgb * vec3(0.98, 0.95, 0.9) * (0.85 + 0.2 * lnoised(vWorldP.xz * 30.0 + pebH * 17.0).x);
 vec3 rockC = mix(basalt, lightRock, step(0.9, pebH));

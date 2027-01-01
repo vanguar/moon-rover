@@ -115,7 +115,8 @@ export class Tracks {
         uHalfW: { value: 0.12 },
         uPitch: { value: 0.29 },
         // Compacted soil in the rut is darker than the fluffy surface (both worlds).
-        uFresh: { value: world().atmosphere ? 0.82 : 0.86 },
+        // (Mars: under the bright dust the soil is darker and browner.)
+        uFresh: { value: world().atmosphere ? new THREE.Vector3(0.88, 0.8, 0.74) : new THREE.Vector3(0.86, 0.86, 0.86) },
         uCurvK: { value: 0.5 / world().radius },
         ...sunMask,
       },
@@ -143,7 +144,7 @@ export class Tracks {
         uniform float uAmb;
         uniform float uHalfW;
         uniform float uPitch;
-        uniform float uFresh;
+        uniform vec3 uFresh;
         varying vec2 vUv;
         varying vec3 vSide;
         varying float vDepth;
@@ -193,12 +194,12 @@ export class Tracks {
           float sun = sunMaskAt(vW.xz);
           float f = (uAmb + L * wallShade * sun) / (uAmb + L0 * sun);
           // Freshly turned, compacted soil is darker than the dusted surface.
-          float fresh = mix(1.0, uFresh, clamp(-h0, 0.0, 1.0) * smoothstep(0.0, 0.007, d));
-          float m = f * fresh * (1.0 + 0.35 * clods(u, v) * smoothstep(0.0, 0.007, d));
+          vec3 fresh = mix(vec3(1.0), uFresh, clamp(-h0, 0.0, 1.0) * smoothstep(0.0, 0.007, d));
+          vec3 m = f * fresh * (1.0 + 0.35 * clods(u, v) * smoothstep(0.0, 0.007, d));
           // Fade the far end of the rut set and the outer berm margin.
           float fade = (1.0 - smoothstep(80.0, 160.0, length(vW - cameraPosition))) * (1.0 - smoothstep(1.3, ${BERM.toFixed(2)}, abs(u)));
-          m = mix(1.0, m, fade);
-          gl_FragColor = vec4(vec3(clamp(m * 0.5, 0.0, 1.0)), 1.0);
+          m = mix(vec3(1.0), m, fade);
+          gl_FragColor = vec4(clamp(m * 0.5, 0.0, 1.0), 1.0);
         }`,
       transparent: true,
       depthWrite: false,
@@ -273,6 +274,12 @@ export class Tracks {
       // Tread phase follows the rim, not the ground: slip compresses/smears the imprint.
       this.rim[t] += Math.abs(rover.wheelRimSpeed[w]) * dt;
       if (!rover.wheelContact[w]) {
+        // (Off the ground: the rut runs out, it is not cut off.)
+        if (this.last[t] && this.lastD[t] > 1e-4) {
+          const q = this.slot[t] * PER_TRACK + ((this.head[this.slot[t]] + PER_TRACK - 1) % PER_TRACK);
+          this.depth[q * 4 + 2] = this.depth[q * 4 + 3] = 1e-5;
+          markRange(this.mesh.geometry.getAttribute('aDepth') as THREE.BufferAttribute, q * 4, 4);
+        }
         this.last[t] = null;
         continue;
       }
@@ -282,7 +289,7 @@ export class Tracks {
       const speed = Math.abs(rover.speed) + 1e-3;
       const slip = (Math.abs(rover.wheelRimSpeed[w]) - Math.abs(rover.speed)) / Math.max(speed, Math.abs(rover.wheelRimSpeed[w]), 0.05);
       // (A rut begins and ends shallow, not with a straight cut across.)
-      const d = this.sinkage(rover.wheelLoad[w], c.x, c.z, slip) * Math.min(1, this.run[t] / 2.2);
+      const d = this.sinkage(rover.wheelLoad[w], c.x, c.z, slip) * Math.min(1, this.run[t] / 2.2) * (1 - 0.8 * this.terrain.bedrock(c.x, c.z));
       const pitch = this.treadPitch();
       if (!prev) {
         this.last[t] = p;
@@ -304,6 +311,12 @@ export class Tracks {
       const dir = new THREE.Vector3(p.x - prev.x, 0, p.z - prev.z).normalize();
       const L = new THREE.Vector3(), R = new THREE.Vector3(), S = new THREE.Vector3();
       this.edges(p, dir, L, R, S);
+      // A new rut, or a wheel that has turned aside (on the spot the corner wheels roll
+      // across): it starts square to the way the wheel goes, or the quad would be twisted.
+      if (this.lastD[t] < 1e-4 || S.dot(this.lastSide[t]) < 0.75) {
+        this.edges(prev, dir, this.lastL[t], this.lastR[t], this.lastSide[t]);
+        this.lastD[t] = 1e-5;
+      }
       const q = this.slot[t] * PER_TRACK + this.head[this.slot[t]];
       this.head[this.slot[t]] = (this.head[this.slot[t]] + 1) % PER_TRACK;
       const v0 = this.lastV[t], v1 = this.rim[t] / pitch;

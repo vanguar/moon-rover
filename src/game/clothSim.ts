@@ -2,8 +2,12 @@ import { DISK_R, GORE_LEN, GORES, VENT_R } from '../landing/canopySize';
 
 /**
  * Perseverance's parachute as it lies in Jezero (Ingenuity's photographs of 19 April 2022,
- * PIA25217-25219): collapsed into a long, pleated heap, partly weighed down by sand, its
- * loose folds lifting in the wind.
+ * PIA25217-25219): collapsed into a long flat strip, crumpled all over and dusted pink, partly
+ * weighed down by sand, its loose folds and hems lifting in the wind.
+ *
+ * It lies gathered: two or three layers in small folds, which the mesh does not carry. A link is
+ * therefore as long as the gathered cloth between its ends (with a little to spare), never longer
+ * than the real cloth, and the points weigh as many layers as lie there - fewest along the hem.
  *
  * The cloth is a mass-spring sheet (position-based dynamics) of real weight in Martian air:
  *  - nylon and Technora with its tapes and seams, ~110 g/m2, g 3.71: 0.41 Pa to lift it; air
@@ -23,6 +27,8 @@ import { DISK_R, GORE_LEN, GORES, VENT_R } from '../landing/canopySize';
 const G = 3.71, RHO = 0.02, NU = 6.5e-4, FABRIC = 0.11;
 /** Pleats: wavenumber of the ripples the wind feeds, 1/m. */
 const WAVE_K = 3.2;
+/** Loose cloth between two points of the gathered strip, share of their distance. */
+const SLACK = 0.07;
 const SUB = 1 / 90;
 export const CELL = 0.3;
 /** Share of a link's shortening undone per pass: thin cloth buckles almost freely. */
@@ -58,8 +64,10 @@ export class ClothSim {
   /** Resistance of each link to being shortened (cloth buckles: little). */
   private stiff: Float32Array;
   private tris: Uint32Array;
-  private area: number;
+  /** Weight of each point, kg. */
+  private mass: Float32Array;
   private smooth: Float32Array;
+  private raw: Float32Array;
   private grid: Float32Array;
   private gn: number;
   private acc = 0;
@@ -78,8 +86,9 @@ export class ClothSim {
     this.f = new Float32Array(N * 3);
     this.free = new Float32Array(N).fill(1);
     this.smooth = new Float32Array(N);
+    this.raw = new Float32Array(N * 3);
     this.lie = new Float32Array(N);
-    // Rest lengths: a flat disk, and a band as long round as the disk's edge.
+    // True lengths: a flat disk, and a band as long round as the disk's edge.
     const len = (i: number) => VENT_R + ((GORE_LEN - VENT_R) * i) / (R - 1);
     const links: number[] = [], rest: number[] = [], stiff: number[] = [];
     const id = (i: number, k: number) => i * S + ((k + S) % S);
@@ -106,9 +115,7 @@ export class ClothSim {
       }
     }
     this.links = new Uint32Array(links);
-    this.rest = new Float32Array(rest);
     this.stiff = new Float32Array(stiff);
-    this.area = (Math.PI * DISK_R * DISK_R + 2 * Math.PI * DISK_R * (GORE_LEN - DISK_R)) / N;
 
     // As it came down: drawn out along the axis, gathered across it into uneven pleats.
     const ca = Math.cos(axis), sa = Math.sin(axis);
@@ -117,24 +124,41 @@ export class ClothSim {
       const r = Math.min(len(i), DISK_R) + Math.max(0, len(i) - DISK_R) * 0.55;
       for (let k = 0; k < S; k++) {
         const a = (k / S) * Math.PI * 2;
-        let u = Math.cos(a) * r, v = Math.sin(a) * r;
+        // (Its outline is torn about by the last gusts: bays and tongues, no oval.)
+        const t = r / DISK_R, edge = 1 + t * t * (0.1 * Math.sin(a * 2 + 1.1) + 0.09 * Math.sin(a * 5 + 2.3) + 0.06 * Math.sin(a * 9 + 0.4) + 0.035 * Math.sin(a * 17 + 1.9));
+        let u = Math.cos(a) * r * edge, v = Math.sin(a) * r * edge;
         const pleat = Math.abs(wave(v * 1.9 + 0.12 * u, 1.3 + 0.25 * Math.sin(u * 0.6))) * 0.5;
-        u = u * 0.92 + 0.35 * wave(v * 0.8, 4.0);
-        v = v * 0.46 + 0.7 * Math.sin(u * 0.33 + 0.8) + 0.12 * wave(u * 0.9, 2.0);
-        // Rumpled layers under it, in ridges along the pleats.
+        u = u * 0.84 + 0.3 * wave(v * 0.8, 4.0);
+        v = v * 0.37 + 0.75 * Math.sin(u * 0.33 + 0.8) + 0.1 * wave(u * 0.9, 2.0);
+        // Rumpled layers under it, in low ridges along the pleats; the hem lies on the sand.
         const rid = Math.max(0, wave(v * 2.1 + 0.3 * u, 7.1) * 0.6 + wave(u * 1.3 - v * 0.7, 2.6) * 0.45);
-        this.lie[id(i, k)] = 0.025 + 0.17 * Math.min(1.5, rid);
+        this.lie[id(i, k)] = 0.035 + 0.15 * Math.min(1.5, rid) * Math.min(1, 1.25 - Math.min(1.1, t));
         const q = id(i, k) * 3;
         this.p[q] = u * ca - v * sa;
         this.p[q + 2] = u * sa + v * ca;
-        this.p[q + 1] = this.floor(this.p[q], this.p[q + 2]) + this.lie[id(i, k)] + 0.35 * pleat;
+        this.p[q + 1] = this.floor(this.p[q], this.p[q + 2]) + this.lie[id(i, k)] + 0.3 * pleat;
       }
     }
     this.prev.set(this.p);
+    const P = this.p;
+    for (let e = 0; e < rest.length; e++) {
+      const a = links[e * 2] * 3, b = links[e * 2 + 1] * 3;
+      rest[e] = Math.min(rest[e], Math.hypot(P[a] - P[b], P[a + 1] - P[b + 1], P[a + 2] - P[b + 2]) * (1 + SLACK) + 0.01);
+    }
+    this.rest = new Float32Array(rest);
 
     const tri: number[] = [];
     for (let i = 0; i < R - 1; i++) for (let k = 0; k < S; k++) tri.push(id(i, k), id(i, k + 1), id(i + 1, k), id(i, k + 1), id(i + 1, k + 1), id(i + 1, k));
     this.tris = new Uint32Array(tri);
+    this.mass = new Float32Array(N);
+    for (let e = 0; e < tri.length; e += 3) {
+      const a = tri[e] * 3, b = tri[e + 1] * 3, c = tri[e + 2] * 3;
+      const A = Math.hypot((P[b + 1] - P[a + 1]) * (P[c + 2] - P[a + 2]) - (P[b + 2] - P[a + 2]) * (P[c + 1] - P[a + 1]), (P[b + 2] - P[a + 2]) * (P[c] - P[a]) - (P[b] - P[a]) * (P[c + 2] - P[a + 2]), (P[b] - P[a]) * (P[c + 1] - P[a + 1]) - (P[b + 1] - P[a + 1]) * (P[c] - P[a])) / 2;
+      for (let k = 0; k < 3; k++) {
+        const q = tri[e + k], in5 = Math.min(1, (R - 1 - Math.floor(q / S)) / 5);
+        this.mass[q] += (FABRIC * (1.1 + 1.3 * in5) * A) / 3;
+      }
+    }
 
     // Settle under gravity in still air, then the drifted sand holds what it covers.
     for (let i = 0; i < 260; i++) this.step(0, 0);
@@ -204,10 +228,10 @@ export class ClothSim {
   }
 
   step(wx: number, wz: number): void {
-    const { p, prev, f, free, links, rest, stiff, n } = this;
+    const { p, prev, f, free, links, rest, stiff, n, mass } = this;
     f.fill(0);
     this.airLoads(wx, wz);
-    const m = FABRIC * this.area, dt2 = SUB * SUB;
+    const dt2 = SUB * SUB;
     for (let q = 0; q < n; q++) {
       const o = q * 3;
       if (free[q] === 0) {
@@ -216,7 +240,7 @@ export class ClothSim {
       }
       for (let c = 0; c < 3; c++) {
         // (A step never moves the cloth farther than a tenth of a link: always stable.)
-        const d = Math.max(-0.08, Math.min(0.08, (p[o + c] - prev[o + c]) * 0.996 + (f[o + c] / m - (c === 1 ? G : 0)) * dt2));
+        const d = Math.max(-0.08, Math.min(0.08, (p[o + c] - prev[o + c]) * 0.996 + (f[o + c] / mass[q] - (c === 1 ? G : 0)) * dt2));
         prev[o + c] = p[o + c];
         p[o + c] += d;
       }
@@ -260,17 +284,24 @@ export class ClothSim {
     }
   }
 
-  /** Vertex normals (area-weighted, not unit: the shader normalises). */
+  /** Vertex normals (area-weighted, not unit: the shader normalises), evened out with the neighbours': soft folds, no facets. */
   normals(out: Float32Array): void {
-    const { p, tris: tr } = this;
-    out.fill(0);
+    const { p, tris: tr, raw } = this, S = this.secs, R = this.rings;
+    raw.fill(0);
     for (let e = 0; e < tr.length; e += 3) {
       const a = tr[e] * 3, b = tr[e + 1] * 3, c = tr[e + 2] * 3;
       const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
       const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
       for (let k = 0; k < 3; k++) {
         const o = k === 0 ? a : k === 1 ? b : c;
-        out[o] += x; out[o + 1] += y; out[o + 2] += z;
+        raw[o] += x; raw[o + 1] += y; raw[o + 2] += z;
+      }
+    }
+    for (let i = 0; i < R; i++) {
+      const up = Math.max(0, i - 1) * S, at = i * S, dn = Math.min(R - 1, i + 1) * S;
+      for (let k = 0; k < S; k++) {
+        const l = at + ((k + S - 1) % S), r = at + ((k + 1) % S), q = at + k;
+        for (let c = 0; c < 3; c++) out[q * 3 + c] = 2 * raw[q * 3 + c] + raw[(up + k) * 3 + c] + raw[(dn + k) * 3 + c] + raw[l * 3 + c] + raw[r * 3 + c];
       }
     }
   }

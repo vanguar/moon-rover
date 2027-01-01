@@ -3,7 +3,7 @@ import { buildLrvModel, LRV_WHEELS } from './model';
 import type { RoverModel } from './models/kit';
 import { buildLunokhodModel, LUNOKHOD_AXLE, LUNOKHOD_R, LUNOKHOD_WHEELS } from './models/lunokhod';
 import { buildMslModel, MSL_AXLE, MSL_WHEELS } from './models/msl';
-import { buildIngenuityModel, buildPerseveranceGlb, PERSE_GLB_AXLE, PERSE_GLB_WHEELS } from './models/nasa';
+import { buildIngenuityModel, buildPerseveranceGlb, PERSE_GLB_AXLE, PERSE_GLB_LINKAGE, PERSE_GLB_WHEELS } from './models/nasa';
 import { buildSojournerModel, SOJOURNER_AXLE, SOJOURNER_R, SOJOURNER_WHEELS } from './models/sojourner';
 import { buildYutuModel, YUTU_AXLE, YUTU_R, YUTU_WHEELS } from './models/yutu';
 import { buildZhurongModel, ZHURONG_AXLE, ZHURONG_R, ZHURONG_WHEELS } from './models/zhurong';
@@ -30,6 +30,14 @@ export interface RoverSpec {
   wheelWidth: number;
   axleY: number;
   travel: number;
+  /**
+   * Rocker-bogie suspension (every Mars rover): on each side a rocker turns on the body and
+   * carries the front wheel and, at its rear end, the bogie with the middle and rear wheels.
+   * A differential lets the two rockers turn only against each other, so the body pitches by
+   * the mean of the two. No springs; `travel` is then the give of the wheels' flexing spokes.
+   * Pivots as [x, y, z] of the left side, chassis frame. Wheel order: front, middle, rear, left first.
+   */
+  bogie?: { rocker: [number, number, number]; bogie: [number, number, number] };
   /** Fully loaded mass, kg. */
   mass: number;
   /** Chassis collider half-extents and offset (body box). */
@@ -61,6 +69,11 @@ export interface RoverSpec {
 }
 
 const fill = (n: number, v: number) => new Array(n).fill(v);
+
+/** Pivots of a model drawn by RockerBogie (kit.ts): the bogie turns `rise` above the middle of its two axles. */
+function linkage(wheels: [number, number][], axle: number, rocker: [number, number, number], rise: number): RoverSpec['bogie'] {
+  return { rocker, bogie: [rocker[0], axle + rise, (wheels[2][1] + wheels[4][1]) / 2] };
+}
 
 export const ROVERS: Record<RoverId, RoverSpec> = {
   lrv: {
@@ -126,7 +139,8 @@ export const ROVERS: Record<RoverId, RoverSpec> = {
   },
   sojourner: {
     id: 'sojourner', world: 'mars', country: 'usa', year: 1997,
-    wheels: SOJOURNER_WHEELS, wheelRadius: SOJOURNER_R, wheelWidth: 0.079, axleY: SOJOURNER_AXLE, travel: 0.03, mass: 11.5,
+    wheels: SOJOURNER_WHEELS, wheelRadius: SOJOURNER_R, wheelWidth: 0.079, axleY: SOJOURNER_AXLE, travel: 0.008, mass: 11.5,
+    bogie: linkage(SOJOURNER_WHEELS, SOJOURNER_AXLE, [0.155, 0.03, 0.06], 0.07),
     body: { half: [0.15, 0.06, 0.22], offset: [0, 0.06, 0] },
     top: { half: [0.2, 0.03, 0.28], offset: [0, 0.14, 0] },
     steer: [1, 1, 0, 0, -1, -1], maxSteer: 0.6, maxSpeed: 0.8,
@@ -146,7 +160,8 @@ export const ROVERS: Record<RoverId, RoverSpec> = {
   },
   curiosity: {
     id: 'curiosity', world: 'mars', country: 'usa', year: 2012,
-    wheels: MSL_WHEELS, wheelRadius: 0.25, wheelWidth: 0.4, axleY: MSL_AXLE, travel: 0.12, mass: 899,
+    wheels: MSL_WHEELS, wheelRadius: 0.25, wheelWidth: 0.4, axleY: MSL_AXLE, travel: 0.03, mass: 899,
+    bogie: linkage(MSL_WHEELS, MSL_AXLE, [0.66, 0.2, 0.3], 0.46),
     body: { half: [0.56, 0.26, 0.93], offset: [0, 0.26, 0] },
     top: { half: [0.4, 0.4, 0.3], offset: [0, 0.9, 0.6] },
     steer: [1, 1, 0, 0, -1, -1], maxSteer: 0.55, maxSpeed: 2.2,
@@ -165,7 +180,8 @@ export const ROVERS: Record<RoverId, RoverSpec> = {
   perseverance: {
     id: 'perseverance', world: 'mars', country: 'usa', year: 2021,
     // Geometry of the official NASA model (wheel centres measured on it).
-    wheels: PERSE_GLB_WHEELS, wheelRadius: 0.2625, wheelWidth: 0.4, axleY: PERSE_GLB_AXLE, travel: 0.12, mass: 1025,
+    wheels: PERSE_GLB_WHEELS, wheelRadius: 0.2625, wheelWidth: 0.4, axleY: PERSE_GLB_AXLE, travel: 0.03, mass: 1025,
+    bogie: PERSE_GLB_LINKAGE,
     body: { half: [0.56, 0.26, 0.93], offset: [0, 0.26, 0] },
     top: { half: [0.4, 0.4, 0.3], offset: [0, 0.9, 0.6] },
     steer: [1, 1, 0, 0, -1, -1], maxSteer: 0.55, maxSpeed: 2.2,
@@ -183,7 +199,8 @@ export const ROVERS: Record<RoverId, RoverSpec> = {
   },
   zhurong: {
     id: 'zhurong', world: 'mars', country: 'china', year: 2021,
-    wheels: ZHURONG_WHEELS, wheelRadius: ZHURONG_R, wheelWidth: 0.2, axleY: ZHURONG_AXLE, travel: 0.08, mass: 240,
+    wheels: ZHURONG_WHEELS, wheelRadius: ZHURONG_R, wheelWidth: 0.2, axleY: ZHURONG_AXLE, travel: 0.02, mass: 240,
+    bogie: linkage(ZHURONG_WHEELS, ZHURONG_AXLE, [0.6, 0.1, 0.15], 0.28),
     body: { half: [0.48, 0.21, 0.63], offset: [0, 0.21, 0] },
     top: { half: [0.3, 0.3, 0.3], offset: [0, 0.8, 0.4] },
     steer: [1, 1, 0, 0, -1, -1], maxSteer: 0.55, maxSpeed: 1.7,

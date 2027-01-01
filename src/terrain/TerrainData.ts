@@ -415,6 +415,11 @@ export class TerrainData {
     return m > 0.01 ? m * paveHeight(this.pave, x, z) : 0;
   }
 
+  /** Bare rock underfoot (Mars): 0 loose sand .. 1 a plate that stands out of it. */
+  bedrock(x: number, z: number): number {
+    return Math.min(1, Math.max(0, (this.microOffset(x, z) - 0.022) / 0.02));
+  }
+
   height(x: number, z: number): number {
     if (!this.far) {
       const mx = this.mirrorX(x), mz = this.mirrorZ(z);

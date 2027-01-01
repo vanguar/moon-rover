@@ -65,11 +65,11 @@ export class MarsRelics {
     this.busy = false;
   }
 
-  update(dt: number, who: THREE.Vector3, camera: THREE.Vector3, wind: THREE.Vector3, wheels: { x: number; z: number }[]): void {
+  update(dt: number, who: THREE.Vector3, camera: THREE.Vector3, windAt: (x: number, z: number) => THREE.Vector3, wheels: { x: number; z: number }[]): void {
     if (!this.busy) {
       const r = this.relics.find((q) => q.state === 'far' && Math.hypot(q.x - who.x, q.z - who.z) < q.range);
       if (r) void this.build(r);
     }
-    this.chute?.update(dt, camera, wind, wheels);
+    if (this.chute) this.chute.update(dt, camera, windAt(this.chute.cx, this.chute.cz), wheels);
   }
 }

@@ -307,7 +307,7 @@ export class Game {
     const lin = (v: number, warm = 1) => new THREE.Color().setRGB(v * warm, v, v * (2 - warm));
     this.hemi = new THREE.HemisphereLight(lin(0.05, 1.02), lin(0.16, 1.04), 1);
     this.scene.add(this.hemi);
-    this.scene.environment = this.buildEnvironment();
+    this.renewEnvironment();
     if (this.sky) {
       const earthshine = new THREE.DirectionalLight(0xbcd4ff, SUN_INTENSITY * 0.0015);
       earthshine.position.copy(this.sky.earthDir);
@@ -825,9 +825,20 @@ export class Game {
    * sunlit grey regolith below (brighter toward the antisolar point: opposition
    * surge). Mars: the dusty sky above, the ochre ground below.
    */
-  private buildEnvironment(): THREE.Texture {
-    const envScene = new THREE.Scene();
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
+  private renewEnvironment(): void {
+    const old = this.envTarget, scene = new THREE.Scene(), pmrem = new THREE.PMREMGenerator(this.renderer);
+    const spent = this.environmentScene(scene);
+    this.envTarget = pmrem.fromScene(scene, 0, 0.1, 100);
+    this.scene.environment = this.envTarget.texture;
+    pmrem.dispose();
+    for (const s of spent) s.dispose();
+    // (The whole target: freeing only its texture leaves its buffers on the GPU.)
+    old?.dispose();
+  }
+  private envTarget: THREE.WebGLRenderTarget | null = null;
+
+  /** Fills the scene the reflections are taken from; returns what is to be freed after that. */
+  private environmentScene(envScene: THREE.Scene): { dispose(): void }[] {
     if (this.marsSky) {
       const skyMesh = new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), this.marsSky.mesh.material as THREE.Material);
       envScene.add(skyMesh);
@@ -838,9 +849,7 @@ export class Game {
         new THREE.MeshBasicMaterial({ color: new THREE.Color(0.11, 0.065, 0.04).multiplyScalar(THREE.MathUtils.smoothstep(this.sunDir.y, -0.25, 0.3)), side: THREE.BackSide }),
       );
       envScene.add(ground);
-      const rt = pmrem.fromScene(envScene, 0, 0.1, 100);
-      pmrem.dispose();
-      return rt.texture;
+      return [skyMesh.geometry, ground.geometry, ground.material];
     }
     const anti = this.sunDir.clone().negate();
     anti.y = 0;
@@ -858,10 +867,9 @@ export class Game {
           gl_FragColor = vec4(vec3(1.0, 0.97, 0.92) * lit * below, 1.0);
         }`,
     });
-    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 64, 32), mat));
-    const rt = pmrem.fromScene(envScene, 0, 0.1, 100);
-    pmrem.dispose();
-    return rt.texture;
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(10, 64, 32), mat);
+    envScene.add(dome);
+    return [dome.geometry, mat];
   }
 
   private setupComposer(): void {
@@ -1410,7 +1418,7 @@ export class Game {
     }
     this.dust.update(dt, rover, this.camera);
     this.tracks.update(rover, dt);
-    if (this.weather) this.relics?.update(dt, fp, this.camera.position, this.weather.wind, rover.wheelWorld);
+    if (this.weather) this.relics?.update(dt, fp, this.camera.position, this.windAt, rover.wheelWorld);
     this.updateEnvironment(dt);
     this.updateSun(fp);
     this.updateImpacts(dt);
@@ -1477,6 +1485,15 @@ export class Game {
       wheelLocal: r.wheelLocal, preview: false,
     });
   }
+
+  /** The wind at a place: the ambient one, and the whirl of a devil passing there. */
+  private windAt = (x: number, z: number): THREE.Vector3 => {
+    const w = this.weather!, out = this.windHere.copy(w.wind), devil = w.nearestDevil(x, z);
+    if (devil) out.lerp(w.sand.flow(devil, x, 1, z, this.whirl).setY(0), devil.s * Math.min(1, (3 * devil.r) / Math.max(1e-3, Math.hypot(devil.x - x, devil.z - z))) ** 2);
+    return out;
+  };
+  private windHere = new THREE.Vector3();
+  private whirl = new THREE.Vector3();
 
   setAutoDrive(on: boolean, reason?: string): void {
     if (on && (this.heli || this.eva || !this.mission.target())) {
@@ -1845,9 +1862,7 @@ export class Game {
     // Reflections: rebuild the opposition-lit environment when the Sun has moved > 3°.
     if (this.envSun.angleTo(this.sunDir) > 0.05) {
       this.envSun.copy(this.sunDir);
-      const old = this.scene.environment;
-      this.scene.environment = this.buildEnvironment();
-      old?.dispose();
+      this.renewEnvironment();
     }
     this.onTimeChange?.(this.simTime);
   }
@@ -2031,9 +2046,7 @@ export class Game {
     const skyNow = ms.colorAt(new THREE.Vector3(0, 1, 0), new THREE.Color()), skyLum = skyNow.r * 0.3 + skyNow.g * 0.59 + skyNow.b * 0.11;
     if (this.envDirty) {
       this.envDirty = false;
-      const old = this.scene.environment;
-      this.scene.environment = this.buildEnvironment();
-      old?.dispose();
+      this.renewEnvironment();
       this.envRefLum = Math.max(skyLum, 1e-5);
     }
     this.scene.environmentIntensity = THREE.MathUtils.clamp(skyLum / this.envRefLum, 0, 3);
