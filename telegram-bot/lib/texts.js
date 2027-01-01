@@ -13,12 +13,12 @@ export function langOf(code) {
 }
 
 export const SHORT = {
-  en: 'Drive Apollo, Lunokhod and Mars rovers on the real terrain of the Moon and Mars, built from NASA orbital data.',
-  ru: 'Луноходы и марсоходы на настоящем рельефе Луны и Марса по орбитальным данным NASA.',
-  uk: 'Місяцеходи й марсоходи на справжньому рельєфі Місяця та Марса за орбітальними даними NASA.',
-  de: 'Mond- und Marsrover auf dem echten Gelände von Mond und Mars, gebaut aus NASA-Orbitaldaten.',
-  ar: 'قُد مركبات القمر والمريخ على تضاريس حقيقية للقمر والمريخ مبنية من بيانات ناسا المدارية.',
-  zh: '在依据 NASA 轨道数据重建的真实月球和火星地形上驾驶月球车与火星车。',
+  en: 'Drive rovers on the real terrain of the Moon and Mars from NASA data, and walking machines on Venus and Titan.',
+  ru: 'Луноходы и марсоходы на настоящем рельефе Луны и Марса по данным NASA, шагающие машины на Венере и Титане.',
+  uk: 'Місяцеходи й марсоходи на справжньому рельєфі Місяця та Марса за даними NASA, крокуючі машини на Венері й Титані.',
+  de: 'Rover auf dem echten Gelände von Mond und Mars aus NASA-Daten, dazu Laufmaschinen auf Venus und Titan.',
+  ar: 'قُد المركبات على تضاريس حقيقية للقمر والمريخ من بيانات ناسا، وآلات تمشي على الزهرة وتيتان.',
+  zh: '在依据 NASA 数据重建的真实月球和火星地形上驾驶巡视器，并操控步行机器探索金星和土卫六。',
 };
 
 /** Languages in the order of the game's own list, with the names it shows. */
@@ -52,39 +52,51 @@ export const PROFILE = Object.fromEntries(LANGS.map((l) => [l, `${SHORT[l]}\n\n$
 /** The full description, sent after the language is chosen. */
 export const DESCRIPTION = {
   en:
-    '🚀 Regolith Rover is a realistic rover simulator on real terrain.\n\n' +
+    '🚀 Regolith Rover is a realistic simulator of planetary rovers on four worlds. The Moon and Mars are built from real terrain data.\n\n' +
     '🌕 Moon: the Apollo 15 (Hadley Rille) and Apollo 17 (Taurus-Littrow) landing sites from LRO elevation models and photos.\n' +
-    '🔴 Mars: Jezero, Gale and Pavonis Mons from HiRISE: dust devils, storms, Phobos eclipses.\n\n' +
+    '🔴 Mars: Jezero, Gale and Pavonis Mons from HiRISE: dust devils, storms, Phobos eclipses.\n' +
+    '🟡 Venus: a walking machine at the Venera 13 landing site.\n' +
+    '🟠 Titan: the Huygens landing site and the shore of Ligeia Mare, with methane rain and rivers.\n\n' +
     '🚙 Apollo LRV, Lunokhod, Yutu-2, Sojourner, Curiosity, Perseverance, Zhurong, Ingenuity. Walk out as an astronaut, watch the landing, fly missions.\n\n' +
     '⭐ 2 minutes free, then unlock the full game once with Telegram Stars.',
   ru:
-    '🚀 Regolith Rover — реалистичный симулятор планетохода на настоящем рельефе.\n\n' +
+    '🚀 Regolith Rover — реалистичный симулятор планетоходов: четыре мира в одной игре. Луна и Марс построены по настоящим данным рельефа.\n\n' +
     '🌕 Луна: места посадки «Аполлона-15» (борозда Хэдли) и «Аполлона-17» (Тавр-Литтров) по моделям рельефа и снимкам LRO.\n' +
-    '🔴 Марс: Езеро, Гейл и гора Павлина по данным HiRISE: пылевые вихри, бури, затмения Фобосом.\n\n' +
+    '🔴 Марс: Езеро, Гейл и гора Павлина по данным HiRISE: пылевые вихри, бури, затмения Фобосом.\n' +
+    '🟡 Венера: шагоход у места посадки «Венеры-13».\n' +
+    '🟠 Титан: место посадки «Гюйгенса» и берег моря Лигеи, метановые дожди и реки.\n\n' +
     '🚙 Ровер «Аполлона», «Луноход», «Юйту-2», Sojourner, Curiosity, Perseverance, «Чжужун», Ingenuity. Выход астронавта, посадка, миссии.\n\n' +
     '⭐ 2 минуты бесплатно, затем полная игра навсегда за звёзды Telegram.',
   uk:
-    '🚀 Regolith Rover — реалістичний симулятор планетохода на справжньому рельєфі.\n\n' +
+    '🚀 Regolith Rover — реалістичний симулятор планетоходів: чотири світи в одній грі. Місяць і Марс побудовано за справжніми даними рельєфу.\n\n' +
     '🌕 Місяць: місця посадки «Аполлона-15» (борозна Хедлі) та «Аполлона-17» (Тавр-Літтров) за моделями рельєфу й знімками LRO.\n' +
-    '🔴 Марс: Єзеро, Гейл і гора Павича за даними HiRISE: пилові вихори, бурі, затемнення Фобосом.\n\n' +
+    '🔴 Марс: Єзеро, Гейл і гора Павича за даними HiRISE: пилові вихори, бурі, затемнення Фобосом.\n' +
+    '🟡 Венера: крокохід біля місця посадки «Венери-13».\n' +
+    '🟠 Титан: місце посадки «Гюйгенса» і берег моря Лігеї, метанові дощі та річки.\n\n' +
     '🚙 Ровер «Аполлона», «Луноход», «Юйту-2», Sojourner, Curiosity, Perseverance, «Чжужун», Ingenuity. Вихід астронавта, посадка, місії.\n\n' +
     '⭐ 2 хвилини безкоштовно, далі повна гра назавжди за зірки Telegram.',
   de:
-    '🚀 Regolith Rover ist ein realistischer Rover-Simulator auf echtem Gelände.\n\n' +
+    '🚀 Regolith Rover ist ein realistischer Rover-Simulator auf vier Welten. Mond und Mars sind aus echten Geländedaten gebaut.\n\n' +
     '🌕 Mond: die Landestellen von Apollo 15 (Hadley-Rille) und Apollo 17 (Taurus-Littrow) aus LRO-Höhenmodellen und Fotos.\n' +
-    '🔴 Mars: Jezero, Gale und Pavonis Mons aus HiRISE-Daten: Staubteufel, Stürme, Phobos-Finsternisse.\n\n' +
+    '🔴 Mars: Jezero, Gale und Pavonis Mons aus HiRISE-Daten: Staubteufel, Stürme, Phobos-Finsternisse.\n' +
+    '🟡 Venus: eine Laufmaschine an der Landestelle von Venera 13.\n' +
+    '🟠 Titan: die Landestelle von Huygens und das Ufer des Ligeia Mare, mit Methanregen und Flüssen.\n\n' +
     '🚙 Apollo-LRV, Lunochod, Yutu-2, Sojourner, Curiosity, Perseverance, Zhurong, Ingenuity. Astronautenausstieg, Landung, Missionen.\n\n' +
     '⭐ 2 Minuten gratis, dann das volle Spiel einmalig mit Telegram-Sternen freischalten.',
   ar:
-    '🚀 Regolith Rover محاكي واقعي لمركبات استكشاف الكواكب على تضاريس حقيقية.\n\n' +
+    '🚀 Regolith Rover محاكي واقعي لمركبات استكشاف الكواكب في أربعة عوالم. القمر والمريخ مبنيان من بيانات تضاريس حقيقية.\n\n' +
     '🌕 القمر: موقعا هبوط أبولو 15 (أخدود هادلي) وأبولو 17 (توروس-ليترو) من نماذج الارتفاع وصور LRO.\n' +
-    '🔴 المريخ: جيزيرو وغيل وجبل بافونيس من بيانات HiRISE: دوامات غبار وعواصف وكسوف فوبوس.\n\n' +
+    '🔴 المريخ: جيزيرو وغيل وجبل بافونيس من بيانات HiRISE: دوامات غبار وعواصف وكسوف فوبوس.\n' +
+    '🟡 الزهرة: آلة تمشي عند موقع هبوط فينيرا 13.\n' +
+    '🟠 تيتان: موقع هبوط هويغنز وشاطئ بحر ليجيا، مع أمطار وأنهار من الميثان.\n\n' +
     '🚙 مركبة أبولو، لونوخود، يوتو-2، سوجورنر، كيوريوسيتي، بيرسيفيرانس، تشورونغ، إنجينيويتي. خروج رائد الفضاء، الهبوط، المهام.\n\n' +
     '⭐ دقيقتان مجانًا، ثم افتح اللعبة الكاملة مرة واحدة بنجوم تيليجرام.',
   zh:
-    '🚀 Regolith Rover 是基于真实地形的写实巡视器模拟游戏。\n\n' +
+    '🚀 Regolith Rover 是一款写实的巡视器模拟游戏，带你探索四个世界。月球和火星依据真实地形数据重建。\n\n' +
     '🌕 月球：阿波罗 15 号（哈德利月溪）和阿波罗 17 号（金牛-利特罗）着陆点，依据 LRO 高程模型和照片重建。\n' +
-    '🔴 火星：杰泽罗、盖尔和孔雀山，依据 HiRISE 数据：尘卷风、沙尘暴、火卫一凌日。\n\n' +
+    '🔴 火星：杰泽罗、盖尔和孔雀山，依据 HiRISE 数据：尘卷风、沙尘暴、火卫一凌日。\n' +
+    '🟡 金星：在金星 13 号着陆点操控步行机器。\n' +
+    '🟠 土卫六：惠更斯号着陆点和丽姬娅海海岸，有甲烷雨和甲烷河流。\n\n' +
     '🚙 阿波罗月球车、月球车 1 号、玉兔二号、旅居者号、好奇号、毅力号、祝融号、机智号。宇航员出舱、着陆、任务。\n\n' +
     '⭐ 免费体验 2 分钟，之后用 Telegram 星星一次性解锁完整游戏。',
 };
