@@ -29,12 +29,14 @@ const PHOTOS: Record<string, { file: string; frame: string; radius: number }> = 
   rille: { file: 'rille.jpg', frame: 'AS15-82-11110…11116 (pan, station 9a)', radius: 120 },
 };
 
-/** Apollo 17: frames from the ALSJ image library, each taken at that place. */
+/** Apollo 17: frames from the ALSJ image library, each taken at that place (Luna 21 and Lunokhod 2: where they really stand, from orbit). */
 const PHOTOS_A17: Record<string, { file: string; frame: string; radius: number }> = {
   lm: { file: 'apollo17/lm.jpg', frame: 'AS17-147-22527', radius: 60 },
   lrv: { file: 'apollo17/lrv.jpg', frame: 'AS17-147-22526', radius: 40 },
   alsep: { file: 'apollo17/alsep.jpg', frame: 'AS17-134-20500', radius: 50 },
   flag: { file: 'apollo17/flag.jpg', frame: 'AS17-134-20384', radius: 30 },
+  luna21: { file: 'apollo17/luna21.jpg', frame: 'LRO · LROC NAC (GSFC/Arizona State University)', radius: 40 },
+  lunokhod2: { file: 'apollo17/lunokhod2.jpg', frame: 'LRO · LROC NAC M175070494LR (GSFC/Arizona State University)', radius: 30 },
   st2: { file: 'apollo17/st2.jpg', frame: 'AS17-137-20903', radius: 150 },
   st4: { file: 'apollo17/st4.jpg', frame: 'AS17-137-20990', radius: 160 },
   st5: { file: 'apollo17/st5.jpg', frame: 'AS17-145-22165', radius: 320 },

@@ -26,6 +26,8 @@ export interface WearOptions {
   rootInv: { value: THREE.Matrix4 };
   /** Sandblasting by wind-driven grains 0..1 (Mars): matte, abraded surfaces. */
   blast?: { value: number };
+  /** Dust hides bare metal too (since three r18x the glint and the diffuse light of a metal are kept apart). */
+  metalDust?: boolean;
   /** Scraped places: x, y, z in the model's frame, radius (0 = none). */
   hits?: { value: THREE.Vector4[] };
 }
@@ -65,6 +67,7 @@ export function applyWear(root: THREE.Object3D, opt: WearOptions): void {
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const m of mats) {
       const s = m as THREE.MeshStandardMaterial;
+      if (s.userData.takesDust) s.userData.dustFrom = opt.dust; // (a panel that draws its own dust)
       // (Materials of cached glTF models are shared between builds: patch them only once.)
       if (!s.isMeshStandardMaterial || done.has(s) || s.transparent || s.userData.noWear || s.userData.worn) continue;
       done.add(s);
@@ -84,7 +87,7 @@ function patch(m: THREE.MeshStandardMaterial, opt: WearOptions): void {
   const prev = m.onBeforeCompile;
   const prevKey = m.customProgramCacheKey.bind(m);
   const kind = kindOf(m);
-  m.customProgramCacheKey = () => `${prevKey()}-wear${kind}`;
+  m.customProgramCacheKey = () => `${prevKey()}-wear${kind}${opt.metalDust ? 'm' : ''}`;
   m.onBeforeCompile = (shader, r) => {
     prev.call(m, shader, r);
     Object.assign(shader.uniforms, {
@@ -94,7 +97,7 @@ function patch(m: THREE.MeshStandardMaterial, opt: WearOptions): void {
       uWearKind: { value: kind },
       uWearRootInv: opt.rootInv,
       uWearBlast: opt.blast ?? { value: 0 },
-      uWearHits: opt.hits ?? { value: Array.from({ length: WEAR_HITS }, () => new THREE.Vector4()) },
+      uWearHits: opt.hits ?? { value: Array.from({ length: WEAR_HITS }, () => new THREE.Vector4(0, 0, 0, 0)) },
     });
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${WEAR_PARS}`)
@@ -134,8 +137,9 @@ vWearY = vWearR.y;`,
   vec3 an = abs(normalize(vWearN));
   vec3 w = an / (an.x + an.y + an.z + 1e-4);
   float n1 = gWearA;
-  // Fine scratches along x (handling, tools, dust abrasion).
-  float scr = smoothstep(0.93, 0.99, lnoised(vec2(vWearP.x * 3.0, (vWearP.y + vWearP.z) * 180.0)).x);
+  // Fine scratches along the face (handling, tools, dust abrasion).
+  vec2 sq = w.x > w.y && w.x > w.z ? vWearP.zy : w.y > w.z ? vWearP.xz : vWearP.xy;
+  float scr = smoothstep(0.93, 0.99, lnoised(vec2(sq.x * 3.0, sq.y * 180.0)).x);
   roughnessFactor = clamp(roughnessFactor * (0.75 + 0.55 * n1) - scr * 0.15, 0.04, 1.0);
   // Sand-blasted: grains frost glossy surfaces matte (more on the edges facing the wind).
   roughnessFactor = mix(roughnessFactor, 0.92, uWearBlast * (0.5 + 0.5 * n1));
@@ -186,7 +190,9 @@ vWearY = vWearR.y;`,
 // Dusty surfaces are matte and lose their metallic sheen.
 material.roughness = mix(material.roughness, 0.95, vWearDustAmt);
 material.diffuseColor = mix(material.diffuseColor, diffuseColor.rgb, vWearDustAmt * metalnessFactor);
-material.specularColor = mix(material.specularColor, vec3(0.04), vWearDustAmt);`,
+material.specularColor = mix(material.specularColor, vec3(0.04), vWearDustAmt);${opt.metalDust ? `
+material.diffuseContribution = mix(material.diffuseContribution, diffuseColor.rgb, vWearDustAmt);
+material.specularColorBlended = mix(material.specularColorBlended, vec3(0.02), vWearDustAmt);` : ''}`,
       );
   };
   m.needsUpdate = true;

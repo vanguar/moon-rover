@@ -1,3 +1,4 @@
+import { relicClear } from '../game/relicPath';
 import * as THREE from 'three';
 import { harborSealGeometry, pittedRockGeometry } from './landmarkRocks';
 import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
@@ -675,6 +676,7 @@ export class Rocks {
     else {
       const s = terrain.meta.sites ?? {}, L = terrain.meta.landing;
       this.clear = [{ x: L.x, z: L.z, r: 5 }];
+      if (s.luna21 && s.lunokhod2) this.clear.push(...relicClear(s.luna21, s.lunokhod2));
       for (const p of [s.lm, s.flag]) if (p) this.clear.push({ x: p.x, z: p.z, r: p === s.lm ? 7 : 1.5 });
       for (const h of terrain.meta.hardware ?? []) this.clear.push({ x: h.x, z: h.z, r: 1.2 });
     }

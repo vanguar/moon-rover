@@ -10,7 +10,7 @@ import * as THREE from 'three';
  * The creases come from one baked tile of folded facets laid on by position (no UVs); its
  * slopes carry their variance down the mip levels, so far foil is rough, not noisy.
  */
-export type LmSkin = 'blanket' | 'foil' | 'copper' | 'gold' | 'pad' | 'panel' | 'thruster' | 'bell' | 'metal' | 'white' | 'black' | 'deflector';
+export type LmSkin = 'blanket' | 'foil' | 'copper' | 'gold' | 'pad' | 'panel' | 'thruster' | 'bell' | 'metal' | 'white' | 'black' | 'deflector' | 'quilt';
 
 const hash = (i: number, j: number, k: number) => {
   let h = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(k, 1440670441);
@@ -97,6 +97,8 @@ const LOOKS: Record<LmSkin, Look> = {
   white: { color: [0.5, 0.49, 0.46], metal: 0, rough: 0.55, crease: 0, size: 1, code: 'c *= 0.9 + 0.2 * big;' },
   black: { color: [0.02, 0.02, 0.022], metal: 0.1, rough: 0.42, crease: 0.2, size: 1.1, code: '' },
   deflector: { color: [0.05, 0.051, 0.06], metal: 0.15, rough: 0.45, crease: 0.5, size: 0.6, code: 'c *= 0.75 + 0.5 * big;' },
+  // The stage of Luna 21: glass cloth over many layers of film, sewn round its tanks, greyed by dust.
+  quilt: { color: [0.47, 0.45, 0.39], metal: 0.06, rough: 0.5, crease: 0.75, size: 0.55, code: 'vec2 sq = abs(vLmP.xz) - 0.8; float sb = length(vec3(sq, vLmP.y - 1.03)) < 0.47 && max(-sq.x, -sq.y) < 0.36 ? 1.0 : 0.0; float sc = abs(vLmP.x) < abs(vLmP.z) ? vLmP.x : vLmP.z; float sd = sb > 0.5 ? abs(fract(atan(sq.x, sq.y) / 0.7854 + 0.37) - 0.5) * 0.7854 * length(sq) : abs(abs(sc) - 0.17); float sp = fwidth(sd) + 0.0015; float seam = 1.0 - smoothstep(0.003, 0.003 + sp, sd), hem = 1.0 - smoothstep(0.01, 0.05, sd); lmG.xyz *= 1.0 + 1.4 * hem; c *= 1.0 - 0.12 * hem; c *= 1.0 - 0.6 * seam * min(1.0, 0.006 / sp); c *= 0.78 + 0.3 * big + 0.22 * (h - 0.5); float du = smoothstep(0.35, 0.95, big * 0.7 + 0.5 * max(vLmN.y, 0.0) + 0.45 * smoothstep(1.0, 0.55, vLmP.y)); c = mix(c, vec3(0.105, 0.101, 0.095), du * 0.8); rough = mix(rough, 0.92, du);' },
 };
 
 const PANEL = /* glsl */ `
@@ -188,6 +190,7 @@ export function lmMaterial(skin: LmSkin): THREE.MeshStandardMaterial {
       .replace('void main() {', 'varying mat3 lmMV;\nvoid main() {');
     sh.vertexShader = sh.vertexShader.replace('varying vec3 vLmP, vLmN;', 'varying vec3 vLmP, vLmN;\nvarying mat3 lmMV;').replace('vLmN = normal;', 'vLmN = normal; lmMV = mat3(modelViewMatrix);');
   };
+  if (skin === 'quilt') m.userData.noWear = true;
   m.customProgramCacheKey = () => `lm-${skin}`;
   made.set(skin, m);
   return m;

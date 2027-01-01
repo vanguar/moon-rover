@@ -57,6 +57,7 @@ import { OrbitTerrain } from './landing/OrbitTerrain';
 import { MarsLanding } from './landing/MarsLanding';
 import { site, world } from './world';
 import { Occupancy } from './game/Occupancy';
+import { SovietRelics } from './game/SovietRelics';
 import { Rollover } from './game/Rollover';
 import { ChaseSight } from './game/ChaseSight';
 import { FeatureLabels } from './game/Features';
@@ -209,6 +210,14 @@ export class Game {
   private surfaceKit: THREE.Object3D[] = [];
   /** Wreckage of the Mars 2020 landing (Jezero), built as the player nears it. */
   private relics: MarsRelics | null = null;
+  /** Luna 21 and Lunokhod 2, on the way to station 2 of Apollo 17. */
+  private soviet: SovietRelics | null = null;
+  /** All the models nobody walks through that are near (x, z). */
+  private solidsNear(x: number, z: number): Occupancy[] {
+    const lm = this.lmSolid(), out = lm ? [lm] : [];
+    if (!this.landing && this.soviet?.near(x, z)) out.push(...this.soviet.solids);
+    return out;
+  }
   onLandingDone?: () => void;
   private meterTick = 0;
   /** Small solid hardware (flag pole, ALSEP instruments): circles for the astronaut. */
@@ -772,6 +781,10 @@ export class Game {
     const halfW = this.rover.spec.wheels.reduce((m, w) => Math.max(m, Math.abs(w[0])), 0) + 0.1;
     if (box(rp.x, rp.z, Math.atan2(f.x, f.z), halfW, half)) return true;
     for (const o of this.solids) if (Math.hypot(x - o.x, z - o.z) < o.r + r) return true;
+    if (this.soviet?.near(x, z)) {
+      const gy = this.terrain.height(x, z);
+      if (this.soviet.solids.some((o) => o.column(x, z, r * 0.7, gy + 0.12, gy + 1.9))) return true;
+    }
     const lrv = this.parkedLrv;
     return !!lrv && box(lrv.x, lrv.z, lrv.yaw, 1.0, 1.5);
   }
@@ -1456,6 +1469,7 @@ export class Game {
     }
     this.dust.update(dt, rover, this.camera);
     this.tracks.update(rover, dt);
+    this.soviet?.update(this.camera.position);
     if (this.weather) this.relics?.update(dt, fp, this.camera.position, this.windAt, rover.wheelWorld);
     this.updateEnvironment(dt);
     this.updateSun(fp);
@@ -1767,6 +1781,11 @@ export class Game {
   private addApolloHardware(): void {
     const s = this.terrain.meta.sites;
     if (!s) return;
+    if (s.luna21 && s.lunokhod2) {
+      this.soviet = new SovietRelics(this.terrain, this.physics, this.sunDir, this.sky?.earthDir ?? new THREE.Vector3(0, 1, 0), s.luna21, s.lunokhod2);
+      this.scene.add(this.soviet.group);
+      this.surfaceKit.push(this.soviet.group);
+    }
     const hw = this.terrain.meta.hardware;
     if (s.alsep) {
       const alsep = hw ? buildAlsep17(this.terrain, s.alsep.x, s.alsep.z, hw) : buildAlsep(this.terrain, s.alsep.x, s.alsep.z);
@@ -2135,7 +2154,9 @@ export class Game {
       this.hemi.intensity *= l.sky;
     }
     // Ruts: sky light vs. the direct Sun decides how dark the shaded rut wall is.
-    this.tracks.setAmbient(Math.max(0.05, (Math.PI * keep * (skyL.r + skyL.g + skyL.b)) / 3 / Math.max(this.sun.intensity, 0.05)));
+    const shade = Math.max(0.05, (Math.PI * keep * (skyL.r + skyL.g + skyL.b)) / 3 / Math.max(this.sun.intensity, 0.05));
+    this.tracks.setAmbient(shade);
+    this.soviet?.setAmbient(shade);
     // Aerial perspective: fog colour = sky near the horizon in the view direction.
     const fwd = this.camera.getWorldDirection(new THREE.Vector3());
     fwd.y = 0.04;
@@ -2352,9 +2373,8 @@ export class Game {
         ground,
         // Not the rover itself: they walk right up to it to heave.
         solid: (x, z, r) => {
-          const lm = this.lmSolid();
           const gy = this.terrain.height(x, z);
-          return !!lm && lm.column(x, z, r * 0.7, gy + 0.12, gy + 1.9);
+          return this.solidsNear(x, z).some((o) => o.column(x, z, r * 0.7, gy + 0.12, gy + 1.9));
         },
         crewSay: (cdr, key, effort) => this.radio.crew(t(cdr ? 'crewCdr' : 'crewLmp'), key, effort),
         houston: (key) => this.radio.say(key, { repeat: true }),
@@ -2447,8 +2467,7 @@ export class Game {
           this.aboveGround(dt, 0.4);
         }
         // Not through the LM: the camera stops short of its struts, ladder and stages.
-        const occ = this.eva ? this.lmSolid() : null;
-        if (occ) {
+        for (const occ of this.eva ? this.solidsNear(p.x, p.z) : []) {
           const from = new THREE.Vector3(p.x, p.y + aimY, p.z);
           const len = from.distanceTo(this.chasePos), clear = occ.clearLength(from, this.chasePos);
           if (clear < len) this.chasePos.lerpVectors(from, this.chasePos, Math.max(0.35, clear - 0.25) / len);

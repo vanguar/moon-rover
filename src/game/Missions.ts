@@ -62,7 +62,7 @@ export class Missions {
       // EVA-2 (South Massif and back: 2, 4, 5) and EVA-3 (North Massif: 6, then 9).
       this.steps = [
         { key: 'm_drive', done: (c) => c.odometer > 25 },
-        ...['lrv', 'alsep', 'flag', 'lm', 'st2', 'st4', 'st5', 'st6', 'st9'].map((id) => ({
+        ...['lrv', 'alsep', 'flag', 'lm', 'luna21', 'lunokhod2', 'st2', 'st4', 'st5', 'st6', 'st9'].map((id) => ({
           key: `m17_${id}`, target: site(id), done: (c: MissionCtx) => c.found.has(id),
         })),
         { key: 'm_home', target: () => ({ x: L.x, z: L.z }), done: (c) => c.atBase },
@@ -158,7 +158,13 @@ export class Missions {
       ];
     }
     try {
-      this.index = Math.min(this.steps.length, Number(localStorage.getItem(this.id) ?? 0) || 0);
+      let saved = Number(localStorage.getItem(this.id) ?? 0) || 0;
+      // Two steps (Luna 21, Lunokhod 2) came in after the LM: who was past them keeps their place.
+      if (kind === 'moon17' && !localStorage.getItem(`${this.id}-v2`)) {
+        if (saved > 5) localStorage.setItem(this.id, String((saved += 2)));
+        localStorage.setItem(`${this.id}-v2`, '1');
+      }
+      this.index = Math.min(this.steps.length, saved);
     } catch {
       this.index = 0;
     }

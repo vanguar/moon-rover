@@ -164,7 +164,7 @@ export class Tracks {
   private lastSide: THREE.Vector3[] = [];
   private rim: number[] = [];
   /** The quads of all the ruts are one ring written downwards, so drawing from `head` on goes from the newest to the oldest. */
-  private head = QUADS;
+  private head: number;
   private lastQ: number[] = [];
   private wheels: number[] = [];
   private halfW = 0.12;
@@ -172,8 +172,8 @@ export class Tracks {
   private spec!: RoverSpec;
   private u: Record<string, THREE.IUniform>;
 
-  constructor(private terrain: TerrainData, spec: RoverSpec, sunDir: THREE.Vector3) {
-    const quads = QUADS;
+  constructor(private terrain: TerrainData, spec: RoverSpec, sunDir: THREE.Vector3, private quads = QUADS) {
+    this.head = quads;
     this.pos = new Float32Array(quads * 4 * 3);
     this.uv = new Float32Array(quads * 4 * 2);
     this.side = new Float32Array(quads * 4 * 3);
@@ -202,7 +202,7 @@ export class Tracks {
         ...sunMask,
       };
     const mat = world().atmosphere ? this.pressed() : lunarRut(this.u);
-    g.addGroup(0, QUADS * 6, 0);
+    g.addGroup(0, quads * 6, 0);
     g.addGroup(0, 0, 0);
     // The last wheel to pass leaves its own print, it does not darken the one before.
     newestOnTop(mat, 1);
@@ -425,11 +425,11 @@ export class Tracks {
         this.edges(prev, dir, this.lastL[t], this.lastR[t], this.lastSide[t]);
         this.lastD[t] = 1e-5;
       }
-      const q = (this.head = (this.head + QUADS - 1) % QUADS);
+      const q = (this.head = (this.head + this.quads - 1) % this.quads);
       this.lastQ[t] = q;
       const gr = this.mesh.geometry.groups;
       gr[0].start = q * 6;
-      gr[0].count = (QUADS - q) * 6;
+      gr[0].count = (this.quads - q) * 6;
       gr[1].count = q * 6;
       // (Counted from a multiple of 4096: after kilometres a float has no fractions left.)
       const whole = Math.floor(this.lastV[t] / 4096) * 4096;

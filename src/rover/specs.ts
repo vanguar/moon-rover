@@ -106,11 +106,11 @@ export const ROVERS: Record<RoverId, RoverSpec> = {
   lunokhod: {
     id: 'lunokhod', world: 'moon', country: 'ussr', year: 1970,
     wheels: LUNOKHOD_WHEELS, wheelRadius: LUNOKHOD_R, wheelWidth: 0.2, axleY: LUNOKHOD_AXLE, travel: 0.1, mass: 756,
-    body: { half: [0.75, 0.38, 1.15], offset: [0, 0.3, 0] },
-    top: { half: [0.6, 0.3, 0.8], offset: [0, 0.85, 0] },
+    body: { half: [0.8, 0.38, 0.9], offset: [0, 0.3, 0] },
+    top: { half: [0.6, 0.3, 0.7], offset: [0, 0.85, 0] },
     steer: fill(8, 0), maxSteer: 0, skid: true, maxSpeed: 2.8,
     batteryWh: 2400, idleW: 140, solarW: 1000, lightsW: 50,
-    trackWheels: [0, 1, 6, 7], tread: 'grouser', crew: false, build: buildLunokhodModel,
+    trackWheels: [0, 1, 6, 7], tread: 'grouser', crew: false, build: () => buildLunokhodModel(),
     photo: {
       file: 'lunokhod-wheels.jpg', credit: 'Armael (Wikimedia Commons), Lunokhod-1 at the Musée de l\'Air et de l\'Espace', license: 'CC0',
       url: 'https://commons.wikimedia.org/wiki/File:Lunokhod_1_moon_rover_(MMA_2011)_(2).JPG', parts: [

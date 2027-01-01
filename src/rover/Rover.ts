@@ -105,7 +105,7 @@ export class Rover {
   /** Sandblasting by dust-devil grains 0..1 (Mars): accumulates, shown as matte wear. */
   readonly sandblast = { value: 0 };
   /** Places scraped in a roll-over (rover frame, radius), for the wear shader. */
-  readonly wearHits = { value: Array.from({ length: WEAR_HITS }, () => new THREE.Vector4()) };
+  readonly wearHits = { value: Array.from({ length: WEAR_HITS }, () => new THREE.Vector4(0, 0, 0, 0)) };
   /** Parts bent, hanging or torn off in a roll-over. */
   readonly damage: RoverDamage;
   /** Top of a rock at (x, z), set by the game (-Infinity: none). */
