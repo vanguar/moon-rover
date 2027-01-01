@@ -831,6 +831,8 @@ export class Game {
 
   /** Swap the rover in place (menu selection), keeping position and heading. */
   setRover(spec: RoverSpec): void {
+    // The crew belong to the LRV: a walk ends with it (nobody runs up to a robot and gets in).
+    this.exitEva();
     if (spec.heli) {
       if (this.rover.spec.id !== 'perseverance') this.setRover(ROVERS.perseverance);
       this.enterHeli();
