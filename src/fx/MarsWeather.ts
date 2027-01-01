@@ -203,7 +203,30 @@ export class MarsWeather {
         // The axis: wind shear bends the top downwind, and it meanders and sways with height.
         vec2 axisAt(float y, float rc) {
           return uWindDir * vP.w * y * y * rc * 2.6
-            + vec2(sin(uTime * 0.37 + y * 4.0 + vP.y * 20.0), cos(uTime * 0.29 + y * 3.1 + vP.y * 11.0)) * rc * 0.55 * y;
+            + vec2(sin(uTime * 0.37 + y * 4.0 + vP.y * 20.0), cos(uTime * 0.29 + y * 3.1 + vP.y * 11.0)) * rc * 0.55 * y
+            // Kinks that travel up it, of uneven size.
+            + vec2(sin(y * 13.0 - uTime * 0.9 + vP.y * 31.0), sin(y * 9.7 - uTime * 0.7 + vP.y * 43.0)) * rc * 0.2 * smoothstep(0.0, 0.2, y) * (0.5 + 0.5 * sin(y * 5.3 + vP.y * 17.0 - uTime * 0.23));
+        }
+        // The dust carried round by the vortex: near the axis the air turns fast, outside it lags (Rankine),
+        // so every puff is drawn out into a trailing curl. Wound up for ever that would end in fine
+        // hatching: two copies are each wound for a few seconds only, one fading in as the other fades out.
+        // n0: a turbulent shift of the sampling point - ragged curls, not clean rings.
+        float eddies(vec2 q, float r, float h, float rc, float n0, float fine, float w0) {
+          float shear = w0 * (1.0 / (0.45 + 0.9 * r * r) - 0.9), T = 7.0 / max(w0, 0.3), sum = 0.0;
+          // Rising about as fast as a third of the spin; the trailing tilt of the curls.
+          float lift = h / rc - uTime * w0 * 0.3;
+          for (int k = 0; k < 2; k++) {
+            float ph = uTime / T + 0.5 * float(k) + vP.y, cyc = floor(ph), f = ph - cyc;
+            float w = 1.0 - abs(2.0 * f - 1.0);
+            float an = -vP.z * (w0 * 0.9 * uTime + shear * (f - 0.5) * T - 0.55 * h / rc);
+            float ca = cos(an), sa = sin(an);
+            vec2 e = mat2(ca, sa, -sa, ca) * q / rc;
+            vec3 P = vec3(e * 2.5, lift * 1.15) + vec3(n0, -n0, n0 * 0.7) * 1.1 + vec3(cyc * 7.31 + float(k) * 3.7, vP.y * 23.0, cyc * 2.17);
+            float v = n3(P) * 0.56;
+            v += fine > 0.0 ? mix(0.5, n3(P * 2.37 + 5.1), fine) * 0.44 : 0.22;
+            sum += v * w;
+          }
+          return sum;
         }
         void main() {
           // Bounding cylinder radius R = 3.6 × the column radius rc (room for the bent, swaying axis).
@@ -231,7 +254,7 @@ export class MarsWeather {
             float y0 = clamp((pa.y - vC.y) / H, 0.0, 1.0), y1 = clamp((pb.y - vC.y) / H, 0.0, 1.0), ym = 0.5 * (y0 + y1);
             vec2 am = axisAt(ym, rc);
             float sway = max(length(axisAt(y0, rc) - am), length(axisAt(y1, rc) - am));
-            float R2 = (1.35 + 0.4 * (1.0 - smoothstep(0.1, 0.25, min(y0, y1)))) * rc + sway;
+            float R2 = (1.5 + 0.4 * (1.0 - smoothstep(0.1, 0.25, min(y0, y1)))) * rc + sway;
             vec2 o2 = ro.xz - vC.xz - am;
             float b2 = dot(o2, rd.xz), d2 = b2 * b2 - a * (dot(o2, o2) - R2 * R2);
             if (d2 <= 0.0) discard;
@@ -263,6 +286,8 @@ export class MarsWeather {
           float depthSum = 0.0, depthW = 0.0;
           float phase = 0.7 * hg(0.6, dot(rd, uSun)) + 0.3;
           vec2 sunH = normalize(uSun.xz + 1e-4);
+          // Turning rate of the core, rad/s: 10-20 m/s at the wall, so a wide devil turns slowly.
+          float w0 = min((10.0 + 0.3 * rc) / rc, 2.2);
           for (int i = 0; i < N; i++) {
             if (i >= uSteps) break;
             float t = t0 + (float(i) + jit) * dt;
@@ -276,7 +301,11 @@ export class MarsWeather {
             float r = length(q) / rc;
             // Billows: the outline swells and pinches as eddies roll up along the wall.
             vec3 bp = vec3(q / rc * 0.55, hg0 / rc * 0.45 - uTime * 0.35) + vP.y * 17.0;
-            r *= 1.0 + (0.75 * (n3(bp) - 0.5) + 0.35 * (n3(bp * 2.3 + 4.0) - 0.5)) * smoothstep(0.0, 0.1, y);
+            float n0 = 0.75 * (n3(bp) - 0.5) + 0.35 * (n3(bp * 2.3 + 4.0) - 0.5);
+            r *= 1.0 + n0 * smoothstep(0.0, 0.1, y);
+            // No vortex is round: a slow lobe runs about the wall.
+            float la = vP.z * (uTime * w0 * 0.35 - y * 7.0) + vP.y * 9.0;
+            r *= 1.0 + 0.16 * ((q.x * q.x - q.y * q.y) * cos(2.0 * la) + 2.0 * q.x * q.y * sin(2.0 * la)) / (dot(q, q) + 1e-3);
             float rr = radiusAt(y);
             float wall = exp(-pow((r - rr * 0.8) / (rr * 0.35 + 0.05), 2.0));
             float core = smoothstep(rr * 1.05, rr * 0.2, r) * 0.35;
@@ -289,42 +318,21 @@ export class MarsWeather {
             // and the eye, outside the column) skip all the noise - most of a ray's steps.
             float env = (wall + core) * top + skirt;
             if (env * vP.x < 0.02) continue;
-            float ang = atan(q.y, q.x);
-            // Rotating, rising spiral streaks: dust is carried round and lifted. The pattern
-            // turns as one, its arms trailing in a logarithmic spiral (the outer dust lags):
-            // a speed that varied with radius wound it, minute by minute, into fine hatching.
-            float sw = ang - vP.z * (uTime * 1.9 - y * 9.0 - 1.3 * log(r + 0.25));
-            // Upper column: laminar — a few smooth helical dust sheets winding up the wall.
-            // Sheets of uneven strength and pitch: the phase wanders (noise), so no regular
-            // stripes show when close.
-            float lam = smoothstep(0.06, 0.3, y);
-            // Only what this height needs: the laminar sheets above the foot, the
-            // turbulence at the foot, the finest octave only close to the camera.
-            float lamN = 0.0, turbN = 0.0;
-            if (lam > 0.001) {
-              float hw = n3(vec3(cos(sw) * 1.3, sin(sw) * 1.3, y * 3.0 - uTime * 0.2) + vP.y * 5.0) * 5.0;
-              float helix = 0.5 + 0.5 * sin(sw * 3.0 + y * (16.0 + 10.0 * vP.y) * vP.z + hw);
-              lamN = mix(0.55, 1.0, smoothstep(0.25, 0.9, helix)) * (0.75 + 0.25 * n3(vec3(cos(sw), sin(sw), y * 4.0 - uTime * 0.6) * 1.5 + vP.y * 13.0));
-            }
-            // Foot: turbulent — fast, small, intermittent eddies and bursts of debris.
-            // Billows of equal size every way (metres, in the frame turning with the flow,
-            // rising): clumps and eddies, not the vertical hatching that stretched noise
-            // drew when seen close.
-            if (lam < 0.999) {
-              vec3 P = vec3(length(q) * vec2(cos(sw), sin(sw)), hg0);
-              float tA = n3(P * 0.32 + vec3(0.0, 0.0, -uTime * 1.6) + vP.y * 7.0);
-              // (An eddy finer than a few pixels, or than the march step, would only sparkle.)
-              float tB = mix(n3(P * 0.85 + vec3(0.0, 0.0, -uTime * 3.0) + vP.y * 3.0), 0.5, max(smoothstep(90.0, 260.0, t), smoothstep(0.6, 1.4, dt)));
-              tA = mix(tA, 0.5, max(smoothstep(300.0, 800.0, t), smoothstep(1.6, 3.6, dt)));
-              float tC = t < 40.0 && dt < 0.6 ? n3(P * 2.1 + vec3(uTime * 1.3, 0.0, -uTime * 4.0) + vP.y) : 0.5;
-              turbN = smoothstep(0.25, 0.85, tA * 0.5 + tB * 0.35 + tC * 0.25) * 1.4;
-            }
-            float nz = mix(turbN, lamN, lam) * (0.6 + 0.4 * n3(vec3(q / rc * 0.8, y * 5.0 - uTime * 0.7) + vP.y));
+            // (An eddy finer than a few pixels, or than the march step, would only sparkle.)
+            float fine = 1.0 - max(smoothstep(0.03, 0.09, 0.0012 * t / rc), smoothstep(0.25, 0.6, dt / rc));
+            float ed = eddies(q, r, hg0, rc, n0, fine, w0), fil = smoothstep(0.34, 0.62, ed);
+            // Dust never quite gives out between the curls; at the foot the gusts tear it more.
+            float nz = mix(0.1, 1.75, fil) * mix(0.75 + 0.5 * rag, 1.0, smoothstep(0.05, 0.25, y));
+            // Close by, the sand at the foot shows its own small bursts.
+            float near = (1.0 - smoothstep(60.0, 180.0, t)) * (1.0 - smoothstep(0.08, 0.22, y)) * (1.0 - smoothstep(0.7, 1.3, dt));
+            if (near > 0.0) { float an = -vP.z * w0 * uTime; vec2 e = mat2(cos(an), sin(an), -sin(an), cos(an)) * q; nz *= mix(1.0, 0.2 + 1.6 * smoothstep(0.25, 0.75, n3(vec3(e, hg0 - uTime * 2.5) * 0.75 + n0 * 2.0)), near); }
             float dens = (wall + core) * nz * top;
             // Dense debris skirt hugging the ground, wider than the column.
             dens += skirt * nz;
-            dens *= vP.x * 0.8 / max(rc * 0.3, 0.6);
-            float lit = 0.55 + 0.45 * dot(normalize(q + 1e-4), sunH);
+            dens *= vP.x * 1.35 / max(rc * 0.3, 0.6);
+            // (The thick of a curl shades what is behind it; the wall toward the Sun is bright.)
+            float lit = (0.55 + 0.45 * dot(normalize(q + 1e-4), sunH)) * (1.2 - 0.5 * fil) + 0.25 * n0;
+            lit = max(lit, 0.06);
             // Martian dust: single-scattering albedo ~0.9 in red, lower in blue.
             // (The same dust as the sky's: a column is about as bright as the haze behind it.)
             vec3 c = (uLight * phase * lit + uAmb) * vec3(1.3, 0.98, 0.7);

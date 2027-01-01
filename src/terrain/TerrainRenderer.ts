@@ -873,22 +873,59 @@ if (stone > 0.0) {
   diffuseColor.rgb = mix(diffuseColor.rgb, rk, stone);
 }
 #endif
-// Beds of the delta in its steep faces (Kodiak and the scarps, PIA24802, PIA24813): hard ones
-// stand out as dark ledges, soft ones lie back pale under dust, all dipping a little.
+// Steep faces, after Kodiak (PIA24802), the delta scarp (PIA24813) and the buttes of Mount Sharp: for the
+// most part a smooth apron of sand and rubble; out of it, mostly high up and where it is steepest, stand
+// ragged ledges of darker rock, bed on bed, each with a sharp shadow under its lip.
+// The face is mapped from the side, from the north and from the east, the two blended: a coordinate
+// "along the slope" turned with every bump and wound the beds into wedges and squares.
+float cliff = 0.0;
 {
   vec3 nF = normalize(vNormalW);
-  float steep = smoothstep(0.9, 0.78, nF.y + (lnoised(vWorldP.xz * 0.09 + 3.0).x - 0.5) * 0.12) * clamp(1.5 - fp * 0.9, 0.0, 1.0);
-  if (steep > 0.0) {
-    vec2 dn = nF.xz / max(length(nF.xz), 1e-3);
-    float along = dot(vWorldP.xz, vec2(-dn.y, dn.x));
-    float yb = vWorldP.y + dot(vWorldP.xz, vec2(0.05, -0.03)) + (lnoised(vWorldP.xz * 0.06).x - 0.5) * 2.2 + (lnoised(vWorldP.xz * 0.5 + 7.0).x - 0.5) * 0.35;
-    vec3 b1 = lnoised(vec2(yb * 0.62, along * 0.012 + 3.0)), b2 = lnoised(vec2(yb * 2.3 + 11.0, along * 0.05));
-    float hard = smoothstep(0.42, 0.62, b1.x * 0.65 + b2.x * 0.35);
-    // (Chutes of fallen sand run down across them.)
-    float chute = smoothstep(0.52, 0.72, lnoised(vec2(along * 0.11 + 9.0, vWorldP.y * 0.03)).x);
-    hard *= 1.0 - 0.8 * chute;
-    diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.12, 1.1, 1.06), vec3(0.62, 0.64, 0.68), hard) * (0.85 + 0.3 * lnoised(vec2(along * 1.1, yb * 3.0)).x), steep);
-    grad -= dn * ((hard - 0.5) * 0.9 + (b2.x - 0.5) * 0.7) * steep;
+  cliff = smoothstep(0.9, 0.8, nF.y) * clamp(1.6 - fp * 0.45, 0.0, 1.0);
+  if (uHole.w > 0.0) cliff *= smoothstep(0.78, 0.66, nF.y); // the funnel of a skylight is loose dust
+  if (cliff > 0.0) {
+    vec2 dn = nF.xz / max(length(nF.xz), 1e-3), tn = vec2(-dn.y, dn.x);
+    float wz = smoothstep(0.3, 0.7, dn.y * dn.y), yb = vWorldP.y;
+    #define FACE(fh, fv, o) mix(lnoised(vec2(vWorldP.z * (fh) + (o), yb * (fv))), lnoised(vec2(vWorldP.x * (fh) + (o) + 31.7, yb * (fv))), wz)
+    // (The fine grain lies askew: squared up with the beds its lattice showed as a mosaic.)
+    #define ASKEW(c, f, o) lnoised(vec2(0.8 * (c) - 0.6 * yb, 0.6 * (c) + 0.8 * yb) * (f) + (o))
+    vec3 r1 = FACE(0.5, 0.6, 5.0), r2 = mix(ASKEW(vWorldP.z, 2.4, 2.0), ASKEW(vWorldP.x, 2.4, 33.0), wz), r3 = mix(ASKEW(vWorldP.z, 7.9, 8.0), ASKEW(vWorldP.x, 7.9, 39.0), wz);
+    r2.yz = vec2(0.8 * r2.y + 0.6 * r2.z, -0.6 * r2.y + 0.8 * r2.z);
+    r3.yz = vec2(0.8 * r3.y + 0.6 * r3.z, -0.6 * r3.y + 0.8 * r3.z);
+    float n1 = clamp(1.5 - fp * 1.2, 0.0, 1.0), n2 = clamp(1.5 - fp * 4.0, 0.0, 1.0), n3 = clamp(1.5 - fp * 13.0, 0.0, 1.0);
+    // Where the rock comes out: lenses drawn out along the beds, their edges bitten.
+    float lens = FACE(0.016, 0.075, 3.0).x * 0.55 + FACE(0.06, 0.24, 11.0).x * 0.3 + FACE(0.24, 0.5, 17.0).x * 0.15;
+    lens += smoothstep(0.86, 0.66, nF.y) * 0.2 + (r1.x - 0.5) * 0.1 * n1 + (r2.x - 0.5) * 0.07 * n2;
+    // Chutes of fallen sand cut through them.
+    lens -= smoothstep(0.56, 0.74, FACE(0.085, 0.022, 61.0).x + (r1.x - 0.5) * 0.12) * 0.13;
+    float rock = smoothstep(0.585, 0.625, lens) * cliff;
+    // The apron: rubble of all sizes lying on the sand.
+    float st = (r2.x - 0.5) * 0.12 * n2 + smoothstep(0.6, 0.95, r3.x) * 0.4 * r1.x * n3;
+    diffuseColor.rgb *= 1.0 - st * (1.0 - rock) * cliff * 0.6;
+    grad += tn * (r2.y * 0.1 * n2 + r3.y * 0.1 * n3) * (1.0 - rock) * cliff;
+    if (rock > 0.0) {
+      // Bed heights: a gentle dip, a slow swell, a lip that crumbles.
+      float h = yb + dot(vWorldP.xz, vec2(0.05, -0.03)) + (lnoised(vWorldP.xz * 0.02).x - 0.5) * 3.0 + (r1.x - 0.5) * 0.5 + (r2.x - 0.5) * 0.14 * n2;
+      // Beds of uneven thickness, about a metre, and packets of them, some four metres.
+      float A = h * 0.27 + lnoised(vec2(h * 0.13, 4.0)).x * 1.4, B = h * 1.05 + lnoised(vec2(h * 0.45, 9.0)).x * 1.6, C = h * 4.2 + lnoised(vec2(h * 1.7, 15.0)).x * 1.5;
+      float eA = fwidth(h) * 0.35, eB = fwidth(h) * 1.35, eC = fwidth(h) * 5.4;
+      float fA = fract(A), fB = fract(B), fC = fract(C);
+      // Under the lip of the bed above (upper end of each period) it is dark; the lip itself catches the light.
+      #define LIP(f, e) (smoothstep(0.55, 0.93, f) * (1.0 - smoothstep(0.985 - min(e, 0.2), 1.0, f)))
+      float sA = LIP(fA, eA) * clamp(1.5 - eA * 3.0, 0.0, 1.0);
+      float sB = LIP(fB, eB) * clamp(1.5 - eB * 3.0, 0.0, 1.0) * smoothstep(0.25, 0.6, FACE(0.13, 0.8, 23.0).x);
+      float sC = LIP(fC, eC) * clamp(1.5 - eC * 3.0, 0.0, 1.0) * smoothstep(0.35, 0.65, FACE(0.4, 2.5, 27.0).x);
+      float dark = 1.0 - (1.0 - 0.55 * sA) * (1.0 - 0.6 * sB) * (1.0 - 0.4 * sC);
+      // Joints: here and there an upright crack through a bed or two.
+      vec3 jt = FACE(0.55, 0.45, 41.0);
+      jt.x += (r2.x - 0.5) * 0.1;
+      float crack = (1.0 - smoothstep(0.02, 0.06 + fp * 0.3, abs(jt.x - 0.5))) * clamp(1.5 - fp * 4.0, 0.0, 1.0) * smoothstep(0.55, 0.75, FACE(0.3, 0.9, 51.0).x);
+      float tone = 0.76 + 0.16 * lnoised(vec2(floor(B) * 7.3, 2.0)).x + (r2.x - 0.5) * 0.25 * n2 + (r3.x - 0.5) * 0.25 * n3;
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.95, 0.97, 1.0) * tone * (1.0 - dark) * (1.0 - 0.35 * crack), rock);
+      grad += (tn * (r1.y * 0.3 * n1 + r2.y * 0.24 * n2 + r3.y * 0.2 * n3) - dn * (r2.z * 0.2 * n2 + r3.z * 0.16 * n3)) * rock;
+      // A bed's top sheds its light forward: brighter just above each shadow line.
+      diffuseColor.rgb *= 1.0 + rock * 0.16 * ((1.0 - smoothstep(0.0, 0.25, fB)) * clamp(1.5 - eB * 3.0, 0.0, 1.0) + (1.0 - smoothstep(0.0, 0.2, fA)) * clamp(1.5 - eA * 3.0, 0.0, 1.0) - 0.25);
+    }
   }
 }
 // The landing of Mars 2020 (HiRISE PIA24333, Ingenuity PIA25217-19): dust blown and
@@ -969,7 +1006,8 @@ if (wT > 0.0) {
   lag = mix(lag, 0.0, smoothstep(0.3, 0.9, stone));
 #endif
   float tl = groundTile(vWorldP.xz, lag, fp, uSunShadow.xy, max(uSunShadow.z, 0.2));
-  float thin = wT;
+  // (Laid on from above: on a steep face the stones would be drawn out into streaks.)
+  float thin = wT * (1.0 - smoothstep(0.1, 0.6, cliff)) * smoothstep(0.66, 0.84, normalize(vNormalW).y);
 #if PAVE > 0
   thin *= 1.0 - 0.75 * stone;
 #endif
