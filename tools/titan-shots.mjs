@@ -20,8 +20,15 @@ const VIEWS = {
   flood: { at: [34, 6, -1.4], cam: [0, 0.3, 9], clock: 52, wet: 1, rain: 1, river: 110 },
   float: { at: [null, 60, 0], cam: [0.6, 0.14, 6], clock: 55, wet: 1, rain: 1, river: 170 },
   bank: { at: [-20, 24, 2.0], cam: [2.6, 0.12, 5], clock: 56, wet: 1, rain: 0.2, river: 120, clearing: 0.5 },
-  shoal: { at: [-8, 40, 0.3], cam: [0.5, 0.2, 4], clock: 56, wet: 1, rain: 0, river: 100, clearing: 0.8, depth: 1 },
+  shoal: { at: [-8, 40, 0.3], cam: [0.5, 0.2, 4], clock: 56, wet: 1, rain: 0, river: 100, clearing: 0.8 },
   low: { at: [null, 70, 0], cam: [2.4, 0.03, 5], clock: 56, wet: 1, rain: 0, river: 170, clearing: 0.9 },
+  /** As the probe saw it: 40 cm over the ground, toward the south. */
+  probe: { at: [0.5, 9, 0.1], cam: [3.1, 0.05, 7], eye: 1 },
+  machine: { at: [6, -8, 0.4], cam: [2.6, 0.30, 2.1] },
+  face: { at: [6, -8, 0.4], cam: [3.6, 0.12, 1.7] },
+  /** Afoot in the shallows; afloat. (key: held for the last seconds) */
+  wade: { at: [null, 70, -0.3], cam: [0.9, 0.22, 4.2], clock: 56, wet: 1, rain: 0, river: 170, clearing: 0.9, depth: 0.45, key: 'KeyW' },
+  row: { at: [null, 60, 0], cam: [0.8, 0.22, 4.2], clock: 56, wet: 1, rain: 0, river: 170, clearing: 0.9, key: 'KeyW' },
   /** The head of the flood comes past. */
   head: { front: 3, cam: [0.4, 0.22, 6], clock: 50, wet: 1, rain: 0.6, river: 38 },
   planet: { at: [null, 205, 0.2], cam: [0, 0.02, 3], clock: 60, wet: 1, river: 260, clearing: 1, fov: 24 },
@@ -42,9 +49,12 @@ for (const [name, v] of Object.entries(VIEWS)) {
     else t.craft.place(x ?? t.riverX(z), z, yaw);
     t.camera.fov = v.fov ?? 62; t.camera.updateProjectionMatrix();
     Object.assign(t.orbit, { yaw: v.cam[0], pitch: v.cam[1], dist: v.cam[2] });
+    if (v.depth) { let x = t.riverX(z), n = 0; while (t.craft.depth(x, z) > v.depth && n++ < 400) x += 0.1; t.craft.place(x, z, yaw); }
   }, v);
-  await page.waitForTimeout(2600);
+  await page.waitForTimeout(v.key ? 900 : 2600);
+  if (v.key) { await page.evaluate((k) => window.titan.keys.add(k), v.key); await page.waitForTimeout(2300); }
   await page.screenshot({ path: `${out}/${name}.jpg`, type: 'jpeg', quality: 88 });
+  if (v.key) await page.evaluate(() => window.titan.keys.clear());
   console.log(name, await page.evaluate(() => { const t = window.titan; return `${t.pace.fps.toFixed(0)} fps, CPU ${t.cpu.ms.toFixed(1)} ms, ${t.info.render.calls} calls, ${(t.info.render.triangles / 1e6).toFixed(2)} M, ${t.craft.mode}`; }));
 }
 await close();

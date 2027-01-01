@@ -19,7 +19,6 @@ export const EDGE = 238;
 
 const HILLS = [
   [HILL.x, HILL.z, HILL.h, HILL.r], [-176, -150, 58, 90], [-84, -222, 40, 60], [128, -170, 44, 88], [208, -92, 30, 62], [-205, 20, 26, 70],
-  [-430, -380, 120, 230], [60, -520, 150, 260], [470, -420, 130, 250], [-700, 150, 110, 280], [820, 260, 90, 300],
 ];
 
 /** Middle of the river bed. */
@@ -30,6 +29,14 @@ const HUY_BAR = 0.34;
 export const bedY = (z: number): number => -3.7 - SLOPE * Math.max(-2500, Math.min(z, LAKE_Z)) - 0.9 * smooth(LAKE_Z - 20, LAKE_Z + 40, z);
 /** Half the width of the bed. */
 export const halfWidth = (z: number): number => 14 + 5 * (noise2(z / 38, 3.3, 301) - 0.5) + 58 * smooth(LAKE_Z - 14, LAKE_Z + 48, z) * (1 - smooth(LAKE_Z + 90, LAKE_Z + 150, z));
+
+/** How fast the bright highland rises, 0..1: north of the plain, as at the real place (there 150 to 200 m high), and a few outliers. */
+export function highland(x: number, z: number): number {
+  const w = 900 * (noise2(x / 1700, z / 1700, 361) - 0.5) + 420 * (noise2(x / 610, z / 610, 362) - 0.5) + 150 * (noise2(x / 210, z / 210, 363) - 0.5);
+  let k = smooth(-60, 420, -z - 620 + w + 0.16 * Math.abs(x));
+  for (const [cx, cz, r, top] of [[-900, 250, 420, 0.42], [1150, 480, 520, 0.36], [-480, 1500, 560, 0.30], [1900, 1700, 700, 0.42]]) k = Math.max(k, top * (1 - smooth(0.25, 1, (len(x - cx, z - cz) + 0.5 * w) / r)));
+  return k * (0.62 + 0.76 * noise2(x / 820, z / 820, 364)) * smooth(255, 420, Math.max(Math.abs(x), Math.abs(z))) * (1 - smooth(3500, 4000, Math.max(Math.abs(x), Math.abs(z))));
+}
 
 export interface Spot {
   h: number;
@@ -56,16 +63,15 @@ export function spot(x: number, z: number, fine = true, o: Spot = { h: 0, bed: 0
   const far = smooth(260, 1100, len(x, z));
   let h = -SLOPE * Math.max(-2500, Math.min(z, 400)) + octaves(x, z, 0, 2) * far + octaves(x, z, 2, 4) * (0.35 + 0.65 * far);
   let ice = 0;
-  // Hills, gnawed by gullies that branch downhill.
-  const wx = x + 15 * (noise2(x / 31, z / 31, 311) - 0.5), wz = z + 15 * (noise2(x / 31, z / 31, 312) - 0.5);
+  // Hills as they were before the rains; the gullies are carved later (ground.ts).
+  // (Not at the summit one climbs, which stays where the story looks for it.)
+  const free = smooth(4, 55, len(x - HILL.x, z - HILL.z)), wx = x + free * (15 * (noise2(x / 31, z / 31, 311) - 0.5) + 46 * (noise2(x / 83, z / 83, 313) - 0.5)), wz = z + free * (15 * (noise2(x / 31, z / 31, 312) - 0.5) + 46 * (noise2(x / 83, z / 83, 314) - 0.5));
   for (const [cx, cz, top, r] of HILLS) {
     const dx = wx - cx, dz = wz - cz, d2 = dx * dx + dz * dz;
     if (d2 > r * r * 1.7) continue;
     const d = Math.sqrt(d2) / r, k = 1 - smooth(0.1, 1.27, d);
     if (k <= 0) continue;
-    const g = Math.abs(noise2(wx / (r * 0.27), wz / (r * 0.27), 321) * 2 - 1), g2 = Math.abs(noise2(wx / (r * 0.1), wz / (r * 0.1), 322) * 2 - 1);
-    const cut = (1 - smooth(0, 0.34, g)) * 0.17 + (1 - smooth(0, 0.4, g2)) * 0.045;
-    h += top * (k - cut * smooth(0.02, 0.3, k) * (1 - smooth(0.72, 0.97, k)));
+    h += top * k;
     ice = Math.max(ice, smooth(0.05, 0.4, k));
   }
   // Dunes of dark organic grains, long and wandering, crests roughly east to west.

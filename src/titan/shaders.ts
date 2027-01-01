@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import { hash2 } from '../venus/noise';
 
 /**
- * Light of Titan: a thick orange haze glows from everywhere, the Sun is only a brighter patch in it, shadows are
- * faint stains under things. Saturn in the sky is the author's wish: from this side of Titan it is never seen, and
+ * Light of Titan: dusk under a deep orange haze that is nearly without features, brighter overhead than at the horizon
+ * (as Huygens measured, the other way round than on Earth); the Sun is a small dim spot in it, shadows are faint stains
+ * under things, and near the ground the air is clear for kilometres. Saturn in the sky is the author's wish: from this side of Titan it is never seen, and
  * the haze would hide it (docs/TITAN.md).
  */
 export const BLOBS = 9;
@@ -86,32 +87,32 @@ float awayFromStorm(vec3 d) { return acos(clamp(-d.z / max(1e-3, length(d.xz)), 
 /** Glow of the haze without clouds in detail: also what things reflect. */
 vec3 haze(vec3 d) {
   float up = clamp(d.y, 0.0, 1.0), s = max(0.0, dot(d, uSun));
-  vec3 c = mix(vec3(0.60, 0.330, 0.112), vec3(0.355, 0.180, 0.056), pow(up, 0.55));
-  c += vec3(0.42, 0.27, 0.11) * (0.55 * pow(s, 5.0) + 0.65 * pow(s, 40.0));
+  vec3 c = mix(vec3(0.215, 0.066, 0.0165), vec3(0.50, 0.166, 0.0400), smoothstep(-0.05, 0.95, sqrt(up)));
+  c += vec3(0.42, 0.185, 0.052) * (0.30 * pow(s, 4.0) + 0.28 * pow(s, 60.0) + 1.1 * smoothstep(0.99990, 0.99998, s));
   // The storm takes the light, first in the north, at last overhead and behind.
   float dim = uStorm.x * smoothstep(1.35, 0.0, awayFromStorm(d) * (1.0 - 0.6 * up) + 0.9 - 1.25 * uStorm.x);
-  c = mix(c, vec3(0.150, 0.088, 0.040) * (1.0 + 0.8 * (1.0 - up)), 0.80 * dim);
+  c = mix(c, vec3(0.125, 0.056, 0.0200) * (1.0 + 0.6 * (1.0 - up)), 0.80 * dim);
   return c;
 }
 vec3 fogged(vec3 c, vec3 d, float dist) {
-  float thick = dist / mix(2300.0, 620.0, uStorm.z);
+  float thick = dist / mix(9500.0, 1100.0, uStorm.z);
   vec3 h = haze(normalize(vec3(d.x, max(d.y, 0.0) * 0.5 + 0.015, d.z)));
-  return mix(h, c, exp(-thick * vec3(0.94, 1.0, 1.12)));
+  return mix(h, c, exp(-thick * vec3(0.90, 1.05, 1.30)));
 }
 /** How bright the open sky is over the ground now. */
 float daylight() { return 1.0 - 0.52 * uStorm.x; }
 vec3 skyLight(vec3 n) {
   float k = daylight();
-  vec3 up = vec3(1.02, 0.60, 0.235), low = vec3(0.24, 0.128, 0.050);
+  vec3 up = vec3(1.02, 0.465, 0.180), low = vec3(0.20, 0.074, 0.023);
   return k * mix(low, up, 0.5 + 0.5 * n.y);
 }
-vec3 sunLight(vec3 n) { float w = max(0.0, (dot(n, uSun) + 0.25) / 1.25); return vec3(1.05, 0.66, 0.29) * w * (1.0 - 0.93 * uStorm.x); }
+vec3 sunLight(vec3 n) { float w = max(0.0, (dot(n, uSun) + 0.25) / 1.25); return vec3(0.46, 0.235, 0.085) * w * (1.0 - 0.93 * uStorm.x); }
 /** Soft shade of the machine and the station on a point of the ground. */
 float stains(vec3 p, vec3 n) {
   float k = 1.0;
   for (int i = 0; i < ${BLOBS}; i++) {
     vec3 q = uBlob[i].xyz - p; float d2 = dot(q, q), r = uBlob[i].w;
-    if (d2 > 90.0 * r * r) continue;
+    if (d2 > 60.0 * r * r) continue;
     k *= 1.0 - clamp(1.15 * max(0.0, dot(n, q)) / sqrt(d2) * r * r / max(d2, r * r * 0.7), 0.0, 0.82);
   }
   return k;
@@ -148,7 +149,7 @@ float nearPart(vec2 p) { vec2 a = abs(p); return 1.0 - smoothstep(222.0, 250.0, 
 float height(vec2 p) {
   float k = nearPart(p), h = 0.0;
   if (k > 0.0) h += k * spline(uNear, p / 0.5 + 512.0, 1024);
-  if (k < 1.0) h += (1.0 - k) * spline(uFar, p / 32.0 + 256.0, 512);
+  if (k < 1.0) h += (1.0 - k) * spline(uFar, p / 16.0 + 256.0, 512);
   return h;
 }
 `;
@@ -182,22 +183,26 @@ vec3 mirrored(vec3 r, float soft) {
   r.y = abs(r.y); r = normalize(r);
   vec3 c = haze(r) * (1.0 - 0.30 * uStorm.x);
   c = besideSaturn(c, saturn(r, soft), unveiled(r)) + meteor(r);
-  return mix(vec3(0.150, 0.088, 0.040) * daylight(), c, smoothstep(0.015, 0.13, r.y));
+  return mix(vec3(0.110, 0.043, 0.0130) * daylight(), c, smoothstep(0.015, 0.13, r.y));
 }
 `;
 
-/** Rounded stones side by side, as a height field: x height, yz its slope, w a number of its own. */
+/** Rounded stones side by side, as a height field: x how much of the pixel they cover, yz the slope, w a number of its own. px: size of a pixel. */
 const PEBBLES = /* glsl */ `
-vec4 pebbles(vec2 p, float fill) {
-  ivec2 c = ivec2(floor(p)); vec4 best = vec4(0.0);
-  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    ivec2 k = c + ivec2(i, j); vec2 h = hash(k), g = hash(k + 7919);
+/** Darkness of the hollow the stream has scoured round each stone, and of its shade. */
+float moat;
+vec4 pebbles(vec2 p, float fill, float px) {
+  // (No stone reaches farther than half a cell beyond its own: four cells are enough.)
+  ivec2 c = ivec2(floor(p - 0.5)); vec4 best = vec4(0.0); float top = 0.0; moat = 0.0;
+  for (int j = 0; j <= 1; j++) for (int i = 0; i <= 1; i++) {
+    ivec2 k = c + ivec2(i, j); vec2 g = hash(k + 7919);
     if (g.y > fill) continue;
-    vec2 q = p - vec2(k) - 0.18 - 0.64 * h; float a = g.x * 6.2832, r = 0.20 + 0.34 * h.x * h.y + 0.10 * g.x;
+    vec2 h = hash(k), q = p - vec2(k) - 0.22 - 0.56 * h; float a = g.x * 6.2832, r = min(0.42, 0.15 + 0.27 * h.x * h.y + 0.11 * fract(g.x * 7.0));
+    if (dot(q, q) > 3.6 * r * r) continue;
     mat2 m = mat2(cos(a), -sin(a), sin(a), cos(a)); vec2 s = vec2(1.0, 1.02 + 0.36 * h.y), u = (m * q) * s;
     u += 0.10 * r * sin(u.yx * 9.0 / r * 0.35 + h * 6.0);
-    float d = dot(u, u) / (r * r);
-    if (d < 1.0) { float y = r * 0.72 * sqrt(1.0 - d); if (y > best.x) best = vec4(y, -(u * s * 0.72 * 0.72 / max(y, r * 0.16)) * m, h.y); }
+    float d = dot(u, u) / (r * r), w = 0.75 * px / r; moat = max(moat, smoothstep(2.9, 0.9, d) * r * 2.6);
+    if (d < (1.0 + w) * (1.0 + w)) { float y = r * 0.72 * sqrt(max(0.0, 1.0 - d)) + 1e-3; if (y > top) { top = y; best = vec4(clamp((1.0 + w - sqrt(d)) / (2.0 * w), 0.0, 1.0), -(u * s * 0.72 * 0.72 / max(y, r * (0.16 + 1.2 * w))) * m, h.y); } }
   }
   return best;
 }
@@ -225,7 +230,7 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
     if (dot(uClip.xyz, vP) + uClip.w < 0.0) discard;
     vec3 ray = vP - cameraPosition; float dist = length(ray); ray /= dist;
     vec2 p = vP.xz; float fp = max(length(dFdx(p)), length(dFdy(p))) + 1e-4, k = nearPart(p);
-    vec2 uvN = (p / 0.5 + 512.5) / 1024.0, uvF = (p / 32.0 + 256.5) / 512.0;
+    vec2 uvN = (p / 0.5 + 512.5) / 1024.0, uvF = (p / 16.0 + 256.5) / 512.0;
     vec2 s = mix(texture2D(uFarS, uvF).rg, texture2D(uNearS, uvN).rg, k);
     vec4 kind = mix(texture2D(uFarK, uvF), texture2D(uNearK, uvN), k);
     float bed = kind.r, dune = kind.g, ice = kind.b, open = kind.a;
@@ -236,16 +241,33 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
     ice = smoothstep(0.28, 0.66, ice + 0.42 * (w1 - 0.5) + 0.40 * (w2 - 0.5));
     // Broad relief of the far land that its map is too coarse for.
     float rough = clamp(dist / 260.0, 0.0, 1.0) * (1.0 - dune);
-    s += rough * 0.55 * (vec2(fbm(p / 21.0), fbm(p / 21.0 + 31.0)) - 0.5) * smoothstep(8.0, 2.0, fp);
+    if (rough > 0.02 && fp < 3.0) s += rough * 0.20 * (vec2(fbm(p / 9.0), fbm(p / 9.0 + 31.0)) - 0.5) * smoothstep(3.0, 0.7, fp);
     // Weathered ice: crusts and pits.
-    s += ice * 1.15 * (vec2(fbm(pw / 1.9), fbm(pw / 1.9 + 31.0)) - 0.5) * smoothstep(1.1, 0.2, fp);
-    vec3 sand = mix(vec3(0.150, 0.092, 0.044), vec3(0.205, 0.130, 0.064), w2);
-    vec3 pale = mix(vec3(0.33, 0.235, 0.130), vec3(0.46, 0.35, 0.205), swell(pw * 0.9 + 3.0));
+    if (ice > 0.02) s += ice * 1.15 * (vec2(fbm(pw / 1.9), fbm(pw / 1.9 + 31.0)) - 0.5) * smoothstep(1.1, 0.2, fp);
+    vec3 sand = mix(vec3(0.080, 0.058, 0.036), vec3(0.150, 0.100, 0.062), smoothstep(0.30, 0.70, 0.35 * w2 + 0.65 * fbm(p * 0.045 + 17.0)));
+    vec3 c = sand; if (ice > 0.01) {
+    vec3 pale = mix(vec3(0.34, 0.255, 0.170), vec3(0.56, 0.47, 0.35), swell(pw * 0.9 + 3.0));
     // Gullies and steep faces show the ice, tops carry dark fallout.
     float steep = clamp(length(s) * 1.5, 0.0, 1.0);
-    vec3 c = mix(sand, pale * (0.72 + 0.35 * steep), ice * (0.50 + 0.50 * smoothstep(0.35, 0.65, fbm(pw / 5.0) + 0.35 * steep)));
-    c = mix(c, vec3(0.072, 0.043, 0.024), dune);
+    c = mix(sand, pale * (0.72 + 0.35 * steep), ice * (0.50 + 0.50 * smoothstep(0.35, 0.65, fbm(pw / 5.0) + 0.35 * steep)));
+    }
+    c = mix(c, vec3(0.052, 0.033, 0.021), dune);
     float cav = 1.0, stone = 0.0;
+    // Something to see at every distance: spots a dozen pixels wide, near and far alike, one size passing into the next.
+    { float l = log2(max(fp, 0.004) * 9.0), i = floor(l), f = l - i; mat2 t = mat2(0.83, 0.56, -0.56, 0.83); vec2 q0 = t * pw / exp2(i + 4.0), q1 = t * pw / exp2(i + 5.0);
+      vec4 g = mix(nz(q0 + i * 0.37), nz(q1 + (i + 1.0) * 0.37), f); float far = smoothstep(0.004, 0.02, fp);
+      c *= 1.0 + far * (1.0 - 0.7 * dune) * (0.75 * (g.b - 0.5) + 0.45 * (g.g - 0.5)); s += far * (1.0 - 0.8 * dune) * (0.22 + 0.5 * ice) * (g.rb - 0.5); }
+    // Layers of the ice, seen where a slope cuts them: seams of dark organics between pale beds, bent a little.
+    if (ice > 0.02) {
+      float y = vP.y + 0.10 * p.x + 7.0 * fbm(p / 67.0) + 0.7 * w1, bend = max(fp * length(s), 0.0), cut = ice * smoothstep(0.28, 0.75, length(s));
+      float thick = nz(vec2(y / 71.0, 0.37)).g, thin = nz(vec2(y / 13.7, 0.71)).a;
+      c = mix(c, vec3(0.135, 0.085, 0.052), cut * ((0.42 * smoothstep(0.52, 0.76, thick) * smoothstep(5.0, 1.0, bend) + 0.30 * smoothstep(0.60, 0.74, thin) * smoothstep(1.2, 0.25, bend)) * smoothstep(0.30, 0.66, fbm(pw / 23.0 + 5.0))));
+      s += cut * 0.5 * normalize(s + 1e-4) * (thin - 0.5) * smoothstep(1.2, 0.25, bend);
+    }
+    // The dry bottom, with pale rims where the last pools dried.
+    float flatland = (1.0 - dune) * (1.0 - ice) * smoothstep(0.35, 0.12, length(s));
+    float salt = flatland * smoothstep(0.66, 0.78, swell(p * 0.13 + 41.0) + 0.10 * (w1 - 0.5)) * (0.4 + 0.6 * nz(p * 0.7).a);
+    c = mix(c, vec3(0.33, 0.27, 0.20), 0.38 * salt);
     // Wind ripples on the dunes.
     if (dune > 0.01 && fp < 0.09) {
       float u = p.y * 1.0 + 0.16 * p.x + 0.9 * swell(p * 0.55), f = 1.0 - smoothstep(0.03, 0.09, fp);
@@ -259,20 +281,24 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
       c *= 1.0 + g * 0.34 * (a.a - 0.5) + 0.24 * g * (a.r - 0.5);
     }
     // Pebbles of water ice, rounded by the river, in three sizes; the largest lie about as real bodies (stones.ts).
-    float many = clamp(bed * 1.0 + 0.10 * (1.0 - dune) * (1.0 - bed) + 0.22 * ice * steep, 0.0, 1.0);
-    vec3 icy = vec3(0.335, 0.255, 0.155);
+    float many = clamp(bed * 0.92 + 0.10 * (1.0 - dune) * (1.0 - bed) + 0.30 * ice * clamp(length(s) * 1.5, 0.0, 1.0), 0.0, 1.0);
+    vec3 icy = vec3(0.45, 0.375, 0.285);
     for (int n = 0; n < 3; n++) {
-      float size = n == 0 ? 0.31 : n == 1 ? 0.115 : 0.044, f = 1.0 - smoothstep(size * 0.18, size * 0.55, fp);
-      if (f <= 0.0 || many < 0.02) continue;
+      float size = n == 0 ? 0.270 : n == 1 ? 0.128 : 0.046, f = 1.0 - smoothstep(size * 0.12, size * 0.34, fp);
+      if (many < 0.02) continue;
       mat2 m = n == 0 ? mat2(0.92, 0.39, -0.39, 0.92) : n == 1 ? mat2(0.45, -0.89, 0.89, 0.45) : mat2(-0.71, 0.70, -0.70, -0.71);
-      float fill = many * (n == 0 ? 0.42 : n == 1 ? 0.75 : 0.9) * smoothstep(0.25, 0.62, swell(p * (n == 0 ? 0.35 : 0.8) + float(n) * 9.0) + 0.16 * many);
-      vec4 q = pebbles(m * p / size, fill);
+      // (They lie in drifts with bare damp ground between; the finest are few, as in the picture from the surface.)
+      float fill = many * (n == 0 ? 0.80 : n == 1 ? 0.72 : 0.36) * smoothstep(0.36, 0.64, swell(p * (n == 0 ? 0.42 : 0.7) + float(n) * 9.0) + 0.10 * many);
+      // Too far to tell one from another: their mean.
+      c = mix(c, icy * 0.72, (1.0 - f) * fill * 0.42); if (f <= 0.0 || fill < 0.01) continue;
+      vec4 q = pebbles(m * p / size, fill, fp / size);
       if (q.x > 0.0) {
-        s = mix(s, s * 0.4 + clamp(q.yz * m, -2.2, 2.2) * 0.85, f);
-        vec3 t = mix(icy, vec3(0.20, 0.135, 0.075), q.w * 0.8) * (0.82 + 0.3 * nz(p * 3.1 + q.w).r);
-        c = mix(c, t, f * 0.88);
-        cav *= mix(1.0, smoothstep(0.0, 0.16, q.x) * 0.45 + 0.55, f); stone = max(stone, f);
-      } else cav *= 1.0 - 0.22 * f * fill;
+        float on = f * q.x; s = mix(s, s * 0.4 + clamp(q.yz * m, -2.2, 2.2) * 0.85, on);
+        vec3 t = (q.w < 0.62 ? mix(icy, vec3(0.23, 0.165, 0.110), q.w * 1.3) : q.w < 0.86 ? vec3(0.17, 0.115, 0.074) : q.w < 0.93 ? vec3(0.070, 0.046, 0.032) : vec3(0.62, 0.55, 0.45)) * (0.78 + 0.4 * nz(p * 3.1 + q.w).r);
+        c = mix(c, t, on * 0.92);
+        cav *= mix(1.0, 0.80 + 0.20 / (1.0 + dot(q.yz, q.yz)), on); stone = max(stone, on);
+        }
+      if (q.x < 1.0) { float h = f * min(1.0, moat) * (1.0 - q.x); cav *= 1.0 - 0.52 * h; c *= 1.0 - 0.34 * h; }
     }
     c *= mix(1.0, 0.82, bed * (1.0 - stone));
     vec3 n = normalize(vec3(-s.x, 1.0, -s.y));
@@ -313,22 +339,22 @@ export const skyMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMaterial(
     vec3 d = normalize(vD); vec3 c = haze(d);
     float up = max(d.y, 0.0);
     // Soft folds in the haze, drifting.
-    vec2 q = d.xz / (up + 0.22) * 2.2 + uTime * 0.004; c *= 0.94 + 0.13 * fbm(q);
+    vec2 q = d.xz / (up + 0.22) * 2.2 + uTime * 0.004; c *= 0.975 + 0.05 * fbm(q);
     float away = awayFromStorm(d), here = uStorm.x;
     float soft = length(fwidth(d)) / 0.112; vec4 s = saturn(d, soft * 0.7);
     // Clouds of methane: towers in the north that grow over the sky.
     vec2 g = vec2(d.x, d.z) / (up + 0.10);
     float turn = uTime * 0.006; vec2 h = d.xz / max(1e-3, length(d.xz));
     float puff = fbm(h * 5.2 + vec2(up * 3.0, up * 8.0 - turn * 2.0) + 1.4 * fbm(g * 1.3 + turn)), fine = fbm(g * 2.6 + turn * 3.0 + 4.0);
-    float reach = mix(0.07, 1.25, smoothstep(0.15, 1.0, here)), high = mix(0.46, 1.7, smoothstep(0.0, 0.85, here));
+    float reach = mix(0.13, 1.25, smoothstep(0.15, 1.0, here)), high = mix(0.26, 1.7, smoothstep(0.0, 0.85, here));
     float edge = 1.0 - smoothstep(reach * 0.45, reach + 0.10, away + 0.34 * (puff - 0.5));
     float topY = high * (1.0 - 0.55 * smoothstep(0.0, reach + 0.02, away)) * (0.72 + 0.62 * puff);
     float cloud = edge * smoothstep(topY + 0.030, topY - 0.05, up) * smoothstep(0.02, 0.35, here + 0.10);
     float bulge = 0.55 * puff + 0.45 * fine, rim = smoothstep(0.16, 0.0, topY - up) * (1.0 - smoothstep(0.5, 0.95, here));
-    vec3 cc = mix(vec3(0.115, 0.068, 0.034), vec3(0.34, 0.205, 0.095), smoothstep(0.3, 0.72, bulge)) * (1.0 - 0.35 * here) + rim * vec3(0.30, 0.19, 0.08);
+    vec3 cc = mix(vec3(0.095, 0.040, 0.0150), vec3(0.36, 0.158, 0.052), smoothstep(0.3, 0.72, bulge)) * (1.0 - 0.35 * here) + rim * vec3(0.24, 0.115, 0.036);
     // Under it hangs the rain, its lower edge sinking at a walking pace.
-    float baseY = 0.25 + 0.06 * puff, strand = fbm(h * 15.0 + up * 1.3), low = uStorm.y * (0.8 + 0.5 * strand);
-    float curtain = edge * smoothstep(baseY + 0.05, baseY - 0.02, up) * smoothstep(low - 0.02, low + 0.03, up) * smoothstep(0.04, 0.12, here);
+    float baseY = mix(0.035, 0.25, smoothstep(0.06, 0.5, here)) + 0.06 * puff, strand = fbm(h * 15.0 + up * 1.3), low = uStorm.y * (0.8 + 0.5 * strand);
+    float curtain = smoothstep(0.10, 0.30, here) * edge * smoothstep(baseY + 0.05, baseY - 0.02, up) * smoothstep(low - 0.02, low + 0.03, up) * smoothstep(0.04, 0.12, here);
     float veil = edge * smoothstep(baseY + 0.02, baseY + 0.07, up);
     cloud *= mix(veil, 1.0, smoothstep(0.55, 0.9, here));
     // (Thicker haze low down eats the planet away toward the horizon.)
@@ -348,22 +374,22 @@ export const skyMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMaterial(
     c += meteor(d);
     c += exp(-34.0 * max(0.0, 1.0 - dot(d, uSaturn))) * vec3(0.10, 0.068, 0.032) * clear;
     c = mix(c, cc, 0.94 * cloud);
-    c = mix(c, vec3(0.175, 0.104, 0.050) * (0.72 + 0.6 * strand), 0.80 * curtain);
-    c = mix(c, haze(normalize(vec3(d.x, 0.015, d.z))), exp(-up * 42.0) * 0.85);
+    c = mix(c, vec3(0.145, 0.060, 0.0205) * (0.72 + 0.6 * strand), 0.80 * curtain);
+    c = mix(c, haze(normalize(vec3(d.x, 0.015, d.z))), exp(-up * 42.0) * 0.6);
     gl_FragColor = show(c, 1.0);
   }`,
 });
 
 /** Machines and stones. aCol: colour; aMat: x roughness, y metal, z 0 metal/paint, 1 ice stone, 2 membrane. */
 export const solidMaterial = (instanced = false, twoSided = false): THREE.ShaderMaterial => new THREE.ShaderMaterial({
-  uniforms: { ...shared, uGlow: { value: 0 }, uFrost: { value: 0 } },
+  uniforms: { ...shared, uGlow: { value: 0 }, uFrost: { value: 0 }, uReach: { value: new THREE.Vector2(24, 115) } },
   side: twoSided ? THREE.DoubleSide : THREE.FrontSide,
   vertexShader: /* glsl */ `
   attribute vec3 aCol, aMat; varying vec3 vP, vN, vC, vM, vO;
-  ${instanced ? 'attribute vec4 aSeed; varying vec4 vS;' : ''}
+  ${instanced ? 'uniform vec2 uReach; attribute vec4 aSeed; varying vec4 vS;' : ''}
   void main() {
     vec4 p = vec4(position, 1.0); vec3 n = normal; vC = aCol; vM = aMat; vO = position;
-    ${instanced ? 'vS = aSeed; vO = position + aSeed.xyz * 7.0; p = instanceMatrix * p; mat3 m = mat3(instanceMatrix); n = m * (n / vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])));' : ''}
+    ${instanced ? 'vS = aSeed; vO = position + aSeed.xyz * 7.0; float s = aSeed.w, far = distance(instanceMatrix[3].xyz, cameraPosition), lim = s < 0.0875 ? uReach.x : min(uReach.y, s * 420.0); p.xyz *= 1.0 - smoothstep(lim * 0.72, lim * 0.97, far); p = instanceMatrix * p; mat3 m = mat3(instanceMatrix); n = m * (n / vec3(dot(m[0], m[0]), dot(m[1], m[1]), dot(m[2], m[2])));' : ''}
     p = modelMatrix * p; vP = p.xyz; vN = mat3(modelMatrix) * n;
     gl_Position = projectionMatrix * viewMatrix * p;
   }`,
@@ -384,16 +410,24 @@ export const solidMaterial = (instanced = false, twoSided = false): THREE.Shader
     vec3 t = vec3(dFdx(a.g + 0.35 * b.g), dFdy(a.g + 0.35 * b.g), 0.0) * smoothstep(0.12, 0.02, length(fwidth(vO))); vec3 dx = dFdx(vP), dy = dFdy(vP);
     vec3 r1 = cross(dy, n), r2 = cross(n, dx); float det = dot(dx, r1);
     n = normalize(abs(det) * n - 0.055 * vS.w * sign(det) * (t.x * r1 + t.y * r2));
-    c = mix(vec3(0.44, 0.34, 0.215), vec3(0.265, 0.180, 0.100), smoothstep(0.25, 0.75, 0.6 * a.b + 0.4 * fract(vS.x * 13.0)));
-    c = mix(c, vec3(0.52, 0.42, 0.28), 0.5 * smoothstep(0.60, 0.80, b.r)); c *= 0.80 + 0.35 * b.a;
-    c = mix(c, vec3(0.135, 0.083, 0.042), 0.55 * smoothstep(0.35, 0.9, n.y) * a.r);
+    // What it is made of: old ice stained by the fallout; clean pale ice; ice with bent dark seams; ice full of dark grains; hardened organics.
+    float sort = fract(vS.x * 5.31 + vS.z * 3.17), tone = fract(vS.x * 13.0), stain = 0.55;
+    vec3 pale = mix(vec3(0.47, 0.385, 0.285), vec3(0.30, 0.220, 0.150), smoothstep(0.25, 0.75, 0.6 * a.b + 0.4 * tone));
+    if (sort < 0.40) c = pale;
+    else if (sort < 0.58) { c = mix(vec3(0.66, 0.60, 0.50), vec3(0.50, 0.42, 0.32), a.b); stain = 0.32; e += 0.05 * c * max(0.0, dot(n, uSun) * 0.5 + 0.5) * vec3(1.0, 0.45, 0.14); }
+    else if (sort < 0.78) { vec3 q = vO - vS.xyz * 7.0; float y = dot(q, normalize(vec3(tone - 0.5, 1.3, fract(tone * 7.0) - 0.5))) + 0.22 * (a.g - 0.5), band = sin(y * (9.0 + 9.0 * tone)) + 0.7 * sin(y * 27.0 + 2.0), w = fwidth(y) * 14.0; c = mix(pale * 1.12, vec3(0.115, 0.074, 0.046), 0.72 * smoothstep(0.35 - w, 0.75 + w, band)); stain = 0.35; }
+    else if (sort < 0.92) { float g = smoothstep(0.02, 0.10, length(fwidth(vO))); c = mix(mix(pale * 1.05, vec3(0.075, 0.049, 0.033), smoothstep(0.58, 0.66, b.a)), pale * 0.8, g); }
+    else { c = vec3(0.072, 0.047, 0.032) * (0.8 + 0.6 * a.b); stain = 0.15; }
+    // Bruises where they knocked together, fine frost in the pits.
+    c = mix(c, c * 1.35 + 0.03, 0.6 * smoothstep(0.60, 0.80, b.r)); c *= 0.78 + 0.40 * b.a;
+    c = mix(c, vec3(0.110, 0.066, 0.038), stain * smoothstep(0.35, 0.9, n.y) * smoothstep(0.2, 0.7, a.r));
     float low = smoothstep(0.0, 0.55, vM.z + (vP.y - vS.y) / max(0.02, vS.w)); occ = mix(0.55, 1.0, low);
     c *= 1.0 - 0.42 * uStorm.w; rough = mix(0.72, 0.30, uStorm.w); metal = 0.0;` : /* glsl */ `
     // Dust of twenty years or of a walk; scuffs.
     vec4 a = body(vO, n, 0.6), b = body(vO, n, 3.3);
-    float dirt = vM.z < 1.5 ? smoothstep(0.42, 0.78, 0.55 * a.g + 0.45 * b.r + 0.22 * n.y) : 0.0;
-    c = mix(c, vec3(0.20, 0.128, 0.066), 0.62 * dirt); rough = mix(rough, 0.9, 0.7 * dirt); metal *= 1.0 - 0.8 * dirt;
-    c *= 0.88 + 0.24 * b.a;
+    float dirt = vM.z < 1.5 ? smoothstep(0.30, 1.05, 0.50 * a.g + 0.30 * b.r + 0.36 * n.y) * 0.75 + 0.12 * b.g : 0.0;
+    c = mix(c, vec3(0.155, 0.098, 0.060), 0.60 * dirt); rough = mix(rough, 0.9, 0.7 * dirt); metal *= 1.0 - 0.8 * dirt;
+    c *= 0.94 + 0.12 * b.a;
     c = mix(c, vec3(0.72, 0.62, 0.48), uFrost * smoothstep(0.72 - 0.5 * uFrost, 0.9 - 0.4 * uFrost, 0.5 * a.g + 0.5 * b.g + 0.12 * n.y));
     if (vM.z > 2.5) e = vec3(2.6, 0.62, 0.14) * uGlow * vC.r;`}
     vec3 light = skyLight(n) * occ + sunLight(n) * occ + lampLight(vP, n);
@@ -407,6 +441,18 @@ export const solidMaterial = (instanced = false, twoSided = false): THREE.Shader
     if (vM.z > 1.5 && vM.z < 2.5) col += c * 0.62 * (skyLight(-n) + sunLight(-n)); // light through the membrane
     gl_FragColor = show(fogged(col + e, ray, dist), 1.0);
   }`,
+});
+
+/** The scoured, shaded ground round a stone: darkens what lies under it. */
+export const shadeMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMaterial({
+  uniforms: { ...shared, uReach: { value: new THREE.Vector2(24, 115) } },
+  transparent: true, depthWrite: false, blending: THREE.MultiplyBlending, premultipliedAlpha: true,
+  polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+  vertexShader: `uniform vec2 uReach; attribute vec4 aSeed; varying vec3 vP; varying vec3 vQ;
+  void main() { float s = aSeed.w, far = distance(instanceMatrix[3].xyz, cameraPosition), lim = min(30.0, s < 0.0875 ? uReach.x : s * 420.0);
+    vQ = vec3(position.xz, 1.0 - smoothstep(lim * 0.5, lim * 0.95, far)); vec4 p = instanceMatrix * vec4(position, 1.0); vP = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }`,
+  fragmentShader: `precision highp float; uniform vec4 uClip; varying vec3 vP; varying vec3 vQ;
+  void main() { if (dot(uClip.xyz, vP) + uClip.w < 0.0) discard; float r = length(vQ.xy); float k = vQ.z * 0.46 * smoothstep(1.0, 0.42, r); gl_FragColor = vec4(vec3(1.0 - k) * vec3(1.0, 1.0 - 0.10 * k, 1.0 - 0.16 * k), 1.0); }`,
 });
 
 /** Rain: large drops that sink no faster than snow does here, in a box that travels with the camera. */

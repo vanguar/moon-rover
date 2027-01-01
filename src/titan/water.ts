@@ -3,6 +3,7 @@ import { rng, smooth } from '../venus/noise';
 import { TOUCH } from '../venus/device';
 import { bedY, flood, halfWidth, LAKE_Z, liquidLevel, riverX } from './plan';
 import { COMMON, HEIGHT, PLANET, shared } from './shaders';
+import { RINGS } from './splash';
 
 /**
  * Liquid methane as it is seen: the banks, hills and the machine mirrored in it (drawn a second time from below the
@@ -75,7 +76,7 @@ export class Water {
   private a = new THREE.Vector3();
   private b = new THREE.Vector3();
 
-  constructor() {
+  constructor(rings: THREE.Vector4[]) {
     const rows = 640, cols = 44, pos = new Float32Array((rows + 1) * (cols + 1) * 3), river = new Float32Array((rows + 1) * (cols + 1) * 2), idx: number[] = [];
     for (let j = 0, k = 0; j <= rows; j++) {
       const z = -262 + (j / rows) * 540, w = halfWidth(z) + 34;
@@ -96,6 +97,8 @@ export class Water {
       uBehind: { value: this.behind }, uScreen: { value: this.size },
       /** The machine's motion through the liquid: x, z, m/s. */
       uWake: { value: new THREE.Vector2() },
+      /** Where something struck the surface: x, z, when, how strong. */
+      uRing: { value: rings },
     };
     this.mesh = new THREE.Mesh(g, this.material());
     this.mesh.frustumCulled = false;
@@ -167,7 +170,7 @@ export class Water {
         gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
       }`,
       fragmentShader: /* glsl */ `${COMMON}${HEIGHT}${PLANET}${FLOW}
-      uniform sampler2D uMirror, uBehind; uniform mat4 uMirrorM; uniform vec2 uScreen, uWake;
+      uniform sampler2D uMirror, uBehind; uniform mat4 uMirrorM; uniform vec2 uScreen, uWake; uniform vec4 uRing[${RINGS}];
       varying vec3 vP, vFlat; varying vec2 vR;
       /** Froth: walls between bubbles and holes, thicker the more there is of it. */
       float web(vec2 p, float much) {
@@ -202,8 +205,19 @@ export class Water {
           vec2 back = i == 7 ? flow : -uWake; float m = length(back);
           if (m > 0.15) { back /= m; float a = dot(o, back), c = abs(dot(o, vec2(-back.y, back.x)));
             float vee = exp(-7.0 * abs(c - 0.36 * a - r * 0.6)) * exp(-0.45 * max(a, 0.0)) * smoothstep(-0.2, 0.3, a);
-            s += min(m, 1.5) * 0.13 * vee * (back + sign(dot(o, vec2(-back.y, back.x))) * vec2(-back.y, back.x)); churn += min(m, 1.5) * (0.5 * vee + 0.5 * exp(-3.0 * c) * exp(-0.8 * max(a, 0.0)) * smoothstep(0.0, 0.3, a)); }
-          churn += (0.18 + 0.5 * move) * smoothstep(0.16, 0.0, e);
+            s += min(m, 1.5) * 0.21 * vee * (back + sign(dot(o, vec2(-back.y, back.x))) * vec2(-back.y, back.x)); churn += min(m, 1.5) * (0.30 * vee + 0.20 * swell(p * 2.3) * exp(-3.0 * c) * exp(-0.8 * max(a, 0.0)) * smoothstep(0.0, 0.3, a)); }
+          churn += (0.10 + 0.22 * move) * smoothstep(0.16, 0.0, e);
+        }
+        // Rings from every footfall, three or four crests that widen and sink; the current takes them along. (At this gravity
+        // they would run at about half the speed given here: then one hardly sees them.)
+        if (dist < 35.0) for (int i = 0; i < ${RINGS}; i++) {
+          vec4 g = uRing[i]; float t = uTime - g.z; if (t > 6.5) break; if (t < 0.0) continue;
+          vec2 o = p - g.xy - flow * t; float d = length(o), e = d - 0.16 - 0.46 * t, wide = 0.10 + 0.10 * t; if (abs(e) > 3.0 * wide + 0.3) continue;
+          float k = 21.0 / (1.0 + 0.16 * t), big = min(g.w, 3.5) * exp(-0.50 * t) / (0.45 + d);
+          s += 0.80 * big * smoothstep(1.3, 0.35, k * fp) * exp(-e * e / (wide * wide * (e > 0.0 ? 0.6 : 2.4))) * cos(k * e) * o / max(d, 0.04);
+          // The pit and the jet of the first moment, then a patch of bubbles that burst.
+          s -= min(g.w, 3.5) * 1.1 * exp(-5.0 * t) * exp(-d * d / 0.10) * o / 0.3;
+          churn += min(1.5, g.w) * 0.85 * exp(-d * d / (0.06 + 0.05 * t + 0.03 * g.w)) * exp(-1.3 * t);
         }
         if (uStorm.z > 0.02 && fp < 0.05) for (int j = 0; j < 3; j++) {
           float beat = 0.55 + 0.1 * float(j); vec2 g = p * (1.9 + 0.7 * float(j)) + float(j) * 17.3; ivec2 id = ivec2(floor(g)); vec2 h = hash(id + j * 313); float t = fract(uTime * beat + h.x);
@@ -214,9 +228,10 @@ export class Water {
         vec3 n = normalize(vec3(-s.x, 1.0, -s.y - 0.007)); if (dot(n, -ray) < 0.02) n = normalize(n - ray * (0.04 - dot(n, -ray)));
         // How much it mirrors: less when far waves too small to see turn their faces to us (Bruneton et al. 2010).
         float c = max(0.0, dot(n, -ray)), hidden = lively * gusts * 0.075 * smoothstep(0.05, 1.5, fp), fr = 0.016 + 0.984 * pow(1.0 - c, 5.0 * exp(-2.69 * hidden)) / (1.0 + 22.7 * pow(hidden, 1.5));
+        fr = min(1.0, fr * 1.5); // (a little more than methane would: the light is so dim that one would miss the waves)
         vec3 r = reflect(ray, n); r.y = max(r.y, 0.015); r = normalize(r);
         // The place this ray would meet some way off, found in the mirrored picture; a wavy surface draws it out downward.
-        vec3 sky = mirrored(r, 0.02 + 1.5 * hidden), image = vec3(0.0); float weight = 0.0;
+        vec3 sky = mirrored(r, 0.10 + 3.0 * hidden + 0.25 * l3 * lively), image = vec3(0.0); float weight = 0.0;
         float blur = clamp(3.2 * hidden * 10.0 + 0.9 * lively * l2, 0.0, 4.0);
         for (int k = -1; k <= 1; k++) {
           vec3 r1 = normalize(r + vec3(0.0, float(k) * (0.012 + 0.35 * hidden), 0.0)); vec4 m = uMirrorM * vec4(vFlat + r1 * min(26.0, 5.0 + dist), 1.0); vec2 uv = m.xy / m.w;
@@ -230,26 +245,26 @@ export class Water {
         vec3 below = unshown(texture2D(uBehind, clamp(at + bend, 0.001, 0.999)).rgb);
         vec3 dim = exp(-away * mix(vec3(0.28, 0.50, 0.95), vec3(1.35, 2.05, 3.30), murk));
         // Silt lit from above; the backs of the waves glow a little, thin there.
-        vec3 silt = mix(vec3(0.040, 0.024, 0.011), vec3(0.108, 0.062, 0.027), murk) * daylight() * (1.0 + 1.8 * max(0.0, dot(normalize(ray.xz + 1e-4), s)) + 0.10 * w1.z * l1);
+        vec3 silt = mix(vec3(0.020, 0.0095, 0.0036), vec3(0.046, 0.0205, 0.0074), murk) * daylight() * (1.0 + 3.4 * max(0.0, dot(normalize(ray.xz + 1e-4), s)) + 0.10 * w1.z * l1);
         vec3 body = below * dim + silt * (1.0 - dim);
         vec3 col = mix(body, mirror, fr);
-        vec3 hs = normalize(uSun - ray); col += (1.0 - uStorm.x) * pow(max(0.0, dot(n, hs)), 420.0) * vec3(5.0, 3.3, 1.6) * fr * 6.0;
+        vec3 hs = normalize(uSun - ray); col += (1.0 - uStorm.x) * pow(max(0.0, dot(n, hs)), 420.0) * vec3(4.5, 2.3, 0.80) * fr * 6.0;
         // Foam (less than on water: methane has a quarter of its surface tension) rides with the current and tears into threads; thick at the head of the flood and over stones, thin lines in the slack.
         float head = exp(-q / 4.5), riffle = v * shoal * smoothstep(0.16, 0.6, length(bed) + 0.2 * v);
         // Flecks gather in long broken lines between the threads of the current.
-        float line = abs(2.0 * swell(p / vec2(3.4, 21.0) + vec2(0.0, -uTime * v / 21.0)) - 1.0), drift = 0.42 * smoothstep(0.075, 0.0, line) * smoothstep(0.50, 0.66, swell(p / 6.0 + vec2(3.0, -uTime * v / 6.0))) * min(1.0, 2.0 * v);
+        float line = abs(2.0 * swell(p / vec2(3.4, 21.0) + vec2(0.0, -uTime * v / 21.0)) - 1.0), drift = 0.30 * smoothstep(0.075, 0.0, line) * smoothstep(0.50, 0.66, swell(p / 6.0 + vec2(3.0, -uTime * v / 6.0))) * min(1.0, 2.0 * v);
         float much = clamp(0.62 * head + 0.70 * riffle + drift + 0.45 * churn + 0.35 * exp(-depth * 26.0) * v, 0.0, 1.0), foam = 0.0;
         if (much > 0.03) {
           float tear = swell(p * 1.9 - flow * uTime * 1.9), thin = clamp(much * (0.45 + 1.1 * tear), 0.0, 1.0);
           for (int k = 0; k < 2; k++) {
             float t = fract(uTime * 0.21 + 0.5 * float(k)); vec2 o = p - flow * (t - 0.5) / 0.21 + float(k) * 11.0; o += 0.85 * vec2(swell(o * 0.9), swell(o * 0.9 + 9.0)) + 0.16 * vec2(swell(o * 6.0), swell(o * 6.0 + 5.0));
             float torn = swell(o * 2.6 + 4.0), dense = clamp(thin * (0.35 + 1.5 * torn), 0.0, 1.0);
-            foam += (1.0 - abs(2.0 * t - 1.0)) * mix(clamp((0.25 + 0.75 * web(o * 1.7, dense)) * mix(web(o * 6.3 + 3.0, dense), web(o * 15.0 + 7.0, dense), smoothstep(0.40, 0.62, swell(o * 1.3 + 21.0))) * smoothstep(0.22, 0.62, torn + 0.35 * thin) * 1.25, 0.0, 1.0), 0.6 * dense, smoothstep(0.02, 0.10, fp));
+            foam += (1.0 - abs(2.0 * t - 1.0)) * mix(clamp((0.25 + 0.75 * web(o * 1.7, dense)) * mix(web(o * 6.3 + 3.0, dense), web(o * 15.0 + 7.0, dense), smoothstep(0.40, 0.62, swell(o * 1.3 + 21.0))) * smoothstep(0.22, 0.62, torn + 0.35 * thin) * 1.25, 0.0, 1.0), 0.6 * dense, smoothstep(0.005, 0.030, fp));
           }
           foam *= smoothstep(0.06, 0.55, thin);
         }
         float fine = 0.84 + 0.32 * nz(p * 2.3).a;
-        col = mix(col, vec3(0.62, 0.62, 0.66) * skyLight(normalize(vec3(-s.x * 2.0, 1.0, -s.y * 2.0))) * fine, clamp(foam, 0.0, 1.0) * 0.72);
+        col = mix(col, vec3(0.44, 0.45, 0.48) * skyLight(normalize(vec3(-s.x * 2.0, 1.0, -s.y * 2.0))) * fine, clamp(foam, 0.0, 1.0) * 0.66);
         col += lampLight(vP, n) * (0.006 + 0.035 * foam);
         // (The land behind is already veiled by the haze: only the liquid's own light is.)
         gl_FragColor = show(fogged(col, ray, dist), smoothstep(0.003, 0.035, depth));

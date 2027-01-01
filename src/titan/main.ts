@@ -2,6 +2,7 @@ import { TOUCH } from '../venus/device';
 import * as THREE from 'three';
 import { ITCH } from '../platform';
 import { loadTelegram, setupWebApp } from '../telegram';
+import { Splash } from './splash';
 import { Pace } from '../venus/pace';
 import { setupPaywall } from '../venus/paywall';
 import { stick } from '../venus/stick';
@@ -26,7 +27,7 @@ renderer.toneMapping = THREE.NoToneMapping;
 document.body.prepend(renderer.domElement);
 const canvas = renderer.domElement, el = (id: string) => document.getElementById(id)!;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(62, 1, 0.05, 20000);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.08, 20000);
 
 const ground = new Ground();
 
@@ -69,8 +70,8 @@ function placeRings(x: number, z: number): void {
   }
 }
 
-const water = new Water(), saturn = new Saturn();
-scene.add(water.mesh);
+const splash = new Splash(liquidY, (x, z) => ground.height(x, z)), water = new Water(splash.rings), saturn = new Saturn();
+scene.add(water.mesh, splash.points);
 const sky = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMaterial());
 sky.frustumCulled = false;
 sky.renderOrder = 1;
@@ -114,15 +115,26 @@ function remark(key: Key, every: number): void {
 const rnd = () => Math.random() - 0.5;
 craft.onStep = (p, liquid) => {
   if (liquid) {
-    sound.splash(0.12);
-    for (let i = 0; i < 2; i++) puffs.add(p.x + rnd() * 0.3, p.y + 0.05, p.z + rnd() * 0.3, rnd() * 0.7, 0.7, rnd() * 0.7, 0.07, 0.35, 0.9, false, 1.35);
+    const deep = Math.min(1, craft.depth(p.x, p.z) / 0.25), hard = (0.35 + 0.5 * craft.speed) * (0.45 + 0.55 * deep);
+    sound.splash(0.10 + 0.14 * hard);
+    splash.crown(p.x, p.z, 0.24, hard, craft.vel);
+    puffs.add(p.x, liquidY(p.x, p.z) + 0.05, p.z, craft.vel.x * 0.3, 0.6, craft.vel.z * 0.3, 0.20, 0.14 + 0.10 * hard, 0.9, false, 1.35);
     return;
   }
   sound.step(ground.kind(p.x, p.z, 1) > 0.5 ? 'sand' : ground.kind(p.x, p.z, 2) > 0.5 || ground.kind(p.x, p.z, 0) > 0.6 ? 'ice' : 'soil', Math.min(1, craft.speed / 3));
   if (weather.wet < 0.3 && Math.random() < 0.5) puffs.add(p.x, p.y + 0.04, p.z, rnd() * 0.2, 0.12, rnd() * 0.2, 0.10, 0.16, 1.8, true);
 };
+/** A foot out of the liquid pulls some of it up; then it drips. */
+const wet = [0, 0, 0, 0, 0, 0];
+craft.onLift = (p) => {
+  splash.crown(p.x, p.z, 0.20, 0.22 + 0.15 * craft.speed, { x: craft.vel.x * 1.5, z: craft.vel.z * 1.5 });
+};
 craft.onLand = (hard, liquid) => {
-  if (liquid) sound.splash(Math.min(1, hard / 4));
+  if (liquid) {
+    sound.splash(Math.min(1, hard / 4));
+    for (const l of craft.legs) splash.crown(l.p.x, l.p.z, 0.28, 0.5 + 0.6 * hard);
+    splash.crown(craft.pos.x, craft.pos.z, 0.45, 0.4 + 0.9 * hard);
+  }
   else sound.land(hard);
   for (let i = 0; i < 6 + 3 * hard; i++) {
     const a = Math.random() * 6.283, r = 0.7 + 0.5 * Math.random(), y = Math.max(liquidY(craft.pos.x, craft.pos.z), ground.height(craft.pos.x, craft.pos.z));
@@ -242,11 +254,11 @@ canvas.addEventListener('pointermove', (e) => {
 });
 window.addEventListener('wheel', (e) => void zoom(orbit.dist * (1 + e.deltaY * 0.001)), { passive: true });
 
-const pace = new Pace(renderer, Math.min(devicePixelRatio, TOUCH ? 1.3 : 1), TOUCH ? 0.7 : 0.6, Math.min(devicePixelRatio, TOUCH ? 2 : 1.5));
+const pace = new Pace(renderer, TOUCH ? Math.min(devicePixelRatio, 1.3) : 1.1, TOUCH ? 0.7 : 0.6, TOUCH ? Math.min(devicePixelRatio, 2) : Math.max(1.5, Math.min(devicePixelRatio, 1.75)));
 /** Pixels per metre at a metre's distance, for the round points. */
 function points(): void {
   const s = canvas.height / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  for (const p of [rain, puffs.points]) (p.material as THREE.ShaderMaterial).uniforms.uScale.value = s;
+  for (const p of [rain, puffs.points, splash.points]) (p.material as THREE.ShaderMaterial).uniforms.uScale.value = s;
 }
 function resize(): void {
   renderer.setPixelRatio(pace.ratio);
@@ -431,15 +443,27 @@ function effects(dt: number, now: number): void {
     const l = craft.legs[Math.floor(Math.random() * 6)];
     puffs.add(l.p.x + rnd() * 0.4, l.p.y + 0.05, l.p.z + rnd() * 0.4, rnd() * 0.2, 0.35 + 1.5 * craft.sink, rnd() * 0.2, 0.12 + 0.3 * craft.sink, 0.22 + craft.sink, 2.4);
   }
-  for (drizzle += dt * (weather.rain * 7 + (craft.mode === 'liquid' ? 5 : 0)); drizzle > 1; drizzle--) {
+  for (drizzle += dt * (weather.rain * 7 + (craft.mode === 'liquid' ? 9 : 0)) * 2 * Math.random(); drizzle > 1; drizzle--) {
     v.set(rnd() * 0.2, 0.16, -0.95 + rnd() * 0.2).applyQuaternion(craft.quat).add(p);
-    puffs.add(v.x, v.y, v.z, rnd() * 0.15, 0.45, rnd() * 0.15, 0.13, 0.20, 2.6);
+    puffs.add(v.x, v.y, v.z, rnd() * 0.25, 0.25 + 0.4 * Math.random(), rnd() * 0.25, 0.10 + 0.16 * Math.random(), 0.11, 1.6 + 2 * Math.random());
   }
   // Spray where the head of the river tumbles over the stones.
   if (flood.depth > 0.05 && flood.front < 262 && Math.abs(flood.front - camera.position.z) < 70 && Math.random() < dt * 26) {
     const z = flood.front - 1 - Math.random() * 5, x = riverX(z) + rnd() * 1.7 * halfWidth(z), y = liquidY(x, z), g = ground.height(x, z);
     if (y > g) puffs.add(x, y + 0.1, z, rnd(), 0.7 + Math.random(), 1.4, 0.35, 0.25, 1.6, false, 1.35);
   }
+  craft.legs.forEach((l, i) => {
+    const above = l.p.y - liquidY(l.p.x, l.p.z);
+    if (above < 0.03) wet[i] = 1;
+    else if (wet[i] > 0.05 && above < 40) {
+      wet[i] *= Math.exp(-dt * 0.9);
+      if (Math.random() < dt * 26 * wet[i]) {
+        const a = Math.random() * 6.283;
+        splash.drop(l.p.x + 0.25 * Math.sin(a), l.p.y - 0.05, l.p.z + 0.25 * Math.cos(a), craft.vel.x * 0.5, 0, craft.vel.z * 0.5, 0.006 + 0.008 * Math.random());
+      }
+    }
+  });
+  splash.update(dt);
   const [cx, cz] = current(p.x, p.z);
   water.wake = { x: craft.vel.x - cx, z: craft.vel.z - cz };
   puffs.update(dt, weather.wind);
@@ -540,7 +564,7 @@ function frame(now: number): void {
   const flat = Math.hypot(look.x, look.z);
   stones.update(camera.position.x, camera.position.z, Math.atan2(look.x, look.z), flat < 0.75 ? 3.2 : Math.atan((Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) / flat));
   saturn.update(renderer, dt, now / 1000, look);
-  water.reflect(renderer, scene, camera, [sky, rain, puffs.points]);
+  water.reflect(renderer, scene, camera, [sky, rain, puffs.points, splash.points]);
   renderer.render(scene, camera);
   if (mission.shutter) expose();
   frames++;
@@ -560,7 +584,7 @@ if (!ITCH) void loadTelegram().then((wa) => {
 // For tools/titan-*.mjs.
 Object.assign(window, {
   titan: {
-    craft, mission, weather, station, ground, stones, orbit, camera, pace, cpu, keys, sound, seen, flood, liquidY, current, riverX, BLOBS, info: renderer.info, check, saturn, shared,
+    craft, mission, weather, station, ground, stones, orbit, camera, pace, cpu, keys, sound, seen, flood, liquidY, current, riverX, BLOBS, info: renderer.info, check, saturn, shared, splash,
     setRatio: (r: number) => { pace.set(r); pace.lock = true; points(); }, isReady: () => frames > 5,
   },
 });

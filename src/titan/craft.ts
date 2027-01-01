@@ -49,6 +49,8 @@ export class Craft {
   sink = 0;
   readonly legs: Leg[];
   onStep: (p: THREE.Vector3, liquid: boolean) => void = () => {};
+  /** A foot comes up out of the liquid. */
+  onLift: (p: THREE.Vector3) => void = () => {};
   onLand: (hard: number, liquid: boolean) => void = () => {};
   onLeap: (power: number) => void = () => {};
   onFlap: () => void = () => {};
@@ -232,8 +234,8 @@ export class Craft {
       if (p.y < want - 0.45) p.y = want - 0.45;
       if (this.mode === 'ground' && gap < -0.5 && !this.towing) this.mode = 'air';
       const kt = 1 - Math.exp(-dt * 5), side = gx * cy - gz * sy;
-      this.pitch += ((this.mode === 'liquid' ? 0.03 * Math.sin(this.phase * 0.9) : -Math.atan(up) * 0.85) + 0.10 * this.crouch - this.pitch) * kt;
-      this.roll += ((this.mode === 'liquid' ? 0.03 * Math.sin(this.phase * 0.7 + 1) : Math.atan(side) * 0.8) - this.roll) * kt;
+      this.pitch += ((this.mode === 'liquid' ? 0.03 * Math.sin(this.phase * 0.9) + 0.035 * Math.sin(this.phase * 6.8) * Math.abs(fwd) : -Math.atan(up) * 0.85) + 0.10 * this.crouch - this.pitch) * kt;
+      this.roll += ((this.mode === 'liquid' ? 0.03 * Math.sin(this.phase * 0.7 + 1) + 0.045 * Math.sin(this.phase * 3.4) * Math.abs(fwd) : Math.atan(side) * 0.8) - this.roll) * kt;
       if (this.wrench > 0) this.roll += 0.025 * Math.sin(this.wrench * 46);
     }
     const lim = 243;
@@ -313,10 +315,11 @@ export class Craft {
           // On its cushions, rowing by threes.
           const beat = Math.min(1, Math.abs(this.cmd.fwd)) * (this.dead ? 0 : 1), s = this.phase * 3.4 + ((i + (i >> 1)) % 2) * Math.PI;
           this.home(i, v1);
-          v1.x += Math.sin(this.yaw) * 0.30 * Math.cos(s) * beat;
-          v1.z += Math.cos(this.yaw) * 0.30 * Math.cos(s) * beat;
-          v1.y = Math.max(liquidY(v1.x, v1.z), this.ground.height(v1.x, v1.z)) + 0.02 + 0.10 * Math.max(0, Math.sin(s)) * beat + 0.02 * Math.sin(this.phase * 1.3 + i);
+          v1.x += Math.sin(this.yaw) * 0.40 * Math.cos(s) * beat;
+          v1.z += Math.cos(this.yaw) * 0.40 * Math.cos(s) * beat;
+          v1.y = Math.max(liquidY(v1.x, v1.z), this.ground.height(v1.x, v1.z)) + 0.02 + (Math.sin(s) > 0 ? 0.20 : 0.07) * Math.sin(s) * beat + 0.02 * Math.sin(this.phase * 1.3 + i);
           if (beat && Math.sin(s) < 0 && Math.sin(s - dt * 3.4) >= 0) this.onStep(v1, true);
+          if (beat && Math.sin(s) > 0 && Math.sin(s - dt * 3.4) <= 0) this.onLift(v1);
         } else {
           // Drawn in and trailing; reaching down again before the ground comes.
           v1.set(r.x * (1 - 0.30 * hang), -STANCE * (1 - 0.42 * hang) + 0.03, r.z * (1 - 0.1 * hang) - 0.45 * hang - 0.04 * v * hang).applyQuaternion(this.quat).add(this.pos);
@@ -346,6 +349,7 @@ export class Craft {
           l.time = time;
           l.from.copy(l.p);
           busy[g]++;
+          if (this.depth(l.p.x, l.p.z) > 0.05) this.onLift(l.p);
         }
       }
       if (!l.down) {
@@ -354,7 +358,8 @@ export class Craft {
         l.t = Math.min(1, l.t + dt / l.time);
         const s = l.t * l.t * (3 - 2 * l.t);
         l.p.lerpVectors(l.from, l.to, s);
-        l.p.y += (0.17 + 0.05 * v) * Math.sin(Math.PI * l.t) + Math.max(0, l.from.y - l.to.y) * 0.2 * Math.sin(Math.PI * l.t);
+        // (In the shallows it is lifted clear of the liquid.)
+        l.p.y += (0.17 + 0.05 * v + Math.min(0.42, Math.max(0, this.depth(l.p.x, l.p.z)))) * Math.sin(Math.PI * l.t) + Math.max(0, l.from.y - l.to.y) * 0.2 * Math.sin(Math.PI * l.t);
         if (l.t >= 1) {
           l.down = true;
           this.onStep(l.p, this.depth(l.p.x, l.p.z) > 0.03);
