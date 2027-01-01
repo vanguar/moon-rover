@@ -27,7 +27,7 @@ export class Occupancy {
     const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), p = new THREE.Vector3();
     obj.traverse((o) => {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || !mesh.visible) return;
+      if (!mesh.isMesh || !mesh.visible || o.userData.passable) return;
       const pos = mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
       if (!pos) return;
       const idx = mesh.geometry.index;

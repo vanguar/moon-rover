@@ -4,7 +4,7 @@ import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32 } from '../../terrain/mulberry32';
 import { dataUrl } from '../../version';
-import { realisticLmMaterials } from './lmMaterials';
+import { dressLunarModule, lmExtras } from './lm';
 import { bakeByMaterial, type RoverAnimState, type RoverModel, type WheelVisual } from './kit';
 
 /**
@@ -88,12 +88,10 @@ export function buildLunarModule(): THREE.Object3D | null {
   if (!g) return null;
   const o = g.scene.clone(true);
   o.scale.setScalar(1.42);
-  // 134 separate parts → one mesh per material (12 draw calls instead of ~270 with shadows).
-  const holder = new THREE.Group();
-  holder.add(o);
+  const holder = dressLunarModule(o);
+  // Some 300 separate parts → one mesh per material.
   bakeByMaterial(holder, new Set());
-  prepare(holder);
-  realisticLmMaterials(holder);
+  holder.add(lmExtras());
   return holder;
 }
 
