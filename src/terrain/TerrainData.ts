@@ -1,7 +1,10 @@
 import { fetchBlob } from '../net';
 import { dataUrl } from '../version';
 import { decodeHeightmap } from './heightmap';
-import { buildPavement, paveHeight } from './Pavement';
+import { mulberry32 } from './mulberry32';
+import { buildPavement, PAVE_BURY, paveHeight } from './Pavement';
+
+export { mulberry32 };
 
 /**
  * Height field of the playable area: real LROC NAC DTM (2 m/px) + procedural
@@ -37,7 +40,7 @@ export interface TerrainMeta {
   /** Full-resolution orthophoto tiles streamed around the rover (DetailTiles). */
   detail?: { x0: number; z0: number; tile: number; res: number; tiles: string[]; slopes?: boolean };
   /** Surface material map (Mars): 255 = rocky pavement, 0 = sand. */
-  material?: { file: string; n: number; pave?: string };
+  material?: { file: string; n: number };
   /** Run-time roughness where the DTM is missing (SLDEM-filled edges): weight map + std, m. */
   synthRough?: { file: string; n: number; std: number };
   centerLat: number;
@@ -56,17 +59,6 @@ export interface FarGrid {
   spacing: number;
   half: number;
   heights: Float32Array;
-}
-
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 export function hash2(x: number, y: number, seed = 0): number {
@@ -408,16 +400,16 @@ export class TerrainData {
     return w >= 0.999 ? 0 : (1 - w) * roughRaw(x, z) * this.roughK;
   }
 
-  /** Centimetre relief of the fractured pavement plates, weighted by the material. */
+  /** Centimetre relief of the low stones of the bed: the less rocky the ground, the deeper in sand. */
   microOffset(x: number, z: number): number {
     if (!this.pave) return 0;
     const m = this.materialAt(x, z);
-    return m > 0.01 ? m * paveHeight(this.pave, x, z) : 0;
+    return Math.max(0, paveHeight(this.pave, x, z) - PAVE_BURY * (1 - m));
   }
 
   /** Bare rock underfoot (Mars): 0 loose sand .. 1 a plate that stands out of it. */
   bedrock(x: number, z: number): number {
-    return Math.min(1, Math.max(0, (this.microOffset(x, z) - 0.022) / 0.02));
+    return Math.min(1, Math.max(0, (this.microOffset(x, z) - 0.004) / 0.012));
   }
 
   height(x: number, z: number): number {
@@ -487,13 +479,11 @@ export async function loadTerrainData(base: string, onProgress?: (f: number) => 
   // and all the smaller maps in parallel as soon as the metadata names them.
   const heightsP = loadHeights(base, onProgress);
   const meta: TerrainMeta = JSON.parse(await (await fetchBlob(dataUrl(`${base}terrain.json`))).text());
-  const [heights, far, material, pave, dtmW] = await Promise.all([
+  const [heights, far, material, dtmW] = await Promise.all([
     heightsP,
     meta.far ? loadFar(base, meta.far) : null,
     meta.material ? loadGray(`${base}${meta.material.file}`, undefined, meta.material.n) : null,
-    // Baked pavement pattern (tools/make_pavement.ts); computed in TerrainData only as a fallback.
-    meta.material?.pave ? loadGray(`${base}${meta.material.pave}`, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }) : null,
     meta.synthRough ? loadGray(`${base}${meta.synthRough.file}`, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }, meta.synthRough.n) : null,
   ]);
-  return new TerrainData(meta, heights, far, material, material ? pave : null, dtmW);
+  return new TerrainData(meta, heights, far, material, null, dtmW);
 }

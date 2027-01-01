@@ -8,7 +8,7 @@ import { world } from '../world';
 import { SUN_MASK_GLSL, sunMask } from '../render/sunMask';
 
 const SEG_LEN = 0.25;
-const PER_TRACK = 3000;
+const QUADS = 12000;
 /** The rut quad is wider than the wheel to hold the berms of displaced soil. */
 const BERM = 1.45;
 
@@ -82,16 +82,17 @@ export class Tracks {
   private lastV: number[] = [];
   private lastSide: THREE.Vector3[] = [];
   private rim: number[] = [];
-  private head: number[] = [0, 0, 0, 0];
+  /** The quads of all the ruts are one ring written downwards, so drawing from `head` on goes from the newest to the oldest. */
+  private head = QUADS;
+  private lastQ: number[] = [];
   private wheels: number[] = [];
   private halfW = 0.12;
   private segLen = SEG_LEN;
   private spec!: RoverSpec;
   private mat: THREE.ShaderMaterial;
-  private slot = [0, 1, 2, 3];
 
   constructor(private terrain: TerrainData, spec: RoverSpec, sunDir: THREE.Vector3) {
-    const quads = PER_TRACK * 4;
+    const quads = QUADS;
     this.pos = new Float32Array(quads * 4 * 3);
     this.uv = new Float32Array(quads * 4 * 2);
     this.side = new Float32Array(quads * 4 * 3);
@@ -116,7 +117,9 @@ export class Tracks {
         uPitch: { value: 0.29 },
         // Compacted soil in the rut is darker than the fluffy surface (both worlds).
         // (Mars: under the bright dust the soil is darker and browner.)
-        uFresh: { value: world().atmosphere ? new THREE.Vector3(0.88, 0.8, 0.74) : new THREE.Vector3(0.86, 0.86, 0.86) },
+        uFresh: { value: world().atmosphere ? new THREE.Vector3(0.84, 0.8, 0.78) : new THREE.Vector3(0.86, 0.86, 0.86) },
+        uCleats: { value: 0 },
+        uZig: { value: 0 },
         uCurvK: { value: 0.5 / world().radius },
         ...sunMask,
       },
@@ -145,6 +148,8 @@ export class Tracks {
         uniform float uHalfW;
         uniform float uPitch;
         uniform vec3 uFresh;
+        uniform float uCleats; // Mars: bars on the wheel's rim (v counts them), 0 = the Moon's ruts
+        uniform float uZig;
         varying vec2 vUv;
         varying vec3 vSide;
         varying float vDepth;
@@ -167,6 +172,19 @@ export class Tracks {
           imprint *= 0.5 + 0.5 * vn(v * 5.0 + u * 3.0);
           return -trough - 0.14 * imprint + berm;
         }
+        // Mars: the rim presses a flat bed into the fine dust and every cleat cuts its own clean
+        // groove (Navcam and Hazcam frames): metres, x = height, y = how deep in a groove.
+        vec2 press(float u, float v, float d, float fine) {
+          float s = v * uPitch;
+          float a = abs(u + (vn(s * 3.1) - 0.5) * 0.05 + (vn(s * 17.0 + 11.0) - 0.5) * 0.03);
+          float bed = 1.0 - smoothstep(0.97, 1.05, a);
+          float berm = exp(-pow((a - 1.09) / 0.06, 2.0)) * (0.1 + 0.5 * vn(s * 9.0 + 2.0) * vn(s * 31.0));
+          // Perseverance: bars bowed a little; Curiosity: a zigzag across the rim.
+          float bow = mix(0.45 * u * u, 0.9 * abs(fract(u * 1.5 + 0.25) * 2.0 - 1.0), uZig);
+          float c = abs(fract(v + bow + (vn(u * 7.0 + floor(v) * 3.7) - 0.5) * 0.08) - 0.5) * 2.0;
+          float g = smoothstep(0.42, 0.72, c) * bed * fine * (0.75 + 0.25 * vn(s * 5.0 + 20.0));
+          return vec2(-bed * d + berm * d - g * min(0.007, d * 1.2), g);
+        }
         // Clods pushed out onto the berms: small bright/dark specks.
         float clods(float u, float v) {
           float b = smoothstep(0.95, 1.15, abs(u)) * (1.0 - smoothstep(1.25, ${BERM.toFixed(2)}, abs(u)));
@@ -178,15 +196,33 @@ export class Tracks {
           float v = vUv.y;
           float d = vDepth;
           if (d <= 0.0) discard;
+          vec3 side = normalize(vSide);
+          vec3 fwd = normalize(cross(side, vec3(0.0, 1.0, 0.0)));
+          float L0 = max(uSun.y, 0.02);
+          float fade = (1.0 - smoothstep(80.0, 160.0, length(vW - cameraPosition))) * (1.0 - smoothstep(1.3, ${BERM.toFixed(2)}, abs(u)));
+          if (uCleats > 0.0) {
+            if (abs(u) > 1.12) discard;
+            float px = fwidth(v), fine = 1.0 - smoothstep(0.25, 0.6, px), ev = max(0.06, px * 0.5), eu = max(0.015, fwidth(u) * 0.5);
+            vec2 c0 = press(u, v, d, fine);
+            float gA = (press(u + eu, v, d, fine).x - press(u - eu, v, d, fine).x) / (2.0 * eu * uHalfW);
+            float gF = (press(u, v + ev, d, fine).x - press(u, v - ev, d, fine).x) / (2.0 * ev * uPitch);
+            vec3 nm = normalize(vec3(0.0, 1.0, 0.0) - side * gA - fwd * gF);
+            float sm = sunMaskAt(vW.xz);
+            float fm = (uAmb + max(dot(nm, uSun), 0.0) * sm) / (uAmb + L0 * sm);
+            float in0 = smoothstep(0.0, 0.9, -c0.x / d) * smoothstep(0.0, 0.004, d);
+            // (Too far to tell the grooves apart: their mean shade.)
+            float ao = 1.0 - 0.26 * mix(0.42 * in0, c0.y, fine);
+            vec3 mm = mix(1.0, mix(1.0, clamp(fm, 0.4, 1.7), 0.8) * ao, smoothstep(0.0, 0.004, d)) * mix(vec3(1.0), uFresh, in0);
+            gl_FragColor = vec4(clamp(mix(vec3(1.0), mm, fade) * 0.5, 0.0, 1.0), 1.0);
+            return;
+          }
           float h0 = profile(u, v);
           float e = 0.03;
           // Slopes across (per metre) and along the rut (tread pitch = 4 half-widths).
           float sA = (profile(u + e, v) - profile(u - e, v)) / (2.0 * e) * d / uHalfW;
           float sF = (profile(u, v + e) - profile(u, v - e)) / (2.0 * e) * d / uPitch;
-          vec3 side = normalize(vSide);
-          vec3 fwd = normalize(cross(side, vec3(0.0, 1.0, 0.0)));
           vec3 n = normalize(vec3(0.0, 1.0, 0.0) - side * sA - fwd * sF);
-          float L = max(dot(n, uSun), 0.0), L0 = max(uSun.y, 0.02);
+          float L = max(dot(n, uSun), 0.0);
           // The rut is shallow (~1-2 cm): soften its relief shading toward the flat ground.
           L = mix(L0, L, 0.6);
           // Self-shadowing of the trough when the Sun is low: the near wall hides the floor.
@@ -197,7 +233,6 @@ export class Tracks {
           vec3 fresh = mix(vec3(1.0), uFresh, clamp(-h0, 0.0, 1.0) * smoothstep(0.0, 0.007, d));
           vec3 m = f * fresh * (1.0 + 0.35 * clods(u, v) * smoothstep(0.0, 0.007, d));
           // Fade the far end of the rut set and the outer berm margin.
-          float fade = (1.0 - smoothstep(80.0, 160.0, length(vW - cameraPosition))) * (1.0 - smoothstep(1.3, ${BERM.toFixed(2)}, abs(u)));
           m = mix(vec3(1.0), m, fade);
           gl_FragColor = vec4(clamp(m * 0.5, 0.0, 1.0), 1.0);
         }`,
@@ -212,7 +247,14 @@ export class Tracks {
       polygonOffsetUnits: -4,
       toneMapped: false,
     });
-    this.mesh = new THREE.Mesh(g, this.mat);
+    g.addGroup(0, QUADS * 6, 0);
+    g.addGroup(0, 0, 0);
+    if (world().atmosphere) {
+      // The last wheel to pass leaves its own print, it does not darken the one before: the newest
+      // quad is drawn first and the stencil keeps the older ones off it.
+      Object.assign(this.mat, { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+    }
+    this.mesh = new THREE.Mesh(g, [this.mat]);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
     this.setRover(spec);
@@ -230,6 +272,8 @@ export class Tracks {
     this.halfW = (spec.wheelWidth / 2) * BERM;
     this.mat.uniforms.uHalfW.value = spec.wheelWidth / 2;
     this.mat.uniforms.uPitch.value = this.treadPitch();
+    this.mat.uniforms.uCleats.value = this.cleats();
+    this.mat.uniforms.uZig.value = spec.tread === 'chevron' ? 1 : 0;
     this.segLen = Math.min(SEG_LEN, spec.wheelRadius * 0.6);
     this.last = this.wheels.map(() => null);
     this.lastL = this.wheels.map(() => new THREE.Vector3());
@@ -244,9 +288,15 @@ export class Tracks {
     this.mat.uniforms.uTread.value = treadTexture(spec.tread);
   }
 
+  /** Mars: cleats round the wheel (Perseverance 48, Curiosity 24), one per unit of v; the Moon 0. */
+  private cleats(): number {
+    return !world().atmosphere ? 0 : this.spec.tread === 'grouser' ? 48 : 24;
+  }
+
   /** Rut length covered by one repeat of the tread texture (two grousers / chevrons). */
   private treadPitch(): number {
     const s = this.spec;
+    if (this.cleats()) return (2 * Math.PI * s.wheelRadius) / this.cleats();
     const n = s.tread === 'chevron' ? 18 : s.tread === 'grouser' ? 24 : 14; // LRV: 18 titanium chevrons
     return ((2 * Math.PI * s.wheelRadius) / n) * 2;
   }
@@ -276,7 +326,7 @@ export class Tracks {
       if (!rover.wheelContact[w]) {
         // (Off the ground: the rut runs out, it is not cut off.)
         if (this.last[t] && this.lastD[t] > 1e-4) {
-          const q = this.slot[t] * PER_TRACK + ((this.head[this.slot[t]] + PER_TRACK - 1) % PER_TRACK);
+          const q = this.lastQ[t];
           this.depth[q * 4 + 2] = this.depth[q * 4 + 3] = 1e-5;
           markRange(this.mesh.geometry.getAttribute('aDepth') as THREE.BufferAttribute, q * 4, 4);
         }
@@ -289,7 +339,7 @@ export class Tracks {
       const speed = Math.abs(rover.speed) + 1e-3;
       const slip = (Math.abs(rover.wheelRimSpeed[w]) - Math.abs(rover.speed)) / Math.max(speed, Math.abs(rover.wheelRimSpeed[w]), 0.05);
       // (A rut begins and ends shallow, not with a straight cut across.)
-      const d = this.sinkage(rover.wheelLoad[w], c.x, c.z, slip) * Math.min(1, this.run[t] / 2.2) * (1 - 0.8 * this.terrain.bedrock(c.x, c.z));
+      const d = this.sinkage(rover.wheelLoad[w], c.x, c.z, slip) * Math.min(1, this.run[t] / 2.2) * (1 - (this.cleats() ? 0.97 : 0.8) * this.terrain.bedrock(c.x, c.z));
       const pitch = this.treadPitch();
       if (!prev) {
         this.last[t] = p;
@@ -317,9 +367,15 @@ export class Tracks {
         this.edges(prev, dir, this.lastL[t], this.lastR[t], this.lastSide[t]);
         this.lastD[t] = 1e-5;
       }
-      const q = this.slot[t] * PER_TRACK + this.head[this.slot[t]];
-      this.head[this.slot[t]] = (this.head[this.slot[t]] + 1) % PER_TRACK;
-      const v0 = this.lastV[t], v1 = this.rim[t] / pitch;
+      const q = (this.head = (this.head + QUADS - 1) % QUADS);
+      this.lastQ[t] = q;
+      const gr = this.mesh.geometry.groups;
+      gr[0].start = q * 6;
+      gr[0].count = (QUADS - q) * 6;
+      gr[1].count = q * 6;
+      // (Counted from a multiple of 4096: after kilometres a float has no fractions left.)
+      const whole = Math.floor(this.lastV[t] / 4096) * 4096;
+      const v0 = this.lastV[t] - whole, v1 = this.rim[t] / pitch - whole;
       const verts = [this.lastL[t], this.lastR[t], L, R];
       const sides = [this.lastSide[t], this.lastSide[t], S, S];
       const depths = [this.lastD[t], this.lastD[t], d, d];
@@ -334,7 +390,7 @@ export class Tracks {
       this.lastR[t].copy(R);
       this.lastSide[t].copy(S);
       this.lastD[t] = d;
-      this.lastV[t] = v1;
+      this.lastV[t] = v1 + whole;
       this.last[t] = p;
       // Only this quad goes to the GPU (the whole set is 1.7 MB).
       const g = this.mesh.geometry;

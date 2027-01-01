@@ -20,6 +20,9 @@ struct LambertMaterial {
 	float specularStrength;
 };
 
+/** Strength of a dull sheen (rock polished by blown sand); set by the material. */
+float gSheen = 0.0, gPolish = 28.0;
+
 float lunarReflectance( vec3 N, vec3 L, vec3 V ) {
 	float mu0 = dot( N, L );
 	if ( mu0 <= 0.0 ) return 0.0;
@@ -37,6 +40,10 @@ float lunarReflectance( vec3 N, vec3 L, vec3 V ) {
 void RE_Direct_Lunar( const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {
 	float r = lunarReflectance( geometryNormal, directLight.direction, geometryViewDir );
 	reflectedLight.directDiffuse += directLight.color * r * BRDF_Lambert( material.diffuseColor );
+	if ( gSheen > 0.0 && r > 0.0 ) {
+		float nh = max( dot( geometryNormal, normalize( directLight.direction + geometryViewDir ) ), 0.0 );
+		reflectedLight.directDiffuse += directLight.color * gSheen * pow( nh, gPolish ) * max( dot( geometryNormal, directLight.direction ), 0.0 );
+	}
 }
 
 void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in LambertMaterial material, inout ReflectedLight reflectedLight ) {

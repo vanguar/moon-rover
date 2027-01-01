@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { shadowMix } from '../render/ShadowBaker';
 import type { QualitySettings } from '../config';
 import { makeLunar, NOISE_GLSL } from '../render/lunar';
+import { GROUND_TILE_GLSL } from '../render/groundTile';
 import { MARS_SOIL_GLSL } from '../render/marsSoil';
 import { chunkIndex } from './chunkIndex';
-import { PAVE_N } from './Pavement';
+import { PAVE_BURY, PAVE_MIN, PAVE_N, PAVE_RANGE, PAVE_SIZE } from './Pavement';
 import type { TerrainData } from './TerrainData';
 import type { BuildResult } from './terrainWorker';
 
@@ -58,9 +59,8 @@ export class TerrainRenderer {
     uOrange: { value: THREE.Vector4 };
     /** Marks of the Mars 2020 landing on the ground: centre x, z, radius, kind (0 = none). */
     uMarks: { value: THREE.Vector4[] };
-    /** Mars: photograph of the ground close up (mean 0.5) and whether it is there; see setGroundPhoto. */
-    uGroundPhoto: { value: THREE.Texture };
-    uGroundOn: { value: number };
+    /** Mars: relief of the loose ground close up (src/render/groundTile.ts). */
+    uGround: { value: THREE.Texture | null };
     /** Direction of flight of the crashed descent stage. */
     uMarkDir: { value: THREE.Vector2 };
     uFresh: { value: Float32Array };
@@ -83,6 +83,7 @@ export class TerrainRenderer {
     farAlbedo?: THREE.Texture,
     /** Compiles a material for the game's scene; resolves when its program is ready. */
     private compile: (m: THREE.Material) => Promise<void> = () => Promise.resolve(),
+    groundTile?: THREE.Texture,
   ) {
     this.q = quality;
     const meta = terrain.meta;
@@ -126,8 +127,7 @@ export class TerrainRenderer {
       uFresh: { value: new Float32Array(36).fill(-1e6) },
       uMarks: { value: Array.from({ length: 4 }, () => new THREE.Vector4(0, 0, 1, 0)) },
       uMarkDir: { value: new THREE.Vector2(1, 0) },
-      uGroundPhoto: { value: ortho },
-      uGroundOn: { value: 0 },
+      uGround: { value: groundTile ?? null },
     };
     const u = this.uniforms;
     // Mars: material map and fractured-pavement relief (the same data as the physics).
@@ -181,8 +181,7 @@ export class TerrainRenderer {
         uFresh: u.uFresh,
         uMarks: u.uMarks,
         uMarkDir: u.uMarkDir,
-        uGroundPhoto: u.uGroundPhoto,
-        uGroundOn: u.uGroundOn,
+        uGround: u.uGround,
         uMat: { value: matTex },
         uPave: { value: paveTex },
       });
@@ -215,33 +214,6 @@ uniform vec4 uHole;
 uniform vec4 uOrange;
 uniform vec4 uMarks[4];
 uniform vec2 uMarkDir;
-uniform float uGroundOn;
-#if MARS > 0 && GROUND > 0
-uniform sampler2D uGroundPhoto;
-// The photograph of the ground laid without a repeat: four overlapping pieces of it, each
-// turned and shifted at random, blended by smooth weights (contrast restored).
-vec3 groundPhoto(vec2 p) {
-  vec2 c = p / 0.56, i = floor(c), f = c - i;
-  vec2 gx = dFdx(p) / 1.5, gy = dFdy(p) / 1.5;
-  vec3 acc = vec3(0.0);
-  float ws = 0.0, w2 = 0.0;
-  for (int k = 0; k < 4; k++) {
-    vec2 o = vec2(float(k & 1), float(k >> 1));
-    uvec2 v = uvec2(ivec2(i + o) + 65536) * 1664525u + 1013904223u;
-    v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u; v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u;
-    vec2 h = vec2(v) * (1.0 / 4294967295.0);
-    float an = h.x * 6.2831853, cs = cos(an), sn = sin(an);
-    mat2 r = mat2(cs, sn, -sn, cs);
-    vec2 uv = 0.5 + r * (f - o) * 0.373 + (h.yx - 0.5) * 0.2;
-    vec2 b = mix(1.0 - f, f, o);
-    float w = b.x * b.y;
-    w = w * w * (3.0 - 2.0 * w);
-    acc += (textureGrad(uGroundPhoto, uv, r * gx, r * gy).rgb * 2.0 - 1.0) * w;
-    ws += w; w2 += w * w;
-  }
-  return max(1.0 + acc / sqrt(w2), 0.2);
-}
-#endif
 uniform sampler2D uBaked;
 uniform vec2 uMapSize;
 uniform vec2 uRover;
@@ -274,9 +246,9 @@ uniform float uDetSlopes;
 uniform vec3 uFresh[12];
 uniform sampler2D uMat;
 uniform sampler2D uPave;
-const float PAVE_SIZE = 64.0;
-const float PAVE_MIN = -0.03;
-const float PAVE_RANGE = 0.11;
+const float PAVE_SIZE = ${PAVE_SIZE.toFixed(1)};
+const float PAVE_MIN = ${PAVE_MIN.toFixed(4)};
+const float PAVE_RANGE = ${PAVE_RANGE.toFixed(4)};
 const vec2 PAVE_ROT = vec2(0.917060074385124, 0.398609327984423);
 // Set by the photo-tile block, used for the normal: 1 m DTM slopes and their weight.
 vec2 gDetSlope = vec2(0.0);
@@ -294,6 +266,9 @@ vec2 detSlopeAt(vec2 p, out float ok) {
 }
 ${NOISE_GLSL}
 ${MARS_SOIL_GLSL}
+#if MARS > 0
+${GROUND_TILE_GLSL}
+#endif
 // Weight of the photo tile (i, j): 0 if not in the atlas, fading in after it arrives.
 float detFade(vec2 ij) {
   vec2 sl = mod(ij, 3.0);
@@ -564,47 +539,7 @@ vec4 texBicubic(sampler2D t, vec2 uv) {
   return g0.y * (g0.x * textureGrad(t, vec2(h0.x, h0.y), gx, gy) + g1.x * textureGrad(t, vec2(h1.x, h0.y), gx, gy))
        + g1.y * (g0.x * textureGrad(t, vec2(h0.x, h1.y), gx, gy) + g1.x * textureGrad(t, vec2(h1.x, h1.y), gx, gy));
 }
-#endif
-// Pebbles and gravel (Mars): one rounded clast per cell with a random size,
-// elongation and orientation; returns (height, d/dx, d/dz, coverage).
-vec4 pebbleField(vec2 p, float cell, float seed, float density, out float ph) {
-  ph = 0.0;
-  vec2 c = floor(p / cell);
-  vec4 acc = vec4(0.0);
-  for (int j = -uOne; j <= uOne; j++) {
-    for (int i = -uOne; i <= uOne; i++) {
-      vec2 id = mod(c + vec2(float(i), float(j)), 4096.0);
-      if (lhash12(id + seed) > density) continue;
-      vec2 ctr = (c + vec2(float(i), float(j)) + vec2(lhash12(id + seed + 5.1), lhash12(id + seed + 9.7))) * cell;
-      float R = cell * (0.12 + 0.3 * pow(lhash12(id + seed + 2.3), 1.8));
-      float a = lhash12(id + seed + 7.7) * 6.2832;
-      vec2 d = p - ctr;
-      vec2 e = vec2(dot(d, vec2(cos(a), sin(a))), dot(d, vec2(-sin(a), cos(a)))) * vec2(1.0, 1.0 + 0.6 * lhash12(id + seed + 1.9));
-      // Irregular outline, no symmetry: five harmonics, each pebble its own amplitudes and
-      // phases (one fixed 3-lobe term made every pebble the same rounded triangle), plus a
-      // couple of straight-ish fracture facets cutting it on some of them.
-      float ang = atan(e.y, e.x);
-      float h1 = lhash12(id + seed + 3.3), h2 = lhash12(id + seed + 4.1), h3 = lhash12(id + seed + 6.7), h4 = lhash12(id + seed + 8.9);
-      float wob = 0.13 * h1 * sin(ang * 2.0 + h2 * 6.28) + 0.10 * h2 * sin(ang * 3.0 + h3 * 6.28)
-                + 0.07 * h3 * sin(ang * 5.0 + h4 * 6.28) + 0.05 * h4 * sin(ang * 7.0 + h1 * 6.28) + 0.03 * sin(ang * 11.0 + h2 * 9.0);
-      float r = length(e) * (1.0 + wob);
-      float facet = h4 > 0.45 ? dot(e, vec2(cos(h1 * 6.28), sin(h1 * 6.28))) / R : -9.0;
-      if (r >= R || facet > 0.55 + 0.3 * h3) continue;
-      float q = r / R;
-      float k = sqrt(max(1.0 - q * q, 1e-3));
-      // Lumpy top (not a smooth dome): flattened and tilted a little, each its own way.
-      float h = 0.55 * R * k * (0.7 + 0.3 * h2) * (1.0 + 0.25 * dot(e / R, vec2(h3 - 0.5, h1 - 0.5)));
-      if (h > acc.x) {
-        float dh = -0.55 * q / k;
-        acc.x = h;
-        acc.yz = (r > 1e-5 ? d / r : vec2(0.0)) * dh;
-        acc.w = smoothstep(1.0, 0.86, q);
-        ph = lhash12(id + seed + 12.3);
-      }
-    }
-  }
-  return acc;
-}`,
+#endif`,
         )
         .replace(
           '#include <map_fragment>',
@@ -814,33 +749,42 @@ alb = clamp(0.135 + (alb - 0.135) * 0.8, 0.015, 1.0);
 float aLocal = textureLod(uOrtho, mapUv, 5.0).r * 0.9;
 // Dust vs. sand from patches of ~25 m against ~100 m (not from the ripple shading).
 float dustF = smoothstep(0.9, 1.1, textureLod(uOrtho, mapUv, 4.0).r / max(textureLod(uOrtho, mapUv, 6.0).r, 0.01));
-float paveShade = 1.0;
 #if PAVE > 0
-// Material from the map shared with the physics: rocky pavement crops out of the sand
-// as fractured plates a few centimetres proud, with sand in the cracks.
-float matW = texture2D(uMat, mapUv).r;
-dustF = mix(dustF * 0.5, 1.0, matW);
+// Stones of the local bed, worn low and half drowned in sand (the same relief as the
+// physics): pale with dust, grey where the wind keeps them bare.
+float matW = texture2D(uMat, mapUv).r, stone = 0.0, stoneH = 0.0, seam = 0.0;
+dustF *= 0.5 + 0.5 * matW;
 {
   vec2 pq = vec2(dot(vWorldP.xz, vec2(PAVE_ROT.x, -PAVE_ROT.y)), dot(vWorldP.xz, PAVE_ROT.yx)) / PAVE_SIZE;
-  float e = 0.75 / 1024.0;
-  float h0 = texture2D(uPave, pq).r;
-  float hu = texture2D(uPave, pq + vec2(e, 0.0)).r, hv = texture2D(uPave, pq + vec2(0.0, e)).r;
-  // Slopes in the pattern frame (m per m), rotated back to world x/z.
-  vec2 gq = vec2(hu - h0, hv - h0) * PAVE_RANGE / (e * PAVE_SIZE);
-  vec2 gw = vec2(gq.x * PAVE_ROT.x + gq.y * PAVE_ROT.y, -gq.x * PAVE_ROT.y + gq.y * PAVE_ROT.x);
-  float wP = clamp(1.6 - fp * 6.0, 0.0, 1.0) * matW;
-  grad += gw * wP;
-  // Plates lighter, dusty grey-tan; cracks and sand pockets darker.
-  float hm = PAVE_MIN + h0 * PAVE_RANGE;
-  // (Sand drifts over their lower parts: what shows is patches a metre or so across, ragged.)
-  float wS = matW * clamp(1.4 - fp * 3.0, 0.0, 1.0);
-  if (wS > 0.0) {
-    float drift = 0.024 + 0.03 * lnoised(vWorldP.xz * 0.37 + 3.0).x;
+  float bury = ${PAVE_BURY.toFixed(4)} * (1.0 - matW);
+  // How much of the ground they take, for the distance where single stones are lost.
+  float share = 0.05 + 0.2 * matW, wP = clamp(1.5 - fp * 5.0, 0.0, 1.0);
+  if (wP > 0.0) {
+    float e = 1.0 / float(textureSize(uPave, 0).x);
+    float hp = PAVE_MIN + texBicubic(uPave, pq).r * PAVE_RANGE;
+    vec2 gq = vec2(texture2D(uPave, pq + vec2(e, 0.0)).r - texture2D(uPave, pq - vec2(e, 0.0)).r, texture2D(uPave, pq + vec2(0.0, e)).r - texture2D(uPave, pq - vec2(0.0, e)).r) * PAVE_RANGE / (2.0 * e * PAVE_SIZE);
+    vec2 gw = vec2(gq.x * PAVE_ROT.x + gq.y * PAVE_ROT.y, -gq.x * PAVE_ROT.y + gq.y * PAVE_ROT.x);
+    // (The line where sand meets stone is ragged down to a finger's breadth.)
+    float rag = (lnoised(vWorldP.xz * 5.3 + 3.0).x - 0.5) * 0.006;
 #if GROUND > 0
-    drift += 0.012 * (lnoised(vWorldP.xz * 1.9 + 8.0).x - 0.5) + 0.007 * (lnoised(vWorldP.xz * 7.7).x - 0.5);
+    rag += (lnoised(mat2(0.8, 0.6, -0.6, 0.8) * vWorldP.xz * 17.0).x - 0.5) * 0.004 + (lnoised(vWorldP.xz * 51.0 + 9.0).x - 0.5) * 0.003;
 #endif
-    paveShade = mix(1.0, mix(0.78, 1.16, smoothstep(drift - 0.006, drift + 0.009, hm)), wS);
+    stoneH = hp - bury;
+    stone = smoothstep(0.002, 0.009 + fp * 0.03, stoneH + rag) * wP;
+    grad += gw * stone * 1.4;
+#if GROUND > 0
+    // Its shadow on the sand, and a darker seam where the sand closes round it.
+    float sh = 0.0;
+    vec2 toS = vec2(dot(uSunShadow.xy, vec2(PAVE_ROT.x, -PAVE_ROT.y)), dot(uSunShadow.xy, PAVE_ROT.yx)) / PAVE_SIZE;
+    for (int k = 1; k <= 3; k++) {
+      float d = float(k) * 0.03 * clamp(uSunShadow.z, 0.5, 4.0);
+      sh = max(sh, PAVE_MIN + texture2D(uPave, pq + toS * d).r * PAVE_RANGE - bury - max(stoneH, 0.0) - d / max(uSunShadow.z, 0.2));
+    }
+    microLit = min(microLit, 1.0 - smoothstep(0.0, 0.012, sh) * wP);
+    seam = (1.0 - stone) * smoothstep(-0.007, 0.002, stoneH + rag) * wP;
+#endif
   }
+  stone = max(stone, share * 0.8 * (1.0 - wP));
 }
 #endif
 vec3 darkSoil = MARS_SAND, brightDust = MARS_DUST;
@@ -851,7 +795,7 @@ float albM = mix(aLocal, alb, 0.75);
 float veil = uStorm.y * (0.55 + 0.45 * lnoised(vWorldP.xz * 0.07 + 5.0).x);
 dustF = mix(dustF, 1.0, veil * 0.8);
 albM = mix(albM, max(albM, aLocal * 1.12), veil);
-diffuseColor.rgb = albM * mix(darkSoil, brightDust, dustF) * 1.7 * paveShade;
+diffuseColor.rgb = albM * mix(darkSoil, brightDust, dustF) * 1.7;
 diffuseColor.rgb *= mix(vec3(1.0), marsSoil(vWorldP.xz, fp), 1.0 - 0.7 * veil);
 // Funnel of a skylight (Pavonis): loose dust at its angle of repose. Rills run down to the
 // throat, and dust avalanches leave dark streaks that start at a point and spread downhill,
@@ -912,16 +856,41 @@ if (uStorm.x > 0.02) {
   grad *= 1.0 - 0.6 * uStorm.x;
 }
 #if PAVE > 0
-// Exposed rock: pale ochre plates, coarse-grained and pitted, the dust worn off in spots
-// down to grey rock ("paver stones", PIA24746, PIA24836).
-float rockW = matW * smoothstep(0.98, 1.12, paveShade) * clamp(1.4 - fp * 3.0, 0.0, 1.0);
-if (rockW > 0.0 && GROUND > 0) {
-  float bare = smoothstep(0.52, 0.78, lnoised(vWorldP.xz * 2.3 + 19.0).x * 0.6 + lnoised(vWorldP.xz * 9.1 + 4.0).x * 0.4);
-  float pit = lnoised(mat2(0.6, 0.8, -0.8, 0.6) * vWorldP.xz * 34.0).x - 0.5;
-  diffuseColor.rgb *= 1.0 + pit * 0.45 * rockW * clamp(1.5 - fp * 16.0, 0.0, 1.0);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.33))) * vec3(1.02, 0.79, 0.64), rockW * bare * 0.6);
+diffuseColor.rgb *= 1.0 - 0.25 * seam;
+if (stone > 0.0) {
+  // Pale tan under the dust; blue-grey on the crown of some, where it is blown clean.
+  vec3 pale = diffuseColor.rgb * vec3(1.26, 1.3, 1.3);
+  float n1 = lnoised(vWorldP.xz * 1.1 + 19.0).x, n2 = lnoised(vWorldP.xz * 7.3 + 4.0).x;
+  float bare = smoothstep(0.5, 0.85, n1 * 0.6 + n2 * 0.4) * smoothstep(0.012, 0.04, stoneH) * clamp(1.5 - fp * 5.0, 0.0, 1.0);
+  vec3 grey = vec3(dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2))) * vec3(1.02, 1.04, 1.0);
+  vec3 rk = mix(pale, grey, bare * 0.6);
+#if GROUND > 0
+  vec3 pt = lnoised(mat2(0.6, 0.8, -0.8, 0.6) * vWorldP.xz * 29.0), pt2 = lnoised(vWorldP.xz * 83.0 + 5.0);
+  float wp = clamp(1.5 - fp * 20.0, 0.0, 1.0);
+  rk *= 1.0 + ((pt.x - 0.5) * 0.3 + (pt2.x - 0.5) * 0.2) * wp;
+  grad += (mat2(0.6, -0.8, 0.8, 0.6) * pt.yz * 29.0 * 0.009 + pt2.yz * 83.0 * 0.0026) * stone * wp;
+#endif
+  diffuseColor.rgb = mix(diffuseColor.rgb, rk, stone);
 }
 #endif
+// Beds of the delta in its steep faces (Kodiak and the scarps, PIA24802, PIA24813): hard ones
+// stand out as dark ledges, soft ones lie back pale under dust, all dipping a little.
+{
+  vec3 nF = normalize(vNormalW);
+  float steep = smoothstep(0.9, 0.78, nF.y + (lnoised(vWorldP.xz * 0.09 + 3.0).x - 0.5) * 0.12) * clamp(1.5 - fp * 0.9, 0.0, 1.0);
+  if (steep > 0.0) {
+    vec2 dn = nF.xz / max(length(nF.xz), 1e-3);
+    float along = dot(vWorldP.xz, vec2(-dn.y, dn.x));
+    float yb = vWorldP.y + dot(vWorldP.xz, vec2(0.05, -0.03)) + (lnoised(vWorldP.xz * 0.06).x - 0.5) * 2.2 + (lnoised(vWorldP.xz * 0.5 + 7.0).x - 0.5) * 0.35;
+    vec3 b1 = lnoised(vec2(yb * 0.62, along * 0.012 + 3.0)), b2 = lnoised(vec2(yb * 2.3 + 11.0, along * 0.05));
+    float hard = smoothstep(0.42, 0.62, b1.x * 0.65 + b2.x * 0.35);
+    // (Chutes of fallen sand run down across them.)
+    float chute = smoothstep(0.52, 0.72, lnoised(vec2(along * 0.11 + 9.0, vWorldP.y * 0.03)).x);
+    hard *= 1.0 - 0.8 * chute;
+    diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.12, 1.1, 1.06), vec3(0.62, 0.64, 0.68), hard) * (0.85 + 0.3 * lnoised(vec2(along * 1.1, yb * 3.0)).x), steep);
+    grad -= dn * ((hard - 0.5) * 0.9 + (b2.x - 0.5) * 0.7) * steep;
+  }
+}
 // The landing of Mars 2020 (HiRISE PIA24333, Ingenuity PIA25217-19): dust blown and
 // thrown about in ragged rays - bright round the backshell, a dark wedge where the descent
 // stage crashed, swept gravel in two lobes where the engines set the rover down.
@@ -943,7 +912,19 @@ for (int k = 0; k < 4; k++) {
     diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.5, 0.53), clamp(max(lobes * reach * (0.55 + 0.45 * spot), pit), 0.0, 1.0));
   } else {
     float two = exp(-pow((length(md - vec2(0.28, 0.12)) - 0.02) * 4.0, 2.0)) + exp(-pow((length(md + vec2(0.28, 0.12)) - 0.02) * 4.0, 2.0));
-    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.75, 0.78), clamp(two * (0.6 + 0.5 * spot) + 0.45 * reach * smoothstep(0.35, 0.7, ray), 0.0, 1.0));
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.75, 0.78), clamp(two * (0.6 + 0.5 * spot), 0.0, 1.0));
+    // Under each pair of engines the jets combed the sand outwards: fine bent furrows, crests of
+    // bright dust between, lost in the calm strip where the two flows met (PIA24546, under the rover).
+    vec2 cA = vec2(0.28, 0.12), cd = dot(md, cA) > 0.0 ? md - cA : md + cA;
+    float cl = length(cd);
+    vec2 cu = cd / max(cl, 1e-3);
+    float bend = (lnoised(vWorldP.xz * 0.35 + 5.0).x - 0.5) * 0.3 + (lnoised(vWorldP.xz * 1.9).x - 0.5) * 0.035;
+    cu = vec2(cu.x - cu.y * bend, cu.y + cu.x * bend);
+    vec3 c1 = lnoised(cu * 19.0 + cl * 1.9), c2 = lnoised(cu * 52.0 + cl * 4.3 + 9.0);
+    float comb = smoothstep(0.07, 0.2, cl) * (1.0 - smoothstep(0.25 + 0.4 * ray, 0.6 + 0.4 * ray, cl)) * smoothstep(0.02, 0.16, abs(dot(md, cA)) / 0.305 + 0.1 * (spot - 0.5)) * clamp(1.5 - fp * 6.0, 0.0, 1.0);
+    vec2 cn = vec2(-cu.y, cu.x);
+    diffuseColor.rgb *= 1.0 + comb * ((c1.x - 0.45) * 0.5 + (c2.x - 0.5) * 0.35) * vec3(1.0, 0.95, 0.9);
+    grad += cn * (dot(c1.yz, cn) * 0.16 + dot(c2.yz, cn) * 0.11) * comb;
   }
 }
 // Wind ripples (~12 cm wavelength) across the sand, faded with distance; they lie on the dark sand.
@@ -977,75 +958,29 @@ if (wr > 0.0 && GROUND > 0) {
   diffuseColor.rgb *= 1.0 + 0.03 * wr * amp * crest;
   crestW = smoothstep(0.35, 0.95, crest) * wr * amp;
 }
-// Coarse-grained regolith of the Jezero floor (Vaughan et al. 2023, JGR Planets): rounded
-// grey olivine-rich grains of 1-2 mm, rolled along by the impacts of saltating sand.
-// They armour the ripple crests, gather in patches on the sand and at the foot of the
-// bedrock plates; the fine regolith between is red-brown sand. Up close a grainy
-// grey stipple, farther a grey cast over the red-brown.
-{
-  float patchG = lnoised(vWorldP.xz * 0.09 + 31.0).x * 0.7 + lnoised(vWorldP.xz * 0.37 + 5.0).x * 0.3;
-  float armour = sandy * smoothstep(0.42, 0.78, patchG) + crestW * 0.8;
+// Stones, chips, crumbs and grains as real relief (src/render/groundTile.ts). They gather in
+// lags with clean sand between, and lie thin on the bare stones.
+float wT = clamp(1.5 - fp * 9.0, 0.0, 1.0);
+if (wT > 0.0) {
+  float lag = lnoised(vWorldP.xz * 0.13 + 27.0).x * 0.55 + lnoised(vWorldP.xz * 0.47 + 5.0).x * 0.45;
+  lag = smoothstep(0.22, 0.72, lag) * (1.0 - 0.6 * veil) * (1.0 - 0.9 * crestW);
 #if PAVE > 0
-  // Banked against the plates: where the sand meets the pavement.
-  armour = max(armour, matW * (1.0 - matW) * 3.2 * sandy);
+  lag = mix(lag, 0.0, smoothstep(0.3, 0.9, stone));
 #endif
-  armour = clamp(armour, 0.0, 1.0);
-  vec3 greyG = vec3(dot(diffuseColor.rgb, vec3(0.35, 0.45, 0.2))) * vec3(0.98, 0.93, 0.88) * 0.92;
-  // 1-2 mm grains: a stipple only where a pixel is under ~1.5 mm (camera close to them).
-  float wg = clamp(1.5 - fp * 700.0, 0.0, 1.0);
-  float stip = wg > 0.0 ? smoothstep(0.55, 0.75, lnoised(mat2(0.6, 0.8, -0.8, 0.6) * vWorldP.xz * 600.0).x) : 0.0;
-  diffuseColor.rgb = mix(diffuseColor.rgb, greyG * (1.0 + 0.25 * stip * wg), armour * 0.42);
+  float tl = groundTile(vWorldP.xz, lag, fp, uSunShadow.xy, max(uSunShadow.z, 0.2));
+  float thin = wT;
+#if PAVE > 0
+  thin *= 1.0 - 0.75 * stone;
+#endif
+  microLit = min(microLit, mix(1.0, tl, thin));
+  grad += gTile.xy * thin;
+  float rel = gTile.w * 2.0;
+  // Dark ones are cool grey basalt, pale ones dusty tan.
+  vec3 hue = rel < 1.0 ? mix(vec3(0.80, 1.02, 1.28), vec3(1.0), smoothstep(0.55, 0.95, rel)) : mix(vec3(1.0), vec3(1.0, 1.06, 1.12), smoothstep(1.1, 1.5, rel));
+  // Hollows between the stones see less of the sky.
+  float ao = 0.84 + 0.16 * smoothstep(0.002, 0.009, gTile.z);
+  diffuseColor.rgb *= mix(vec3(1.0), rel * hue * ao, thin);
 }
-// Pebbles and gravel lying on the surface (Jezero floor): two size classes, more on the
-// pavement than in the sand; dark basalt with a thin dust coat on top.
-float wp1 = clamp(1.6 - fp * 40.0, 0.0, 1.0);
-float wp2 = clamp(1.6 - fp * 90.0, 0.0, 1.0);
-float pebbleMask = 0.0, pebH = 0.0, phS;
-// Each pebble casts a small shadow on the sand, away from the Sun (its height × cot(el)).
-vec2 s2p = uSunShadow.xy;
-float cotP = min(uSunShadow.z, 6.0);
-if (wp1 > 0.0) {
-  // (Gathered in drifts with clean sand between, as the wind leaves them.)
-#if GROUND > 0
-  float lag = smoothstep(0.3, 0.7, lnoised(vWorldP.xz * 0.45 + 27.0).x);
-#else
-  float lag = 0.5;
-#endif
-  float d1 = mix(0.2, 0.12, sandy) * (0.25 + 1.5 * lag);
-  vec4 pb = pebbleField(vWorldP.xz, 0.085, 61.0, d1, pebH);
-  grad += pb.yz * wp1 * 1.5;
-  pebbleMask = max(pebbleMask, pb.w * wp1);
-#if GROUND > 0
-  vec4 ps = pebbleField(vWorldP.xz + s2p * 0.011 * cotP, 0.085, 61.0, d1, phS);
-  microLit = min(microLit, 1.0 - 0.6 * ps.w * (1.0 - pb.w) * wp1);
-#endif
-}
-if (wp2 > 0.0 && GROUND > 0) {
-  float d2 = mix(0.4, 0.18, sandy), ph2;
-  vec4 pg = pebbleField(vWorldP.xz, 0.036, 83.0, d2, ph2);
-  grad += pg.yz * wp2 * 1.2;
-  if (pg.w * wp2 * 0.85 > pebbleMask) { pebbleMask = pg.w * wp2 * 0.85; pebH = ph2; }
-  vec4 ps = pebbleField(vWorldP.xz + s2p * 0.005 * cotP, 0.036, 83.0, d2, phS);
-  microLit = min(microLit, 1.0 - 0.5 * ps.w * (1.0 - pg.w) * wp2);
-}
-#if GROUND > 0
-// Close up: the grains, chips and crust of the real ground (tools/prepare_groundtex.py).
-float wgp = uGroundOn * clamp(1.5 - fp * 45.0, 0.0, 1.0);
-if (wgp > 0.0) diffuseColor.rgb *= mix(vec3(1.0), groundPhoto(vWorldP.xz), wgp * 0.4);
-#endif
-// Fine granule speckle below the pebbles.
-float wsp = clamp(1.5 - fp * 25.0, 0.0, 1.0);
-// Granule speckle: smooth noise (cell hashes drew visible squares from a low camera).
-if (wsp > 0.0) diffuseColor.rgb *= 1.0 + (lnoised(mat2(0.8, 0.6, -0.6, 0.8) * vWorldP.xz * 55.0).x - 0.5) * 0.22 * wsp;
-// Clasts: dark grey basalt, partly dust-coated (varies clast to clast).
-// Each its own: dark basalt of varying tone, a fifth light-toned (altered, sulfate-
-// bearing), mottled inside, and a dust coat from thin to thick.
-vec3 basalt = vec3(0.19, 0.15, 0.125) * (0.65 + 0.7 * fract(pebH * 7.31)) * (0.75 + 0.5 * lnoised(vWorldP.xz * 45.0 + pebH * 61.0).x);
-// Light-toned ones: a little paler than the sand, not brighter (they read as glowing dots).
-vec3 lightRock = diffuseColor.rgb * vec3(0.98, 0.95, 0.9) * (0.85 + 0.2 * lnoised(vWorldP.xz * 30.0 + pebH * 17.0).x);
-vec3 rockC = mix(basalt, lightRock, step(0.9, pebH));
-float coat = 0.08 + 0.4 * fract(pebH * 13.7);
-diffuseColor.rgb = mix(diffuseColor.rgb, mix(rockC, diffuseColor.rgb, coat), pebbleMask * 0.95);
 #else
 // Lunar regolith: a nearly neutral, faintly warm grey (reflectance rises slowly toward the red).
 // Calibrated on Apollo 15 Hasselblad frames (docs/REALISM.md): ground/massif brightness ratio ≈ 1 : 1.6.
@@ -1269,16 +1204,6 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
     tex.generateMipmaps = true;
     tex.needsUpdate = true;
     return tex;
-  }
-
-  /** The ground photograph (Mars), loaded after the title screen is up. */
-  setGroundPhoto(tex: THREE.Texture): void {
-    tex.colorSpace = THREE.NoColorSpace;
-    tex.anisotropy = 8;
-    tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
-    tex.needsUpdate = true;
-    this.uniforms.uGroundPhoto.value = tex;
-    this.uniforms.uGroundOn.value = 1;
   }
 
   /** Where the hardware of Mars 2020 came down, for the marks on the ground. */

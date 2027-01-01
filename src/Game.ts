@@ -1,4 +1,3 @@
-import { installStableShadows } from './render/shadowFilter';
 import { sunMask } from './render/sunMask';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -17,6 +16,7 @@ import { Input } from './input/Input';
 import type { Physics } from './physics/Physics';
 import { APOLLO15_EVA1, lunarSky } from './astro/ephemeris';
 import { setSurfacePhotometry } from './render/lunar';
+import { bakeGroundTile } from './render/groundTile';
 import { ShadowBaker } from './render/ShadowBaker';
 import { Rover } from './rover/Rover';
 import { buildLunarModule, loadNasaModel } from './rover/models/nasa';
@@ -89,6 +89,13 @@ const O2_OPS = 1800;
 
 /** Sun irradiance in scene units; everything else is relative to it. */
 const SUN_INTENSITY = 9;
+/** Mars: the map of shadows covers less ground, more finely - every cobble by the rover has its own. */
+function nearShadows(q: QualitySettings): QualitySettings {
+  if (world().atmosphere) q.shadowRange *= 0.6;
+  return q;
+}
+/** Mars: how far up the sunbeam the shadow camera stands, m. Near: a stone 5 cm high must cast its shadow. */
+const SUN_BACK_MARS = 150;
 /** Local solar time a drive on Mars starts at, h. */
 const MARS_START_LTST = 10;
 /** Initial heading: west (toward Hadley Rille / the Jezero delta). */
@@ -255,16 +262,15 @@ export class Game {
     const epoch = Date.parse(terrain.meta.epoch ?? '');
     this.simTime = Number.isFinite(epoch) ? epoch : APOLLO15_EVA1;
     setSurfacePhotometry(W.id, W.radius);
-    this.q = quality;
+    this.q = nearShadows(quality);
     this.autoQuality = auto;
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: world().atmosphere });
     this.renderer.setPixelRatio(quality.pixelRatio);
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
-    installStableShadows(world().atmosphere);
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
 
@@ -316,7 +322,9 @@ export class Game {
     }
 
     this.shadowMask = this.readMask(baked);
-    this.terrainR = new TerrainRenderer(terrain, ortho, baked, quality, extras.farShadow, extras.farAlbedo, (m) => this.compileFor(m));
+    // (Made here, not downloaded. Full size where a pixel can show millimetres.)
+    const tile = mars ? bakeGroundTile(this.renderer, quality.ground > 1 ? 1536 : quality.ground > 0 ? 1024 : 512) : undefined;
+    this.terrainR = new TerrainRenderer(terrain, ortho, baked, quality, extras.farShadow, extras.farAlbedo, (m) => this.compileFor(m), tile?.texture);
     this.scene.add(this.terrainR.group);
     if (terrain.meta.detail && quality.level !== 'low' && quality.level !== 'min') {
       this.detail = new DetailTiles(this.renderer, terrain, `${import.meta.env.BASE_URL}${site().dataDir}`);
@@ -879,7 +887,7 @@ export class Game {
     // Bloom (with MSAA in an HDR target) is the costliest pass: only on Ultra.
     if (this.q.level !== 'ultra') return;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4, stencilBuffer: world().atmosphere });
     const c = new EffectComposer(this.renderer, rt);
     c.addPass(new RenderPass(this.scene, this.camera));
     // Lens bloom: only the sun disc and specular glints exceed the threshold.
@@ -909,13 +917,13 @@ export class Game {
     // it came to ~0.8 m along the sunbeam - the shadow left the feet by that much
     // ("peter-panning"); now ~5 cm.
     s.camera.near = 1;
-    s.camera.far = 1600;
+    s.camera.far = this.marsSky ? 2 * SUN_BACK_MARS : 1600;
     // Sun's angular diameter 0.53° gives a penumbra of ~1 cm per metre of
     // occluder distance: keep PCF filtering tight for hard lunar shadows.
     // Hard but anti-aliased: the solar disc's penumbra is ~1 cm per metre to the occluder.
-    // On Mars the dust round the Sun lights into the shadow's edge: ~10 cm, never a sharp line.
-    s.radius = this.marsSky ? Math.min(4, Math.max(1.5, 0.055 / ((2 * r) / this.q.shadowMapSize))) : 1.5;
-    s.bias = -0.00003;
+    // (Mars too: a third narrower still. Ingenuity's shadow is as sharp as a cut, and every stone has one.)
+    s.radius = 1.5;
+    s.bias = this.marsSky ? -0.00005 : -0.00003;
     s.normalBias = 0.015;
     s.camera.updateProjectionMatrix();
     if (s.map) {
@@ -1205,7 +1213,7 @@ export class Game {
   /** live: changed by the automatic quality in the middle of play. */
   setQuality(level: QualityLevel, auto: boolean, live = false): void {
     this.autoQuality = auto;
-    this.q = makeQuality(level);
+    this.q = nearShadows(makeQuality(level));
     this.pace.levelChanged();
     this.applyPixelRatio();
     this.configureShadow();
@@ -2057,7 +2065,14 @@ export class Game {
     const skyL = c1.multiplyScalar(0.5).add(c2.multiplyScalar(0.25)).add(c3.multiplyScalar(0.25)).multiplyScalar(bright);
     const sinEl = Math.max(0.05, this.sunDir.y);
     const eTot = this.sun.intensity * sinEl + Math.PI * (skyL.r + skyL.g + skyL.b) / 3;
-    this.hemi.color.copy(skyL).multiplyScalar(Math.PI);
+    // The rovers' frames show shadows at 10-20 % of the sunlit ground (measured round Ingenuity,
+    // PIA24547): the camera's curve deepens them. The sky's fill is cut by that much and the Sun
+    // takes its share, so the ground stays as bright; in a storm the light is all sky.
+    const fill = THREE.MathUtils.lerp(0.22, 1, THREE.MathUtils.smoothstep(w.tau, 0.8, 3));
+    const low = THREE.MathUtils.smoothstep(this.sunDir.y, 0.02, 0.3);
+    const keep = THREE.MathUtils.lerp(1, fill, low);
+    this.sun.intensity *= 1 + (1 - keep) * 0.5;
+    this.hemi.color.copy(skyL).multiplyScalar(Math.PI * keep);
     // The cave sees the Sun and the sky only through its opening (its own shader).
     this.cave?.setLight(this.sunDir, this.sun.color.clone().multiplyScalar(this.sun.intensity), skyL);
     this.cave?.updateVisibility(this.camera.position);
@@ -2073,7 +2088,7 @@ export class Game {
       this.hemi.intensity *= l.sky;
     }
     // Ruts: sky light vs. the direct Sun decides how dark the shaded rut wall is.
-    this.tracks.setAmbient(Math.max(0.05, (Math.PI * (skyL.r + skyL.g + skyL.b)) / 3 / Math.max(this.sun.intensity, 0.05)));
+    this.tracks.setAmbient(Math.max(0.05, (Math.PI * keep * (skyL.r + skyL.g + skyL.b)) / 3 / Math.max(this.sun.intensity, 0.05)));
     // Aerial perspective: fog colour = sky near the horizon in the view direction.
     const fwd = this.camera.getWorldDirection(new THREE.Vector3());
     fwd.y = 0.04;
@@ -2187,7 +2202,7 @@ export class Game {
     c.y = Math.round(c.y / this.sunTexel) * this.sunTexel;
     c.applyMatrix4(lightRot);
     this.sun.target.position.copy(c);
-    this.sun.position.copy(c).addScaledVector(dir, 800);
+    this.sun.position.copy(c).addScaledVector(dir, this.marsSky ? SUN_BACK_MARS : 800);
     this.sun.target.updateMatrixWorld();
   }
 
@@ -2569,14 +2584,9 @@ export class Game {
     this.terrainR.setOrthoHi(tex);
   }
 
-  /** Close-up photograph of the Martian ground, loaded after the title screen is up. */
   /** Photo of the horizon (Jezero): laid onto the far relief. */
   setPanorama(tex: THREE.Texture): void {
     this.far?.setPanorama(tex);
-  }
-
-  setGroundPhoto(tex: THREE.Texture): void {
-    this.terrainR.setGroundPhoto(tex);
   }
 
   /** Photographic Milky Way (Moon), loaded after the title screen is up; until then a procedural one. */

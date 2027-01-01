@@ -145,6 +145,9 @@ export class Missions {
         { key: 'r_backshell', target: site('backshell'), done: (c) => c.found.has('backshell') },
         { key: 'r_chute', target: site('chute'), done: (c) => c.found.has('chute') },
         { key: 'r_crane', target: site('crane'), done: (c) => c.found.has('crane') },
+        // Fourth campaign: the rocks of the first frames, back by the landing place.
+        { key: 'r_seal', target: site('seal'), done: (c) => c.found.has('seal') },
+        { key: 'r_pitted', target: site('pitted'), done: (c) => c.found.has('pitted') },
       ];
     } else {
       this.steps = [

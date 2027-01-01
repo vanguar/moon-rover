@@ -48,6 +48,9 @@ const PHOTOS_MARS: Record<string, { file: string; frame: string; radius: number 
   rochette: { file: 'mars/rochette.jpg', frame: 'PIA24840', radius: 60 },
   kodiak: { file: 'mars/kodiak.jpg', frame: 'PIA24802', radius: 900 },
   scarp: { file: 'mars/scarp.jpg', frame: 'PIA24813', radius: 250 },
+  // The rocks of the first panoramas.
+  seal: { file: 'mars/seal.jpg', frame: 'Mastcam-Z, NASA/JPL-Caltech/ASU/MSSS', radius: 30 },
+  pitted: { file: 'mars/pitted.jpg', frame: 'Mastcam-Z, NASA/JPL-Caltech/ASU', radius: 9 },
   // What the landing left behind, photographed by Perseverance, Ingenuity and HiRISE.
   tubes: { file: 'mars/tubes.jpg', frame: 'PIA25340', radius: 40 },
   backshell: { file: 'mars/backshell.jpg', frame: 'PIA25217', radius: 60 },
