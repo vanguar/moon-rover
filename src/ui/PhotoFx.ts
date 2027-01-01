@@ -1,4 +1,4 @@
-import type { PhotoPart } from '../rover/specs';
+import type { PhotoPart, Ring } from '../rover/specs';
 
 export type PhotoTheme = 'moon' | 'mars';
 
@@ -181,6 +181,56 @@ export class PhotoFx {
     });
   }
 
+  /** How far the wheels have turned. */
+  private turn = 0;
+  private last = 0;
+
+  /** Spokes and lugs of a wire wheel, turning in the wheel's own plane; the hub stands before them. */
+  private wheel(g: CanvasRenderingContext2D, p: Prepared, w: Extract<PhotoPart, { kind: 'wheel' }>, develop: number): void {
+    const W = this.canvas.width, H = this.canvas.height, T = THEMES[this.theme];
+    const rgb = (c: number[], a: number) => `rgba(${c.join(',')},${a})`;
+    // A point of a ring: any pair of conjugate half axes carries the circle's equal steps over.
+    const at = ([cx, cy, hw, hh, s]: Ring, k: number, a: number): [number, number] => {
+      const m = (-s * hh) / hw;
+      return [cx + k * hw * Math.cos(a), cy + k * (m * Math.cos(a) + Math.sqrt(hh * hh - m * m) * Math.sin(a))];
+    };
+    const mid = (f: number): Ring => w.rim.map((v, i) => v + (w.far[i] - v) * f) as Ring;
+    const lines = (n: number, from: (k: number) => [number, number], to: (k: number) => [number, number], width: number, style: string) => {
+      g.beginPath();
+      for (let k = 0; k < n; k++) {
+        g.moveTo(...from(k));
+        g.lineTo(...to(k));
+      }
+      g.lineWidth = width;
+      g.strokeStyle = style;
+      g.stroke();
+    };
+    const TAU = Math.PI * 2, a0 = -this.turn * w.speed, size = w.rim[3] / 96;
+    g.save();
+    g.scale(W / 960, H / 600);
+    g.lineCap = 'round';
+    // Lugs: perforated titanium strips across the mesh, from ring to ring, dark with a lit edge.
+    const lug = (off: number, k1: number) => (k: number) => at(w.rim, k1, a0 + (k / 18) * TAU + off);
+    const lugFar = (off: number, k1: number) => (k: number) => at(w.far, k1, a0 + (k / 18) * TAU + off);
+    lines(18, lug(0, 1.0), lugFar(0, 1.0), 4.2 * size, rgb(T.dark, 0.5 * develop));
+    lines(18, lug(0.035, 1.02), lugFar(0.035, 1.02), 1.1 * size, rgb(T.light, 0.3 * develop));
+    // Spokes: laced in crossing pairs from two flanges of the hub to the outer and the far ring.
+    const lace = (k: number) => a0 + (Math.floor(k / 2) / 8) * TAU, cross = (k: number) => (k % 2 ? 1 : -1);
+    const near = mid(0.12), deep = mid(0.5), ink = w.dark ? T.dark : T.light;
+    if (!w.dark) lines(16, (k) => at(deep, 0.2, lace(k) + 0.2), (k) => at(w.far, 0.97, lace(k) + 0.2 + cross(k) * 0.32), 0.9, rgb(ink, 0.22 * develop));
+    lines(16, (k) => at(near, 0.2, lace(k) - cross(k) * 0.9), (k) => at(w.rim, 0.975, lace(k) + cross(k) * 0.16), Math.max(0.9, 1.5 * size), rgb(ink, 0.8 * develop));
+    // The hub over them, from the photo.
+    g.beginPath();
+    for (const poly of w.hub) {
+      poly.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath();
+    }
+    g.clip();
+    g.globalAlpha = develop;
+    g.drawImage(p.tone, 0, 0, 960, 600);
+    g.restore();
+  }
+
   /** Restart the draw-in sequence. */
   replay(): void {
     this.t0 = performance.now();
@@ -221,36 +271,26 @@ export class PhotoFx {
     g.drawImage(p.tone, 0, 0, W, H);
     g.globalAlpha = 1;
     const time = now / 1000;
+    this.turn += Math.min(0.1, Math.max(0, time - this.last)) * (0.4 + 0.6 * sp);
+    this.last = time;
     // Animated parts (drawn from the toned image + its contours, transformed in place).
     for (const part of this.parts) {
       if (part.kind === 'glint') continue;
       g.save();
       base(g);
-      const pts = part.kind === 'sway' ? part.poly : null;
+      if (part.kind === 'wheel') {
+        this.wheel(g, p, part, develop);
+        g.restore();
+        continue;
+      }
       g.beginPath();
-      if (part.kind === 'spin') {
-        g.ellipse(part.cx * W, part.cy * H, part.rx * W, part.ry * H, part.tilt ?? 0, 0, Math.PI * 2);
-      } else if (pts) {
-        pts.forEach(([x, y], i) => (i ? g.lineTo(x * W, y * H) : g.moveTo(x * W, y * H)));
-        g.closePath();
-      }
+      part.poly.forEach(([x, y], i) => (i ? g.lineTo(x * W, y * H) : g.moveTo(x * W, y * H)));
+      g.closePath();
       g.clip();
-      if (part.kind === 'spin') {
-        const a = time * (part.speed ?? 1) * sp * 1.6;
-        const cx = part.cx * W, cy = part.cy * H, rx = part.rx * W, ry = part.ry * H, tilt = part.tilt ?? 0;
-        g.translate(cx, cy);
-        g.rotate(tilt);
-        g.scale(rx, ry);
-        g.rotate(a);
-        g.scale(1 / rx, 1 / ry);
-        g.rotate(-tilt);
-        g.translate(-cx, -cy);
-      } else {
-        const a = part.amp * Math.sin((time / part.period) * Math.PI * 2) * (0.4 + 0.6 * sp);
-        g.translate(part.px * W, part.py * H);
-        g.rotate(a);
-        g.translate(-part.px * W, -part.py * H);
-      }
+      const a = part.amp * Math.sin((time / part.period) * Math.PI * 2) * (0.4 + 0.6 * sp);
+      g.translate(part.px * W, part.py * H);
+      g.rotate(a);
+      g.translate(-part.px * W, -part.py * H);
       g.globalAlpha = develop;
       g.drawImage(p.tone, 0, 0, W, H);
       g.globalAlpha = 0.9 * this.reveal;
