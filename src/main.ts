@@ -16,7 +16,7 @@ import { Garage } from './ui/Garage';
 import { prefetchInBackground, prefetchSite } from './ui/prefetch';
 import { dataUrl } from './version';
 import { enterDrive, GAME_TG, homeScreen, inTelegram, launchSite, leaveDrive, SKY_TG, loadTelegram, setupWebApp, telegramLang, TG_API, Trial } from './telegram';
-import { setSite, setWorld, WORLDS, type WorldId } from './world';
+import { setSite, setWorld, world, WORLDS, type WorldId } from './world';
 
 const BASE = import.meta.env.BASE_URL;
 
@@ -969,7 +969,7 @@ function setupMenu(game: Game): void {
   });
   game.onLandingDone = () => {
     watchingLanding = false;
-    game.toast(t('landDone'));
+    game.toast(t(world().atmosphere ? 'mlandDone' : 'landDone'));
     game.mission.render();
     briefIfNew();
   };

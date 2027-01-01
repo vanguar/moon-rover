@@ -2350,8 +2350,10 @@ export class Game {
       this.terrainR.group.visible = inWin;
       this.rocks.group.visible = inWin;
       // No hole in the far terrain while a landing plays: it is cut round the camera, the
-      // near chunks are built round the craft. It lies under them anyway (polygon offset).
-      this.far?.setNearRadius(0);
+      // near chunks are built round the craft. Near the ground the two are one place, and there
+      // the coarse far surface must go: it stood over the near one and buried rocks and wheels.
+      const agl = cp.y - this.terrain.height(cp.x, cp.z), off = Math.hypot(cp.x - this.landing.focus.x, cp.z - this.landing.focus.z);
+      this.far?.setNearRadius(this.marsSky && agl < 400 && off < 400 ? this.q.drawDistance - 250 - off : 0);
       // The fine detail tiles (a few hundred metres round the focus) show as a patchwork
       // of squares from high up while they stream in: only in the last few hundred metres.
       const du = this.terrainR.uniforms.uDetRect.value;
@@ -2681,6 +2683,8 @@ export class Game {
       this.updateClock(0, true);
     }
     const l = new MarsLanding(this.terrain, this.rover.object, this.scene, new THREE.Vector3(r.x, this.terrain.height(r.x, r.z), r.z));
+    l.onJet = (k) => this.terrainR.setJetMark(k, r.x, r.z);
+    l.onJet(0);
     this.rover.object.visible = false;
     // (None of its wreckage lies there yet.)
     if (this.relics) this.relics.group.visible = false;
@@ -2697,6 +2701,7 @@ export class Game {
     l.onDone = () => {
       window.removeEventListener('keydown', keys, true);
       this.landing = null;
+      this.terrainR.setJetMark(1);
       this.marsTimeScale = scale;
       this.setMarsLtst(hour);
       this.rover.object.visible = true;

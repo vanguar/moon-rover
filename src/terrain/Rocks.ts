@@ -255,7 +255,7 @@ function lunarBlockGeometry(seed: number, tint: RockTint, detail: number): THREE
  * points on an irregular, elongated body, so it has flat fracture faces and sharp
  * edges (flat shading), plus a few spalled-off corners.
  */
-function angularGeometry(seed: number, tint: RockTint, tabular = false, detail = 3): THREE.BufferGeometry {
+function angularGeometry(seed: number, tint: RockTint, tabular = false, detail = 3, chips = 0): THREE.BufferGeometry {
   // A broken fragment: a lumpy body cut by fracture planes - flat faces, sharp-ish edges,
   // corners and re-entrant spalls (the method that made the Pavonis roof blocks read as
   // broken basalt). Tabular: two near-parallel faces, as the slabs on the Jezero floor.
@@ -283,6 +283,11 @@ function angularGeometry(seed: number, tint: RockTint, tabular = false, detail =
     for (const [nn, d] of planes) {
       const k = v.dot(nn);
       if (k > d) v.addScaledVector(nn, (d - k) * (0.94 + 0.06 * n(v.x * 9, v.y * 9, v.z * 9)));
+    }
+    if (chips) {
+      // A boulder is seen from a step away: its faces are broken, not sawn - hollows, steps, chipped edges.
+      const a = n(v.x * 2.1 + 5, v.y * 2.1, v.z * 2.1), st = THREE.MathUtils.smoothstep(a, 0.05, 0.14) * 0.06 + THREE.MathUtils.smoothstep(a, 0.35, 0.42) * 0.05;
+      v.multiplyScalar(1 - chips * (st + 0.09 * fbm(n, v, 3.2, 2) + 0.03 * n(v.x * 9, v.y * 9, v.z * 9)));
     }
     v.multiply(el);
     p.setXYZ(i, v.x, v.y, v.z);
@@ -393,54 +398,74 @@ class MarsSizes {
  * some stand out, some are eaten back by the wind - so the edges are stepped and flaky,
  * thin dark partings between them, the whole stack dipping a little.
  */
-function layeredGeometry(seed: number, tint: RockTint, coarse = false): THREE.BufferGeometry {
-  const rnd = mulberry32(seed);
-  const n = noise3(seed);
-  const parts: THREE.BufferGeometry[] = [];
-  // Laminae of uneven thickness (thin and thick beds), 5-9 of them.
-  const L = 5 + Math.floor(rnd() * 5), H = 1.15;
-  const ths = Array.from({ length: L }, () => 0.4 + rnd());
-  const tsum = ths.reduce((a, b) => a + b, 0);
-  const dipX = (rnd() - 0.5) * 0.35, dipZ = (rnd() - 0.5) * 0.35;
-  // Joints: vertical fractures through the whole stack - its outline is angular, and each
-  // bed is cut back from them by its own amount.
+function layeredGeometry(seed: number, tint: RockTint, coarse = false, fine = false): THREE.BufferGeometry {
+  const rnd = mulberry32(seed), n = noise3(seed);
+  const S = coarse ? 11 : fine ? 52 : 24, K = coarse ? 2 : fine ? 7 : 3, L = (coarse ? 3 : 5) + Math.floor(rnd() * (coarse ? 2 : 4)), H = 1.15;
+  // Beds of uneven thickness, each worn back by its own amount.
+  const ths = Array.from({ length: L }, () => 0.35 + rnd() * rnd() * 1.6), sum = ths.reduce((a, b) => a + b, 0);
+  const ero = ths.map(() => 0.8 + 0.24 * rnd());
+  const dipX = (rnd() - 0.5) * 0.45, dipZ = (rnd() - 0.5) * 0.45, taper = 0.12 + 0.3 * rnd(), lean = (rnd() - 0.5) * 0.3, elong = 0.6 + 0.3 * rnd();
+  // Joints: vertical fractures through the whole stack.
   const joints = Array.from({ length: 4 + Math.floor(rnd() * 3) }, () => ({ a: rnd() * Math.PI * 2, d: 0.55 + rnd() * 0.35 }));
-  const elong = 0.6 + 0.3 * rnd();
-  const taper = 0.1 + 0.3 * rnd(), lean = (rnd() - 0.5) * 0.3;
-  let y = -H / 2;
-  for (let l = 0; l < L; l++) {
-    const t = l / (L - 1);
-    const th = (ths[l] / tsum) * H;
-    const y0 = y, y1 = y + th * (0.9 + 0.07 * rnd());
-    y += th;
-    const ero = (0.78 + 0.28 * rnd()) * (1 - taper * t);
-    const pts: THREE.Vector3[] = [];
-    const sides = 22;
-    for (let k = 0; k < sides; k++) {
-      const a = (k / sides) * Math.PI * 2;
-      // Outline: jointed (cut by the fractures), ragged where flakes broke off.
-      let r = 1.0;
-      for (const j of joints) {
-        const c = Math.cos(a - j.a);
-        if (c > 0.05) r = Math.min(r, (j.d * ero) / c);
-      }
-      r *= 0.88 + 0.2 * rnd() - (rnd() < 0.15 ? 0.2 * rnd() : 0);
-      const x = Math.cos(a) * r + lean * t, z = Math.sin(a) * r * elong;
-      const j0 = rnd(), j1 = rnd();
-      // Coarse: the same outline from every third point.
-      if (coarse && k % 3) continue;
-      // Top and bottom of a bed not quite flat.
-      pts.push(new THREE.Vector3(x, y0 + dipX * x + dipZ * z + th * 0.12 * j0, z), new THREE.Vector3(x * 0.96, y1 + dipX * x + dipZ * z - th * 0.12 * j1, z * 0.96));
+  const rim = (az: number, t: number, l: number) => {
+    const c = Math.cos(az), z = Math.sin(az);
+    let R = 1.02;
+    for (const k of joints) {
+      const q = Math.cos(az - k.a);
+      if (q > 0.05) R = -Math.log(Math.exp(-R * 20) + Math.exp((-k.d / q) * 20)) / 20;
     }
-    let g: THREE.BufferGeometry = new ConvexGeometry(pts);
-    g = g.index ? g.toNonIndexed() : g;
-    g.deleteAttribute('uv');
-    g.computeVertexNormals();
-    parts.push(g);
+    // Hollows through several beds, flakes off one bed, chips.
+    R *= 1 + 0.16 * n(c * 1.9, t * 2.2, z * 1.9) + 0.1 * n(c * 4.5, l * 3.7, z * 4.5) + (coarse ? 0 : 0.045 * n(c * 12, l * 5.1, z * 12));
+    return R * ero[l] * (1 - taper * t);
+  };
+  const pos: number[] = [0, -H / 2, 0], ix: number[] = [];
+  const put = (x: number, y: number, z: number, t: number) => pos.push(x + lean * t, y + dipX * x + dipZ * z, z * elong);
+  // The top: pieces of the last bed flaked off in steps, the rest pitted and uneven.
+  const crown = (x: number, z: number, e: number) => {
+    const a = n(x * 1.7 + 4, 2, z * 1.7), b = ths[L - 1] / sum;
+    return H / 2 + 0.045 * n(x * 2.6, 6, z * 2.6) + (fine ? 0.025 * n(x * 9, 8, z * 9) : 0) - Math.min(0.1, b * 0.6) * THREE.MathUtils.smoothstep(a, 0.0, 0.16) - 0.05 * Math.pow(e, 4);
+  };
+  let y = -H / 2, rings = 0;
+  for (let l = 0; l < L; l++) {
+    const th = (ths[l] / sum) * H, t0 = (y + H / 2) / H, t1 = t0 + th / H;
+    for (const [t, out] of [[t0 + 0.1 * (t1 - t0), 0.985], [t0 + 0.88 * (t1 - t0), 1]] as const) {
+      for (let i = 0; i < S; i++) {
+        const az = (i / S) * Math.PI * 2, R = rim(az, t, l) * out;
+        const x = Math.cos(az) * R, z = Math.sin(az) * R, h = -H / 2 + t * H + 0.03 * n(Math.cos(az) * 3, l * 2.3, Math.sin(az) * 3);
+        // (No bed stands above the top where that has flaked off.)
+        put(x, l < L - 1 ? Math.min(h, crown(x, z, 1) - 0.03 * (L - l)) : out < 1 ? Math.min(h, crown(x, z, 1) - 0.02) : crown(x, z, 1), z, t);
+      }
+      rings++;
+    }
+    y += th;
   }
+  for (let k = 1; k < K; k++) {
+    const e = 1 - k / K;
+    for (let i = 0; i < S; i++) {
+      const az = (i / S) * Math.PI * 2, R = rim(az, 1, L - 1) * e, x = Math.cos(az) * R, z = Math.sin(az) * R;
+      put(x, crown(x, z, e), z, 1);
+    }
+    rings++;
+  }
+  const last = pos.length / 3;
+  put(0, crown(0, 0, 0), 0, 1);
+  for (let i = 0; i < S; i++) {
+    const i1 = (i + 1) % S;
+    ix.push(0, 1 + i, 1 + i1);
+    for (let k = 0; k < rings - 1; k++) {
+      const a = 1 + k * S + i, b = 1 + k * S + i1, c = a + S, d = b + S;
+      ix.push(a, c, b, b, c, d);
+    }
+    const a = 1 + (rings - 1) * S;
+    ix.push(a + i, last, a + i1);
+  }
+  let g: THREE.BufferGeometry = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(ix);
+  g = toCreasedNormals(g, 0.7);
   // Sedimentary: lighter, buff-tan sandstone/mudstone, not the dark basalt.
   const sed: RockTint = { base: new THREE.Color(0.215, 0.15, 0.108), dust: tint.dust };
-  return colorize(mergeGeometries(parts)!, n, sed, 0.6);
+  return colorize(g, n, sed, 0.6);
 }
 
 /**
@@ -500,40 +525,68 @@ function slabGeometry(seed: number, tint: RockTint): THREE.BufferGeometry {
  * Unit size: x, z within about ±1, y within ±0.5.
  */
 function plateGeometry(seed: number, tint: RockTint, detail = 4): THREE.BufferGeometry {
-  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, detail);
-  g.deleteAttribute('uv');
-  g.deleteAttribute('normal');
-  g = mergeVertices(g);
-  const p = g.getAttribute('position') as THREE.BufferAttribute;
-  const rnd = mulberry32(seed);
-  const n = noise3(seed);
-  // Joints: straight fracture edges of the outline (direction, distance from the centre).
+  const near = detail > 2, S = detail > 3 ? 84 : near ? 44 : detail > 1 ? 28 : 16, K = detail > 3 ? 15 : near ? 8 : detail > 1 ? 5 : 2, D = detail > 3 ? 5 : near ? 3 : detail > 1 ? 2 : 1;
+  const rnd = mulberry32(seed), n = noise3(seed), v = new THREE.Vector3();
+  // Joints: fracture edges of the outline (direction, distance from the centre).
   const joints = Array.from({ length: 4 + Math.floor(rnd() * 3) }, () => ({ a: rnd() * Math.PI * 2, c: 0.5 + rnd() * 0.35 }));
   const elong = 0.6 + rnd() * 0.35;
-  const v = new THREE.Vector3();
-  for (let i = 0; i < p.count; i++) {
-    v.fromBufferAttribute(p, i).normalize();
-    const rh = Math.hypot(v.x, v.z), az = Math.atan2(v.z, v.x);
-    // Outline radius: wavy, cut back by the joints (soft minimum: rounded corners).
-    let R = 1 + 0.16 * n(Math.cos(az) * 1.7 + 3, Math.sin(az) * 1.7, 0.5) + 0.05 * n(Math.cos(az) * 6, Math.sin(az) * 6, 2.5);
+  // One to three joints run through the plate: the wind has opened them, sand lies in them.
+  const cracks = Array.from({ length: 1 + Math.floor(rnd() * 3) }, () => ({ a: rnd() * Math.PI, o: (rnd() - 0.5) * 0.8, w: 0.02 + 0.035 * rnd(), d: 0.35 + 0.5 * rnd() }));
+  const outline = (az: number) => {
+    const c = Math.cos(az), z = Math.sin(az);
+    let R = 1 + 0.2 * n(c * 1.7 + 3, z * 1.7, 0.5) + 0.07 * n(c * 5, z * 5, 2.5);
     for (const j of joints) {
-      const c = Math.cos(az - j.a);
-      if (c > 0.05) {
-        const lim = j.c / c;
-        R = -Math.log(Math.exp(-R * 18) + Math.exp(-lim * 18)) / 18;
+      const k = Math.cos(az - j.a);
+      if (k > 0.05) R = -Math.log(Math.exp(-R * 14) + Math.exp((-j.c / k) * 14)) / 14;
+    }
+    // (No fracture is straight: bitten out at a hand's width, chipped at a finger's.)
+    return R * (1 + 0.1 * n(c * 4.2, z * 4.2, 7.5) + (near ? 0.05 * n(c * 11, z * 11, 4.5) + 0.03 * n(c * 27, z * 27, 8.5) : 0));
+  };
+  const top = (x: number, z: number, e: number) => {
+    // A low hump, hollows scoured by the sand, ledges where a bed has flaked off.
+    v.set(x, 0, z);
+    let h = 0.3 + 0.24 * fbm(n, v, 1.5, 2) + 0.07 * n(x * 5.5, 3, z * 5.5);
+    const led = n(x * 1.9 + 7, 1, z * 1.9);
+    h -= 0.15 * THREE.MathUtils.smoothstep(led, 0.05, 0.17) + 0.1 * THREE.MathUtils.smoothstep(led, 0.4, 0.5);
+    if (near) h += 0.03 * n(x * 13, 5, z * 13);
+    for (const c of cracks) {
+      const d = x * Math.cos(c.a) + z * Math.sin(c.a) - c.o + 0.12 * n(x * 2.3, 9, z * 2.3) + 0.04 * n(x * 7, 11, z * 7);
+      h -= c.d * Math.exp(-((d / c.w) ** 2) * (near ? 1 : 0.5));
+    }
+    // The rim worn round.
+    return h - 0.34 * Math.pow(e, 7);
+  };
+  const pos: number[] = [0, top(0, 0, 0), 0], ix: number[] = [];
+  for (let k = 1; k <= K + D; k++)
+    for (let i = 0; i < S; i++) {
+      const az = (i / S) * Math.PI * 2, R = outline(az);
+      if (k <= K) {
+        const e = Math.pow(k / K, 0.8), x = Math.cos(az) * R * e, z = Math.sin(az) * R * e * elong;
+        pos.push(x, top(x, z, e), z);
+      } else {
+        // The broken side: harder beds stand out, softer ones are eaten back.
+        const t = (k - K) / D, x = Math.cos(az), z = Math.sin(az), y0 = top(x * R, z * R * elong, 1);
+        const o = R * (1 + 0.05 * t + 0.045 * n(x * 3, t * 5, z * 3));
+        pos.push(x * o, y0 + (-0.62 - y0) * t, z * o * elong);
       }
     }
-    // Pillow profile: flat top and bottom, rim rounded over ~a third of the height.
-    const fr = Math.pow(rh, 0.16), fy = Math.sign(v.y) * Math.pow(Math.abs(v.y), 0.3);
-    const top = v.y > 0 ? 0.06 * fbm(n, v, 1.4, 2) + 0.02 * fbm(n, v, 7, 2) : 0;
-    const x = rh > 1e-6 ? (v.x / rh) * fr * R : 0, z = rh > 1e-6 ? (v.z / rh) * fr * R * elong : 0;
-    // Edge thickness varies around the rim (spalled flakes, thinner tongues).
-    const rim = 0.75 + 0.25 * n(Math.cos(az) * 3 + 9, Math.sin(az) * 3, 1.5);
-    p.setXYZ(i, x, fy * 0.5 * rim * (0.85 + 0.15 * R) + top, z);
+  for (let i = 0; i < S; i++) {
+    const i1 = (i + 1) % S;
+    ix.push(0, 1 + i1, 1 + i);
+    for (let k = 0; k < K + D - 1; k++) {
+      const a = 1 + k * S + i, b = 1 + k * S + i1, c = a + S, d = b + S;
+      ix.push(a, b, c, b, d, c);
+    }
   }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(ix);
   g.computeVertexNormals();
   // Light-toned tops: the plates hold a thicker, brighter dust coat than loose rocks.
-  return colorize(g, n, { base: tint.base, dust: tint.dust ? tint.dust.clone().multiplyScalar(1.7) : null }, 0.9);
+  colorize(g, n, { base: tint.base, dust: tint.dust ? tint.dust.clone().multiplyScalar(1.45) : null }, 0.85);
+  // (Sand lies up the foot: see PAVER_SAND.)
+  g.setAttribute('aLow', new THREE.BufferAttribute(new Float32Array(pos.length / 3).fill(0.01), 1));
+  return g;
 }
 
 /** Vertex colours: mottled albedo; on Mars a coat of bright dust on upward faces (up to dustMax). */
@@ -645,7 +698,12 @@ vRockSeed = fract(sin(dot(iT.xz, vec2(12.9898, 78.233))) * 43758.5453);
 vRockN = normalize(mat3(modelMatrix) * objectNormal);
 vRockSeed = 0.5;
 #endif
+#if ROCK_MARS > 0 && defined( USE_INSTANCING )
+// (Each axis at its own scale: on a flat plate the beds and the grain were squeezed.)
+vRockP = position * vec3(rScale, length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+#else
 vRockP = position * rScale;
+#endif
 vRockY = position.y;
 vLow = aLow;
 vRockS = rScale;`,
@@ -671,7 +729,7 @@ vec2 phash(vec2 c) {
   v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u; v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u;
   return vec2(v) * (1.0 / 4294967295.0);
 }
-vec3 photoTap(vec2 p, vec2 tile) {
+vec3 photoTap(vec2 p, vec2 tile, vec2 gx, vec2 gy) {
   // p in cells; a cell shows ~0.35 of a photo tile.
   vec2 i = floor(p), f = fract(p);
   vec3 acc = vec3(0.0);
@@ -681,12 +739,13 @@ vec3 photoTap(vec2 p, vec2 tile) {
     vec2 h = phash(i + o);
     float an = h.x * 6.2831853;
     vec2 d = p - (i + o);
-    vec2 lq = mat2(cos(an), sin(an), -sin(an), cos(an)) * d * 0.35 + 0.5 + (h - 0.5) * 0.12;
+    mat2 R = mat2(cos(an), sin(an), -sin(an), cos(an)) * 0.35;
+    vec2 lq = R * d + 0.5 + (h - 0.5) * 0.12;
     lq = clamp(lq, vec2(0.01), vec2(0.99));
     vec2 bw = mix(1.0 - f, f, o);
     float w = bw.x * bw.y;
     w = w * w * (3.0 - 2.0 * w);
-    acc += texture2D(uRockPhoto, (tile + lq) * 0.5).rgb * w;
+    acc += textureGrad(uRockPhoto, (tile + lq) * 0.5, R * gx * 0.5, R * gy * 0.5).rgb * w;
     wsum += w; w2 += w * w;
   }
   vec3 mean = textureLod(uRockPhoto, (tile + 0.5) * 0.5, 9.0).rgb;
@@ -697,21 +756,31 @@ vec3 rockPhoto(vec3 p, vec3 w) {
   float s = vRockSeed;
   vec2 tile = vec2(floor(s * 2.0), floor(fract(s * 7.13) * 2.0));
 #if ROCK_MARS > 0
-  // Tile (1, 0), the coarse "Cine" basalt, turns into a speckled carpet on a metre-wide
-  // plate: big rocks take the dusty, finely pitted Jezero rock (0, 0) instead.
-  if (vRockS > 1.2 && tile.x > 0.5 && tile.y < 0.5) tile.x = 0.0;
+  // Only tile (0, 0), an even rock face: the others hold whole flakes with their shadows, which came
+  // out as crumpled paper and agate bands, and grains under a hand lens, a carpet on a boulder.
+  tile = vec2(0.0);
 #endif
   vec3 o = vec3(s * 17.0, s * 5.0, s * 11.0);
 #if ROCK_MARS > 0
   // Mars bedrock plates are metres across: stretch the photo with the rock's size
   // instead of repeating a 0.6 m tile into a visible grid.
-  p = p / (0.21 * clamp(vRockS * 0.7, 1.0, 3.0)) + o;
+  float size = 0.21 * clamp(vRockS * 0.7, 1.0, 2.0);
 #else
-  p = p / 0.21 + o;
+  float size = 0.21;
 #endif
-  return photoTap(p.yz, tile) * w.x + photoTap(p.xz, tile) * w.y + photoTap(p.xy, tile) * w.z;
+  vec3 gx = dFdx(p) / size, gy = dFdy(p) / size;
+  p = p / size + o;
+  vec3 c = vec3(0.0);
+  float sum = 0.0;
+  if (w.x > 0.03) { c += photoTap(p.yz, tile, gx.yz, gy.yz) * w.x; sum += w.x; }
+  if (w.y > 0.03) { c += photoTap(p.xz, tile, gx.xz, gy.xz) * w.y; sum += w.y; }
+  if (w.z > 0.03) { c += photoTap(p.xy, tile, gx.xy, gy.xy) * w.z; sum += w.z; }
+  return c / sum;
 }
 #endif
+// Worked out with the colour, used again by the relief.
+vec3 gPhoto;
+float gMicro;
 ${NOISE_GLSL}
 // Triplanar value noise in rock-local metres.
 float tri(vec3 p, vec3 w) {
@@ -723,7 +792,7 @@ vec4 triG(vec3 p, vec3 w) {
   return vec4(a.x * w.x + b.x * w.y + c.x * w.z, vec3(0.0, a.yz) * w.x + vec3(b.y, 0.0, b.z) * w.y + vec3(c.yz, 0.0) * w.z);
 }
 // Slope sign of the ridged form |2v - 1|, its crease a little rounded.
-#define RIDGE(v) clamp(((v) * 2.0 - 1.0) * 7.0, -1.0, 1.0)
+#define RIDGE(v) clamp(((v) * 2.0 - 1.0) * 2.6, -1.0, 1.0)
 #if ROCK_MARS > 0
 // Calcium-sulfate veins (cf. Cheyava Falls, Perseverance 2024; the veins of Gale seen
 // by Curiosity): water filled fractures with white sulfate. Fractures = level lines of
@@ -756,6 +825,7 @@ float fracture(vec2 p, float keep) {
   return mix(9.0, sqrt(d2) - sqrt(d1), filled);
 }
 float veinNet(vec3 p, vec3 w, float fw) {
+  if (veined() <= 0.0) return 0.0;
   vec3 q = p + vec3(vRockSeed * 31.0, vRockSeed * 7.0, vRockSeed * 19.0);
   // The plane facing the dominant normal (no ghost lines from blending three).
   vec2 p2 = w.x > w.y && w.x > w.z ? q.yz : w.y > w.z ? q.xz : q.xy;
@@ -791,22 +861,29 @@ float rockH(vec3 p, vec3 w) {
 {
   vec3 wN = abs(normalize(vRockN));
   vec3 w = wN / (wN.x + wN.y + wN.z);
+#if ROCK_MARS > 0
+  w = pow(w, vec3(4.0)); w /= w.x + w.y + w.z;
+#endif
   float fw = length(fwidth(vRockP));
   float detail = 1.0 - smoothstep(0.01, 0.05, fw);
-  float H = rockH(vRockP, w) * 0.004 * detail;
+  float H = detail > 0.0 ? rockH(vRockP, w) * 0.004 * detail : 0.0;
   vec3 relief = vec3(0.0); // gradient of the coarse relief, exact: screen differences of it came out in 2 x 2 blocks
 #if ROCK_PHOTO > 0
   // Relief from the photograph's brightness: fractures, flakes and grains of real rock.
-  H = dot(rockPhoto(vRockP, w), vec3(0.33)) * 0.006 * detail + H * 0.4;
+  H = dot(gPhoto, vec3(0.33)) * 0.006 * detail + H * 0.4;
 #endif
 #if ROCK_MARS > 0
   // Sulfate is harder than the host rock: the veins stand out as low ridges.
   H += veinNet(vRockP, w, fw) * 0.0025;
   // Wind-scoured basalt is rugged at every scale: hollows a hand wide, flutes, chipped scarps.
   float d2 = 1.0 - smoothstep(0.03, 0.12, fw);
-  vec4 l1 = triG(vRockP * 4.3 + 2.0, w), l2 = triG(vRockP * 12.0 + 8.0, w), l3 = triG(vRockP * 34.0 + 1.0, w);
   float big = min(1.0, vRockS * 4.0) * step(0.0, vLow);
-  relief = (l1.yzw * -RIDGE(l1.x) * 0.03 * 8.6 + l2.yzw * RIDGE(l2.x) * 0.014 * 24.0) * d2 * big + l3.yzw * RIDGE(l3.x) * 0.005 * 68.0 * detail * big;
+  if (d2 * big > 0.0) {
+    vec4 l1 = triG(vRockP * 4.3 + 2.0, w), l2 = triG(vRockP * 12.0 + 8.0, w);
+    relief = (l1.yzw * -RIDGE(l1.x) * 0.03 * 8.6 + l2.yzw * RIDGE(l2.x) * 0.014 * 24.0) * d2 * big;
+    if (detail > 0.0) relief += triG(vRockP * 34.0 + 1.0, w).yzw * 0.0035 * 68.0 * detail * big;
+  }
+  H += gMicro;
   if (vLow < 0.0) H *= 0.12; // (polished)
 #endif
   // Bump from screen-space derivatives (Mikkelsen).
@@ -828,23 +905,54 @@ float rockH(vec3 p, vec3 w) {
 {
   vec3 wN = abs(normalize(vRockN));
   vec3 w = wN / (wN.x + wN.y + wN.z);
+#if ROCK_MARS > 0
+  // (Sharp: three photographs laid over one another on a slanting face are a blur.)
+  w = pow(w, vec3(4.0)); w /= w.x + w.y + w.z;
+#endif
   float fw = length(fwidth(vRockP));
   float detail = 1.0 - smoothstep(0.01, 0.05, fw);
+  gMicro = 0.0;
   // Mineral grains: bright plagioclase laths, dark pyroxene/ilmenite, 1–4 mm.
-  float g1 = tri(vRockP * 260.0, w);
+  float g1 = detail > 0.0 ? tri(vRockP * 260.0, w) : 0.5;
   float grains = (smoothstep(0.72, 0.85, g1) * 0.35 - smoothstep(0.3, 0.15, g1) * 0.3) * detail;
   // Breccia clasts and mottling at cm scale; dark pits (vesicles).
   float mott = (tri(vRockP * 14.0 + 3.0, w) - 0.5) * 0.35;
+#if ROCK_PHOTO > 0
+  gPhoto = rockPhoto(vRockP, w);
+#else
   float pit = smoothstep(0.78, 0.92, tri(vRockP * 38.0 + 5.0, w));
+#endif
 #if ROCK_PHOTO > 0
   // Colour, grain, dust patches and fractures from the photographs (their mean is 1).
 #if ROCK_MARS > 0
   // Mars: the photographs give the texture (grain, flakes, pits) by brightness only - the
   // colour is the rock's own: dusty light tops, darker grey-brown fresh sides.
-  float pl = dot(rockPhoto(vRockP, w), vec3(0.3, 0.59, 0.11)) / 0.5;
-  diffuseColor.rgb *= mix(1.0, pl, vLow < 0.0 ? 0.12 : 0.6) * (1.0 + 0.3 * mott);
+  float pl = dot(gPhoto, vec3(0.3, 0.59, 0.11)) / 0.5;
+  diffuseColor.rgb *= mix(1.0, pl, vLow < 0.0 ? 0.12 : 0.75) * (1.0 + 0.3 * mott);
+  if (vLow >= 0.0) {
+    // Beds show on the broken sides, each weathered its own way.
+    float side = 1.0 - smoothstep(0.35, 0.75, abs(normalize(vRockN).y)), by = vRockP.y * 34.0;
+    if (side * detail * (1.0 - step(0.001, vLow)) > 0.0) diffuseColor.rgb *= mix(1.0, 0.8 + 0.4 * lnoised(vec2(by + tri(vRockP * 5.0, w) * 2.0, vRockSeed * 90.0 + dot(vRockP.xz, vec2(1.3)))).x, side * detail * 0.75);
+    // What is seen only from a metre or two: grains, sand-drilled pits and hairline cracks.
+    float fine = 1.0 - smoothstep(0.0015, 0.006, fw);
+    if (fine > 0.0) {
+      float p9 = tri(vRockP * 95.0 + 3.0, w), hole = smoothstep(0.66, 0.84, p9) * smoothstep(0.35, 0.65, tri(vRockP * 7.0 + 40.0, w));
+      diffuseColor.rgb *= 1.0 + fine * (grains * 0.8 + (p9 - 0.5) * 0.22 - 0.4 * hole);
+      gMicro += fine * ((g1 - 0.5) * 0.0007 + (p9 - 0.5) * 0.0016 - 0.0022 * hole);
+    }
+    if (vRockS > 0.16 && detail > 0.0) {
+      vec2 q = (w.x > w.y && w.x > w.z ? vRockP.yz : w.y > w.z ? vRockP.xz : vRockP.xy) + vRockSeed * 31.0;
+      // Cracks: level lines of a warped field, in metres, pinching out and breaking off.
+      vec2 wp = vec2(lnoised(q * 9.0).x, lnoised(q * 9.0 + 7.3).x) * 0.09;
+      vec3 k1 = lnoised((q + wp) * 2.6);
+      float wide = 0.0035 * smoothstep(0.38, 0.7, lnoised(q * 3.1 + 17.0).x), far = abs(k1.x - 0.5) / (length(k1.yz) * 2.6 + 0.3);
+      float crack = (1.0 - smoothstep(wide * 0.5, wide * 0.5 + 0.002 + fw, far)) * min(1.0, wide / (0.001 + fw)) * detail;
+      diffuseColor.rgb *= 1.0 - 0.6 * crack;
+      gMicro -= 0.003 * crack;
+    }
+  }
 #else
-  diffuseColor.rgb *= rockPhoto(vRockP, w) / 0.5 * (1.0 + 0.3 * mott);
+  diffuseColor.rgb *= gPhoto / 0.5 * (1.0 + 0.3 * mott);
 #endif
 #else
   diffuseColor.rgb *= (1.0 + grains + mott) * (1.0 - 0.55 * pit * detail);
@@ -876,7 +984,7 @@ float rockH(vec3 p, vec3 w) {
   diffuseColor.rgb *= mix(0.6, 1.0, base);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.155, 0.103), (1.0 - smoothstep(-0.5, -0.22, vRockY)) * 0.6);
   // Basalt polished by blown sand has a dull sheen on its clean, dark faces.
-  gSheen = 0.05 * smoothstep(0.24, 0.12, dot(diffuseColor.rgb, vec3(0.333)));
+  gSheen = 0.03 * smoothstep(0.24, 0.12, dot(diffuseColor.rgb, vec3(0.333))) * smoothstep(1.45, 1.15, diffuseColor.r / max(diffuseColor.b, 0.01));
   }
 #endif
 #if ROCK_MARS == 0
@@ -905,7 +1013,7 @@ float rockH(vec3 p, vec3 w) {
       // slabs and small layered pieces - few rounded ones.
       const shape = (detail: number) =>
         v >= VARIANTS
-          ? paverGeometry(900 + v * 31, detail)
+          ? paverGeometry(900 + v * 31, Math.max(1, detail - 1))
           : this.mars
           ? v === VARIANTS - 1 ? layeredGeometry(100 + v * 7, tint, detail < 3) : angularGeometry(100 + v * 7, tint, v % 2 === 0, detail)
           : lunarBlockGeometry(100 + v * 7, tint, detail);
@@ -922,10 +1030,11 @@ float rockH(vec3 p, vec3 w) {
       this.gravelMeshes.push(gm);
       this.coarseMeshes.push(this.coarseMesh(v, mat));
     }
+    const weak = quality.rockDetail < 3; // phones: fewer triangles
     for (let v = 0; v < BOULDER_VARIANTS; v++) {
       // Two rounded and two angular boulder shapes.
       // Mars boulders: an angular block, a tabular slab, two layered blocks.
-      const marsGeo = (coarse: boolean) => (v >= 2 ? layeredGeometry(311 + v * 13, tint, coarse) : angularGeometry(311 + v * 13, tint, v === 1, coarse ? 2 : 4));
+      const marsGeo = (coarse: boolean) => (v >= 2 ? layeredGeometry(311 + v * 13, tint, coarse, !coarse && !weak) : angularGeometry(311 + v * 13, tint, v === 1, coarse ? 2 : weak ? 5 : 8, 1));
       const near = this.mars ? marsGeo(false) : lunarBlockGeometry(311 + v * 13, tint, 5);
       this.boulderNear.push(new THREE.InstancedMesh(near, mat, 600));
       const far = new THREE.InstancedMesh(this.mars ? marsGeo(true) : lunarBlockGeometry(311 + v * 13, tint, 2), mat, 3000);
@@ -936,8 +1045,8 @@ float rockH(vec3 p, vec3 w) {
     // Far plates: a third of the triangles, no real-time shadow (like the far boulders).
     if (mars)
       for (let v = 0; v < OUTCROP_VARIANTS_MARS; v++) {
-        this.outcropMeshes.push(new THREE.InstancedMesh(plateGeometry(41 + v * 17, tint), mat, 500));
-        this.outcropFar.push(new THREE.InstancedMesh(plateGeometry(41 + v * 17, tint, 2), mat, 500));
+        this.outcropMeshes.push(new THREE.InstancedMesh(plateGeometry(41 + v * 17, tint, weak ? 3 : 4), mat, 500));
+        this.outcropFar.push(new THREE.InstancedMesh(plateGeometry(41 + v * 17, tint, weak ? 1 : 2), mat, 500));
       }
     // Four lunar slab shapes (one shape everywhere was a visible repeat).
     else for (let v = 0; v < 4; v++) this.outcropMeshes.push(new THREE.InstancedMesh(slabGeometry(5 + v * 29, tint), mat, 400));
@@ -1503,7 +1612,8 @@ float rockH(vec3 p, vec3 w) {
     const k = cellId(cx, cz), old = this.colliders.get(k);
     if (old?.small === small) return;
     const min = small ? COLLIDER_SMALL : COLLIDER_BIG;
-    this.colliders.set(k, { small, list: this.cell(cx, cz).cobbles.rocks.filter((r) => r.r >= min).map((r) => this.makeCollider(r)) });
+    // (The low pavers only under the wheels: thousands of them cost a phone 8 ms a frame.)
+    this.colliders.set(k, { small, list: this.cell(cx, cz).cobbles.rocks.filter((r) => r.r >= (r.v >= VARIANTS ? (small ? 0.17 : 0.7) : min)).map((r) => this.makeCollider(r)) });
     old?.list.forEach((c) => this.removeCollider(c));
   }
 
@@ -1575,13 +1685,15 @@ float rockH(vec3 p, vec3 w) {
       const far = Math.sqrt(d2) * CELL, min = far * (this.mars ? Math.max(this.q.rockMinAngle * 1.3, MIN_ANGLE_MARS) : this.q.rockMinAngle), casts = far <= this.q.rockShadowRange && (!this.mars || far <= this.q.shadowRange * 1.3);
       for (let i = 0; i < s.rocks.length; i++) {
         const r = s.rocks[i], v = r.v;
-        if (r.r < min || fine[v] + coarse[v] >= cap) continue;
+        // (The pavers stand a hand out of the sand at most: seen edge-on they, and their shadows, are a third of a cobble's.)
+        const flat = v >= VARIANTS;
+        if (r.r < (flat ? min * (this.q.ground > 1 ? 1.5 : 2.2) : min) || fine[v] + coarse[v] >= cap) continue;
         if (small(r)) {
           put(this.coarseMeshes[v], coarse[v]++, s, i);
-          if (casts) this.coarseCasters[v] = coarse[v];
+          if (casts && (!this.mars || far <= (flat ? (this.q.ground > 1 ? 32 : 0) : 64))) this.coarseCasters[v] = coarse[v];
         } else {
           put(this.meshes[v], fine[v]++, s, i);
-          if (casts) this.casters[v] = fine[v];
+          if (casts && (!flat || far <= 64)) this.casters[v] = fine[v];
         }
       }
     }

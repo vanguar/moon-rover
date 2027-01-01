@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mulberry32 } from '../../terrain/mulberry32';
 import { dataUrl } from '../../version';
 import { realisticLmMaterials } from './lmMaterials';
 import { bakeByMaterial, type RoverAnimState, type RoverModel, type WheelVisual } from './kit';
@@ -242,7 +243,9 @@ class PerseSuspension {
         out.p.push(P[k], P[k + 1], P[k + 2]);
         a.fromBufferAttribute(nor, at(t)).applyMatrix3(nm).normalize();
         out.n.push(a.x, a.y, a.z);
-        out.c.push(grey.r, grey.g, grey.b);
+        // (The differential bar is dark grey, not white: PIA24421, PIA24422.)
+        const dim = limb === 'bar' ? 0.3 : 1;
+        out.c.push(grey.r * dim, grey.g * dim, grey.b * dim);
       }
     });
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.75, roughness: 0.45 });
@@ -316,8 +319,96 @@ class PerseSuspension {
   }
 }
 
-/** Perseverance from the NASA model; null until the model is loaded. */
-export function buildPerseveranceGlb(): RoverModel | null {
+/** The mast in the model's own deployment animation, s: raised and turned forward. */
+const MAST_UP = 2.5;
+
+/**
+ * The model comes as it landed, its camera mast folded down on the deck. On the surface it
+ * stands (raised on sol 2, the first thing done): the pose is taken from NASA's animation.
+ */
+function raiseMast(gltf: GLTF, scene: THREE.Object3D, when: number): void {
+  // (A clone's skinned mesh still hangs on the bones of the original: both are posed.)
+  for (const root of [gltf.scene, scene]) {
+    for (const clip of gltf.animations) {
+      for (const track of clip.tracks) {
+        const [name, prop] = track.name.split('.');
+        if (!/^(Cylinder|bottom|top|Bone\d*)$/.test(name)) continue;
+        const o = root.getObjectByName(name);
+        if (!o) continue;
+        const t = track.times, v = track.values, n = track.getValueSize(), at = Math.min(when, clip.duration);
+        let k = 0;
+        while (k < t.length - 1 && t[k + 1] <= at) k++;
+        (o[prop as 'position'] as unknown as { fromArray(a: ArrayLike<number>, i: number): void }).fromArray(v, k * n);
+      }
+    }
+    root.updateMatrixWorld(true);
+  }
+  // The cable at the mast's foot bends no more: a plain mesh in its place.
+  const old: THREE.Object3D[] = [];
+  gltf.scene.traverse((o) => {
+    const s = o as THREE.SkinnedMesh;
+    if (!s.isSkinnedMesh) return;
+    const g = s.geometry.clone(), p = g.getAttribute('position') as THREE.BufferAttribute, v = new THREE.Vector3();
+    s.skeleton.update();
+    const q = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) s.applyBoneTransform(i, v.fromBufferAttribute(p, i)).applyMatrix4(s.matrixWorld).toArray(q, i * 3);
+    g.setAttribute('position', new THREE.BufferAttribute(q, 3));
+    g.deleteAttribute('skinIndex');
+    g.deleteAttribute('skinWeight');
+    g.computeVertexNormals();
+    scene.add(new THREE.Mesh(g, s.material));
+  });
+  scene.traverse((o) => (o as THREE.SkinnedMesh).isSkinnedMesh && old.push(o));
+  for (const o of old) o.removeFromParent();
+}
+
+/**
+ * What the Navcam's pictures of the deck show and the model lacks (PIA24422): the tan cable
+ * harness that winds across it, and the grit the landing engines threw on top.
+ */
+function deckDetails(scene: THREE.Object3D, landed: boolean): void {
+  const hull = scene.getObjectByName('Body');
+  if (!hull) return;
+  const ray = new THREE.Raycaster(), down = new THREE.Vector3(0, -1, 0), from = new THREE.Vector3(), rnd = mulberry32(2021);
+  const deck = (x: number, z: number) => {
+    ray.set(from.set(x, 3, z), down);
+    const h = ray.intersectObject(hull, true)[0];
+    return h && h.point.y < 1.2 && h.point.y > 1.05 ? h.point.y : 0;
+  };
+  const level = deck(0.3, 0.45) || deck(0.3, 0.3) || deck(0, 0.3);
+  if (!level) return;
+  const tape = new THREE.MeshStandardMaterial({ color: 0x7a4f30, roughness: 0.6, metalness: 0.1 });
+  const clip = new THREE.MeshStandardMaterial({ color: 0xa8a49a, roughness: 0.5, metalness: 0.5 });
+  for (const [r, pts] of [
+    [0.009, [[0.53, 0.27], [0.43, 0.3], [0.33, 0.25], [0.2, 0.27], [0.08, 0.24], [-0.05, 0.28], [-0.18, 0.25], [-0.31, 0.29], [-0.42, 0.37], [-0.47, 0.5]]],
+    [0.006, [[0.2, 0.27], [0.215, 0.37], [0.19, 0.47], [0.24, 0.55], [0.33, 0.57]]],
+  ] as [number, number[][]][]) {
+    const path = new THREE.CatmullRomCurve3(pts.map(([x, z]) => new THREE.Vector3(x + (rnd() - 0.5) * 0.02, level + r * 0.9, z)));
+    scene.add(new THREE.Mesh(new THREE.TubeGeometry(path, pts.length * 9, r, 7), tape));
+    for (let k = 1; k < pts.length; k++) {
+      const u = (k - 0.3 + 0.3 * rnd()) / pts.length, c = new THREE.Mesh(new THREE.BoxGeometry(r * 3.4, r * 2.3, 0.008), clip);
+      const d = path.getTangent(u);
+      c.position.copy(path.getPoint(u));
+      c.rotation.y = Math.atan2(d.x, d.z);
+      scene.add(c);
+    }
+  }
+  if (!landed) return;
+  const grit: THREE.BufferGeometry[] = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+  for (let k = 0; k < 420; k++) {
+    const x = (rnd() - 0.5) * 1.25, z = -0.9 + rnd() * 1.75, y = deck(x, z);
+    if (!y) continue;
+    const s = 0.0018 + 0.0065 * rnd() ** 4, g = new THREE.TetrahedronGeometry(1, 0);
+    g.applyMatrix4(m.compose(from.set(x, y + s * 0.3, z), q.setFromEuler(e.set(rnd() * 6, rnd() * 6, rnd() * 6)), new THREE.Vector3(s, s * 0.7, s * (0.7 + 0.6 * rnd()))));
+    grit.push(g);
+  }
+  const all = grit.length ? mergeGeometries(grit, false) : null;
+  for (const g of grit) g.dispose();
+  if (all) scene.add(new THREE.Mesh(all, new THREE.MeshStandardMaterial({ color: 0x3d2a1e, roughness: 0.95 })));
+}
+
+/** Perseverance from the NASA model; null until the model is loaded. `stowed`: as it landed, the mast folded. */
+export function buildPerseveranceGlb(stowed = false): RoverModel | null {
   const g = nasaModel('perseverance');
   if (!g) return null;
   const root = new THREE.Group();
@@ -327,6 +418,17 @@ export function buildPerseveranceGlb(): RoverModel | null {
   scene.traverse((m) => {
     const mesh = m as THREE.Mesh;
     if (mesh.isMesh) mesh.geometry = mesh.geometry.clone();
+  });
+  raiseMast(g, scene, stowed ? 0 : MAST_UP);
+  deckDetails(scene, !stowed);
+  scene.traverse((m) => {
+    // The wheels are black hard-anodised: bare metal in the model mirrored the ground as bronze.
+    const s = (m as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+    if (s?.name?.startsWith('aluminum_black')) {
+      s.color.setRGB(0.05, 0.05, 0.052);
+      s.metalness = 0.3;
+      s.roughness = 0.42;
+    }
   });
   body.add(scene);
   // (Its parts are the rover's own, not one moving unit: see RoverDamage.)
@@ -380,8 +482,8 @@ export function buildPerseveranceGlb(): RoverModel | null {
     const hb = new THREE.Box3().setFromObject(head);
     const c = hb.getCenter(new THREE.Vector3());
     root.worldToLocal(c);
-    // Navcams of the real rover are ~2.0 m above the ground (the model's mast is shorter).
-    cockpitAnchor.position.set(c.x, PERSE_GLB_AXLE - PERSE_WHEEL_Y + 2.0, c.z + 0.25);
+    // (Navcams: ~2.0 m above the ground.)
+    cockpitAnchor.position.set(c.x, PERSE_GLB_AXLE - PERSE_WHEEL_Y + 2.0, hb.max.z + 0.12);
   } else {
     cockpitAnchor.position.set(0.05, PERSE_GLB_AXLE - PERSE_WHEEL_Y + 2.0, 0.45);
   }
@@ -413,13 +515,11 @@ export function buildPerseveranceGlb(): RoverModel | null {
 
 /**
  * Work lights for the night (a game concession: the real rover does not drive at night):
- * two wide lamps low on the front of the deck and two long-throw ones on the mast, like
- * a light bar - the ground is lit far ahead and the rover is seen from afar by its glow.
+ * two wide lamps on the front of the hull and two long-throw ones (unseen) at the mast's head - the ground is lit far ahead and the rover is seen from afar by its glow.
  */
 function workLights(root: THREE.Object3D, mastHead: THREE.Vector3): { lights: THREE.SpotLight[]; set: (on: boolean) => void } {
-  root.updateMatrixWorld(true);
-  const bb = new THREE.Box3().setFromObject(root);
-  const front = bb.max.z - 0.1, deck = bb.min.y + (bb.max.y - bb.min.y) * 0.32;
+  // The front of the hull, beside the Hazcams (chassis frame).
+  const front = 0.915, deck = 0.12;
   const lamps: THREE.Mesh[] = [];
   const lights: THREE.SpotLight[] = [];
   const glowTex = (() => {
@@ -438,8 +538,10 @@ function workLights(root: THREE.Object3D, mastHead: THREE.Vector3): { lights: TH
   const mk = (x: number, y: number, z: number, angle: number, dist: number, power: number, aimY: number, glow: boolean) => {
     const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.035, 14), new THREE.MeshBasicMaterial({ color: 0x333333 }));
     lamp.position.set(x, y, z);
-    root.add(lamp);
-    lamps.push(lamp);
+    if (glow) {
+      root.add(lamp);
+      lamps.push(lamp);
+    }
     const s = new THREE.SpotLight(0xfff0d6, 0, dist, angle, 0.45, 2);
     s.position.set(x, y, z + 0.02);
     s.target.position.set(x * 1.3, aimY, z + 20);

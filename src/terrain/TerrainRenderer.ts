@@ -911,8 +911,9 @@ for (int k = 0; k < 4; k++) {
     float pit = 1.0 - smoothstep(0.03, 0.09, ml + 0.03 * (spot - 0.5));
     diffuseColor.rgb *= mix(vec3(1.0), vec3(0.5, 0.5, 0.53), clamp(max(lobes * reach * (0.55 + 0.45 * spot), pit), 0.0, 1.0));
   } else {
+    float blown = clamp(uMarks[k].w * 2.0 - 5.0, 0.0, 1.0);
     float two = exp(-pow((length(md - vec2(0.28, 0.12)) - 0.02) * 4.0, 2.0)) + exp(-pow((length(md + vec2(0.28, 0.12)) - 0.02) * 4.0, 2.0));
-    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.75, 0.78), clamp(two * (0.6 + 0.5 * spot), 0.0, 1.0));
+    diffuseColor.rgb *= mix(vec3(1.0), vec3(0.74, 0.75, 0.78), clamp(two * (0.6 + 0.5 * spot), 0.0, 1.0) * blown);
     // Under each pair of engines the jets combed the sand outwards: fine bent furrows, crests of
     // bright dust between, lost in the calm strip where the two flows met (PIA24546, under the rover).
     vec2 cA = vec2(0.28, 0.12), cd = dot(md, cA) > 0.0 ? md - cA : md + cA;
@@ -921,7 +922,7 @@ for (int k = 0; k < 4; k++) {
     float bend = (lnoised(vWorldP.xz * 0.35 + 5.0).x - 0.5) * 0.3 + (lnoised(vWorldP.xz * 1.9).x - 0.5) * 0.035;
     cu = vec2(cu.x - cu.y * bend, cu.y + cu.x * bend);
     vec3 c1 = lnoised(cu * 19.0 + cl * 1.9), c2 = lnoised(cu * 52.0 + cl * 4.3 + 9.0);
-    float comb = smoothstep(0.07, 0.2, cl) * (1.0 - smoothstep(0.25 + 0.4 * ray, 0.6 + 0.4 * ray, cl)) * smoothstep(0.02, 0.16, abs(dot(md, cA)) / 0.305 + 0.1 * (spot - 0.5)) * clamp(1.5 - fp * 6.0, 0.0, 1.0);
+    float comb = blown * smoothstep(0.07, 0.2, cl) * (1.0 - smoothstep(0.25 + 0.4 * ray, 0.6 + 0.4 * ray, cl)) * smoothstep(0.02, 0.16, abs(dot(md, cA)) / 0.305 + 0.1 * (spot - 0.5)) * clamp(1.5 - fp * 6.0, 0.0, 1.0);
     vec2 cn = vec2(-cu.y, cu.x);
     diffuseColor.rgb *= 1.0 + comb * ((c1.x - 0.45) * 0.5 + (c2.x - 0.5) * 0.35) * vec3(1.0, 0.95, 0.9);
     grad += cn * (dot(c1.yz, cn) * 0.16 + dot(c2.yz, cn) * 0.11) * comb;
@@ -1215,6 +1216,14 @@ normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);`,
       this.uniforms.uMarkDir.value.set(c.x - L.x, c.z - L.z).normalize();
     }
     m[2].set(L.x, L.z, 11, 3);
+  }
+
+  /** How far the landing engines have combed the sand under them, 0..1 (at rest 1). */
+  setJetMark(k: number, x?: number, z?: number): void {
+    const m = this.uniforms.uMarks.value[2];
+    if (m.w === 0) return;
+    m.w = 2.5 + 0.5 * k;
+    if (x !== undefined && z !== undefined) m.set(x, z, m.z, m.w);
   }
 
   /** The high-resolution centre orthophoto (loaded after the title screen is up). */

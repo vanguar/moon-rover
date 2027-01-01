@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { TerrainData } from '../terrain/TerrainData';
+import { mulberry32 } from '../terrain/mulberry32';
 import { t } from '../i18n';
+import { buildPerseveranceGlb } from '../rover/models/nasa';
 import { canopyTexture } from './canopy';
 
 /**
@@ -22,7 +24,7 @@ import { canopyTexture } from './canopy';
  */
 
 const T_HS = 20, T_TRN = 100, T_BS = 135, T_PD = 137, T_SKY = 175, T_TD = 188, T_END = 205;
-const BRIDLE = 7.6;
+const BRIDLE = 7.6, COIL = 8.1;
 // Height of the rover above the site (m): pchip through the published states.
 const H_PTS: [number, number][] = [
   [0, 11000], [T_HS, 9600], [60, 6900], [T_TRN, 4200], [T_BS, 2100], [150, 1150], [162, 420], [170, 110], [T_SKY, 28.6], [T_SKY + 4, 25], [T_TD, 0], [T_END, 0],
@@ -67,9 +69,13 @@ export class MarsLanding {
   private chute = new THREE.Group();
   private heatShield: THREE.Mesh;
   private bridles: THREE.LineSegments;
+  private umbilical: THREE.Mesh;
   private plumes: THREE.Sprite[] = [];
-  private dust: THREE.Mesh;
-  private dustU = { uTime: { value: 0 }, uAmt: { value: 0 } };
+  private dust = new THREE.Group();
+  private dustU = { uTime: { value: 0 }, uAmt: { value: 0 }, uPx: { value: 400 }, uCol: { value: new THREE.Color(0.43, 0.285, 0.175) } };
+  /** The sand combed by the jets so far, 0..1: the ground's own mark grows with it. */
+  private combed = 0;
+  onJet?: (k: number) => void;
   private overlay: HTMLDivElement;
   private tele: HTMLDivElement;
   private caption: HTMLDivElement;
@@ -94,7 +100,7 @@ export class MarsLanding {
     this.site = site.clone();
     // The chassis origin rides above the wheels' contact: keep that height at touchdown.
     this.ride = roverModel.position.y - site.y;
-    this.rover = roverModel.clone(true);
+    this.rover = buildPerseveranceGlb(true)?.root ?? roverModel.clone(true);
     this.rover.visible = true;
     this.group.add(this.rover);
     // Descent stage: a frame over the rover with three propellant tanks, four engine
@@ -114,14 +120,57 @@ export class MarsLanding {
     g.ellipse(16, 20, 9, 44, 0, 0, Math.PI * 2);
     g.fill();
     const plumeTex = new THREE.CanvasTexture(c);
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.9, 0.35, 3.1), metal);
-    this.stage.add(frame);
-    for (const [x, z] of [[0.75, 0.6], [-0.75, 0.6], [0, -0.85]] as const) {
-      const tank = new THREE.Mesh(new THREE.SphereGeometry(0.48, 20, 14), gold);
-      tank.position.set(x, 0.45, z);
+    // An open truss of tubes round the tanks (the flight article's photographs, KSC 2020).
+    const black = new THREE.MeshStandardMaterial({ color: 0x1b1b1d, metalness: 0.35, roughness: 0.5 });
+    const foil = new THREE.MeshStandardMaterial({ color: 0xb9b4a8, metalness: 0.7, roughness: 0.38 });
+    const Y = new THREE.Vector3(0, 1, 0);
+    const beam = (a: number[], b: number[], r: number, m: THREE.Material) => {
+      const A = new THREE.Vector3(...a), d = new THREE.Vector3(...b).sub(A), o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, d.length(), 10), m);
+      o.position.copy(A).addScaledVector(d, 0.5);
+      o.quaternion.setFromUnitVectors(Y, d.normalize());
+      this.stage.add(o);
+    };
+    const ring = [[1.3, 0.7], [0.75, 1.35], [-0.75, 1.35], [-1.3, 0.7], [-1.3, -0.7], [-0.75, -1.35], [0.75, -1.35], [1.3, -0.7]];
+    ring.forEach(([x, z], k) => {
+      const [u, w] = ring[(k + 1) % 8];
+      beam([x, -0.12, z], [u, -0.12, w], 0.045, metal);
+      beam([x * 0.86, 0.3, z * 0.86], [u * 0.86, 0.3, w * 0.86], 0.035, metal);
+      beam([x, -0.12, z], [u * 0.86, 0.3, w * 0.86], 0.022, black);
+      beam([x, -0.12, z], [x * 0.86, 0.3, z * 0.86], 0.03, metal);
+      beam([x * 0.86, 0.3, z * 0.86], [x * 0.28, 0.36, z * 0.28], 0.028, metal);
+    });
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.34, 24), foil);
+    hub.position.y = 0.02;
+    this.stage.add(hub);
+    // Avionics boxes and the landing radar's dishes looking down.
+    for (const [x, y, z, a, b, d, m] of [[0.95, 0.14, -0.35, 0.34, 0.26, 0.5, foil], [-0.98, 0.14, -0.3, 0.3, 0.24, 0.42, black], [0, 0.5, 0.95, 0.5, 0.18, 0.3, foil]] as [number, number, number, number, number, number, THREE.Material][]) {
+      const o = new THREE.Mesh(new THREE.BoxGeometry(a, b, d), m);
+      o.position.set(x, y, z);
+      this.stage.add(o);
+    }
+    for (let k = 0; k < 5; k++) {
+      const o = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.05, 20), foil);
+      o.position.set(-0.55 + k * 0.27, -0.24 - 0.03 * (k % 2), -1.42);
+      o.rotation.x = 0.25 * ((k % 3) - 1);
+      this.stage.add(o);
+    }
+    for (const [x, z] of [[0.68, 0.45], [-0.68, 0.45], [0, -0.78]] as const) {
+      const tank = new THREE.Mesh(new THREE.SphereGeometry(0.46, 28, 18), gold);
+      tank.position.set(x, 0.28, z);
       this.stage.add(tank);
+      const band = new THREE.Mesh(new THREE.TorusGeometry(0.465, 0.014, 6, 36), black);
+      band.position.copy(tank.position);
+      band.rotation.x = Math.PI / 2;
+      this.stage.add(band);
+    }
+    for (const sx of [1, -1]) {
+      const he = new THREE.Mesh(new THREE.SphereGeometry(0.2, 18, 12), black);
+      he.position.set(sx * 0.62, 0.42, -0.42);
+      this.stage.add(he);
     }
     for (const [x, z] of [[1.35, 1.45], [-1.35, 1.45], [1.35, -1.45], [-1.35, -1.45]] as const) {
+      beam([x * 0.72, 0.1, z * 0.78], [x, -0.1, z], 0.06, metal);
+      beam([x, -0.1, z - 0.3], [x, -0.1, z + 0.3], 0.05, black);
       for (const o of [-0.22, 0.22]) {
         const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.17, 0.42, 14, 1, true), dark);
         noz.material.side = THREE.DoubleSide;
@@ -159,32 +208,17 @@ export class MarsLanding {
     // Three bridles from the descent stage to the rover.
     this.bridles = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(18), 3)), new THREE.LineBasicMaterial({ color: 0xe0dcd2 }));
     this.bridles.frustumCulled = false;
+    // And the umbilical: a loosely coiled white cable beside them (COIL m long, squeezed until it is paid out).
+    const coil = new THREE.CatmullRomCurve3(Array.from({ length: 241 }, (_, i) => {
+      const k = i / 240, a = k * Math.PI * 2 * 22, r = 0.045 + 0.02 * Math.sin(k * 23) * Math.sin(k * Math.PI), sag = 0.22 * Math.sin(k * Math.PI);
+      return new THREE.Vector3(Math.cos(a) * r + sag, k * COIL, Math.sin(a) * r + sag * 0.5);
+    }));
+    this.umbilical = new THREE.Mesh(new THREE.TubeGeometry(coil, 900, 0.011, 5), new THREE.MeshStandardMaterial({ color: 0xded8ca, roughness: 0.8 }));
+    this.umbilical.frustumCulled = false;
+    this.scene.add(this.umbilical);
     this.scene.add(this.bridles);
     this.scene.add(this.group);
-    // Dust blown by the engines over the last ~25 m (much more than on the Moon: Mars has
-    // air to carry it, it billows and drifts).
-    const mat = new THREE.ShaderMaterial({
-      uniforms: this.dustU,
-      transparent: true,
-      depthWrite: false,
-      vertexShader: 'varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: /* glsl */ `
-        varying vec3 vL; uniform float uTime, uAmt;
-        uint hu(uvec2 v) { v = v * 1664525u + 1013904223u; v.x += v.y * 1664525u; v.y += v.x * 1013904223u; v ^= v >> 16u; return v.x * 747796405u + v.y; }
-        float hn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-          #define H(o) (float(hu(uvec2(ivec2(i + o) + 4096))) * (1.0 / 4294967295.0))
-          return mix(mix(H(vec2(0,0)), H(vec2(1,0)), f.x), mix(H(vec2(0,1)), H(vec2(1,1)), f.x), f.y); }
-        void main() {
-          float r = length(vL.xz), a = atan(vL.z, vL.x);
-          float bill = hn(vec2(a * 5.0, r * 0.12 - uTime * 0.9)) * 0.6 + hn(vec2(a * 11.0 + 3.0, r * 0.3 - uTime * 1.7)) * 0.4;
-          float dens = smoothstep(0.25, 0.8, bill) * smoothstep(2.0, 8.0, r) * (1.0 - smoothstep(18.0, 40.0 * uAmt + 10.0, r));
-          gl_FragColor = vec4(vec3(0.55, 0.42, 0.3), dens * uAmt * 0.7);
-        }`,
-    });
-    this.dust = new THREE.Mesh(new THREE.CircleGeometry(60, 64).rotateX(-Math.PI / 2), mat);
-    this.dust.position.copy(this.site).add(new THREE.Vector3(0, 0.6, 0));
-    this.dust.visible = false;
-    this.scene.add(this.dust);
+    this.buildDust();
     this.startSound();
 
     this.overlay = document.createElement('div');
@@ -212,6 +246,114 @@ export class MarsLanding {
     this.overlay.append(this.tele, this.caption, hint);
     document.body.appendChild(this.overlay);
     this.say(t('mlandStart'), 7);
+  }
+
+  /**
+   * Dust under the engines, after the descent stage's own film (PIA24431, PIA24546): no cloud at
+   * first but thin sheets that race out along the ground from under the two pairs of engines,
+   * combed into bent streaks; where the two flows meet the dust is thrown up. Further out the
+   * air brakes the sheets and they roll up into billows that drift off.
+   */
+  private buildDust(): void {
+    const HASH = /* glsl */ `
+      uint hu(uvec3 v) { v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; return v.z + v.x * v.y; }
+      float hh(ivec3 i) { return float(hu(uvec3(i + 65536)) >> 8u) * (1.0 / 16777216.0); }
+      float hn(vec3 p) { ivec3 i = ivec3(floor(p)); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        vec4 a = vec4(hh(i), hh(i + ivec3(1,0,0)), hh(i + ivec3(0,1,0)), hh(i + ivec3(1,1,0)));
+        vec4 b = vec4(hh(i + ivec3(0,0,1)), hh(i + ivec3(1,0,1)), hh(i + ivec3(0,1,1)), hh(i + ivec3(1,1,1)));
+        vec4 c = mix(a, b, f.z); return mix(mix(c.x, c.y, f.x), mix(c.z, c.w, f.x), f.y); }`;
+    // The sheets lie on the ground itself.
+    const g = new THREE.RingGeometry(0.2, 62, 96, 40);
+    g.rotateX(-Math.PI / 2);
+    const p = g.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      // (Rings closer together towards the middle.)
+      const r = Math.hypot(p.getX(i), p.getZ(i)), k = (r / 62) ** 0.7;
+      p.setXYZ(i, p.getX(i) * k, 0, p.getZ(i) * k);
+      p.setY(i, this.terrain.height(this.site.x + p.getX(i), this.site.z + p.getZ(i)) - this.site.y + 0.16 + 0.012 * r);
+    }
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.dustU,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: 'varying vec3 vL; void main(){ vL = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: /* glsl */ `
+        varying vec3 vL; uniform float uTime, uAmt; uniform vec3 uCol;
+        ${HASH}
+        float sheet(vec2 d, float seed) {
+          float l = length(d);
+          vec2 u = d / max(l, 1e-3);
+          // The streaks bend and waver as the engines are throttled.
+          float bend = (hn(vec3(d * 0.16, uTime * 0.35 + seed)) - 0.5) * 0.5;
+          u = vec2(u.x - u.y * bend, u.y + u.x * bend);
+          float px = fwidth(l) / max(l, 0.3);
+          float a = hn(vec3(u * 9.0 + seed, l * 0.16 - uTime * 2.6));
+          float b = hn(vec3(u * 24.0 + seed, l * 0.3 - uTime * 4.4));
+          float c = hn(vec3(u * 60.0 + seed, l * 0.5 - uTime * 6.0));
+          float s = a * 0.45 + mix(b, 0.5, smoothstep(0.02, 0.05, px)) * 0.35 + mix(c, 0.5, smoothstep(0.008, 0.02, px)) * 0.2;
+          float gust = 0.6 + 0.8 * hn(vec3(u * 1.6 + seed, l * 0.07 - uTime * 0.9));
+          return smoothstep(0.32, 0.95, s) * gust * smoothstep(0.5, 3.0, l) * exp(-l / (7.0 + 15.0 * uAmt));
+        }
+        void main() {
+          vec2 q = vL.xz, c = vec2(3.1, 1.3);
+          float side = dot(q, c) / 3.36;
+          float m = smoothstep(-0.7, 0.7, side + (hn(vec3(q * 0.5, uTime * 0.8)) - 0.5) * 1.6);
+          float d = mix(sheet(q + c, 3.0), sheet(q - c, 11.0), m);
+          // Where the flows meet the dust stands up as a ragged wall.
+          float wall = exp(-side * side * 1.6) * smoothstep(0.35, 0.8, hn(vec3(q * 0.7, uTime * 2.2))) * exp(-length(q) / 14.0);
+          float dens = (1.0 - exp(-(d * 1.35 + wall * 0.35 + 0.12 * exp(-length(q) / 16.0)) * uAmt)) * 0.8 * (1.0 - smoothstep(44.0, 61.0, length(q)));
+          gl_FragColor = vec4(uCol, dens);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const disc = new THREE.Mesh(g, mat);
+    disc.renderOrder = 3;
+    // Billows: soft puffs, each on its own way out and up.
+    const N = 260, seed = new Float32Array(N * 4), b = new THREE.BufferGeometry(), rnd = mulberry32(218);
+    for (let i = 0; i < N * 4; i++) seed[i] = rnd();
+    b.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+    b.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
+    const puffs = new THREE.Points(b, new THREE.ShaderMaterial({
+      uniforms: this.dustU,
+      transparent: true,
+      depthWrite: false,
+      vertexShader: /* glsl */ `
+        attribute vec4 aSeed; uniform float uTime, uAmt, uPx; varying float vA; varying vec2 vS;
+        void main() {
+          float life = 5.0 + 5.0 * aSeed.y, k = fract(uTime / life + aSeed.x), a = aSeed.z * 6.2831853;
+          float born = floor(uTime / life + aSeed.x);
+          a += born * 2.4;
+          // Thrown out fast, braked by the air, then carried by the wind.
+          float r = 4.0 + 34.0 * (1.0 - exp(-k * 2.2)) * (0.55 + 0.6 * aSeed.w);
+          vec3 p = vec3(cos(a) * r, 0.4 + (0.6 + 6.5 * aSeed.w * aSeed.y) * k * k + 1.2 * k, sin(a) * r) + vec3(5.0, 0.0, 2.0) * k * k;
+          vec4 mv = modelViewMatrix * vec4(p, 1.0);
+          float size = (1.6 + 7.5 * k) * (0.6 + 0.8 * aSeed.w);
+          vA = uAmt * smoothstep(0.0, 0.12, k) * (1.0 - k) * (1.0 - k) * 0.34 * smoothstep(1.0, 9.0, -mv.z);
+          vS = aSeed.xy * 37.0;
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = min(size * uPx * projectionMatrix[1][1] / max(-mv.z, 0.5), 900.0);
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uCol; uniform float uTime; varying float vA; varying vec2 vS;
+        ${HASH}
+        void main() {
+          vec2 q = gl_PointCoord * 2.0 - 1.0;
+          float n = hn(vec3(q * 1.7 + vS, uTime * 0.25)) * 0.65 + hn(vec3(q * 4.1 + vS, uTime * 0.4)) * 0.35;
+          float a = vA * smoothstep(1.0, 0.1, length(q) + (n - 0.5) * 0.9);
+          if (a < 0.003) discard;
+          gl_FragColor = vec4(uCol * (0.9 + 0.25 * n - 0.12 * q.y), a);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    }));
+    puffs.frustumCulled = false;
+    puffs.renderOrder = 4;
+    this.dust.add(disc, puffs);
+    this.dust.position.copy(this.site);
+    this.dust.visible = false;
+    this.scene.add(this.dust);
   }
 
   private startSound(): void {
@@ -285,7 +427,7 @@ export class MarsLanding {
     this.rover.rotation.set(sway, -0.6, sway * 0.6);
     // Under the chute the whole stack swings (pendulum ~6 s), coning.
     const swing = tt < T_BS ? 0.08 * Math.sin(tt * 1.05) : 0;
-    const stageY = tt < T_SKY ? rp.y + 1.6 : Math.max(rp.y + 1.6 + cable, this.site.y + this.ride + 21.2);
+    const stageY = rp.y + 1.6 + cable;
     let sp = new THREE.Vector3(rp.x, stageY, rp.z);
     // After touchdown: the bridles are cut and the stage flies off to crash ~650 m away.
     if (tt > T_TD + 1) {
@@ -329,15 +471,21 @@ export class MarsLanding {
     }
     bp.needsUpdate = true;
     this.bridles.visible = on;
+    this.umbilical.visible = on;
+    this.umbilical.position.set(rp.x - 0.35, rp.y + 0.9, rp.z + 0.3);
+    this.umbilical.scale.y = Math.max(0.05, (sp.y - 0.2 - rp.y - 0.9) / COIL);
     // Engines: on from powered descent to the flyaway.
     const firing = tt > T_PD && tt < T_TD + 8;
     const thr = !firing ? 0 : tt < T_SKY - 4 ? 0.85 : tt < T_TD ? 0.45 : 1;
-    for (const p of this.plumes) (p.material as THREE.SpriteMaterial).opacity = thr * (0.3 + 0.1 * Math.random());
+    for (const p of this.plumes) (p.material as THREE.SpriteMaterial).opacity = this.view === 'down' ? 0 : thr * (0.3 + 0.1 * Math.random());
     // Dust under the engines (sky crane: ~21 m up).
-    const amt = firing ? THREE.MathUtils.clamp(1 - (sp.y - this.site.y - 15) / 25, 0, 1) : Math.max(0, this.dustU.uAmt.value - dt * 0.12);
+    // (Once raised it settles slowly.)
+    const amt = Math.max(firing ? THREE.MathUtils.clamp(1 - (sp.y - this.site.y - 15) / 25, 0, 1) : 0, this.dustU.uAmt.value - dt * 0.09);
     this.dustU.uAmt.value = amt;
     this.dustU.uTime.value += dt;
+    this.dustU.uPx.value = window.innerHeight * Math.min(window.devicePixelRatio, 2) * 0.5;
     this.dust.visible = amt > 0.01;
+    if (firing && amt > 0.3 && tt < T_TD + 3 && this.combed < 1) this.onJet?.((this.combed = Math.min(1, this.combed + (dt * amt) / 9)));
     // Sound: the wind on the chute (thin air: a muffled rush), then the engines.
     if (this.sound) {
       const wv = tt < T_BS ? 0.06 : 0.01;
@@ -422,7 +570,7 @@ export class MarsLanding {
       for (const s of this.sound.src) s.stop();
       void this.sound.ctx.close();
     }
-    for (const o of [this.group, this.backshell, this.heatShield, this.bridles, this.dust]) this.scene.remove(o);
+    for (const o of [this.group, this.backshell, this.heatShield, this.bridles, this.umbilical, this.dust]) this.scene.remove(o);
     this.overlay.remove();
     this.onDone?.();
   }

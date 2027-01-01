@@ -172,18 +172,31 @@ export class Tracks {
           imprint *= 0.5 + 0.5 * vn(v * 5.0 + u * 3.0);
           return -trough - 0.14 * imprint + berm;
         }
+        float vn2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y); }
+        // One set of grooves, n cleats apart; each bar lands a little differently and crumbles here and there.
+        float bars(float u, float v, float bow, float n) {
+          float q = (v + bow) / n, k = floor(q);
+          float c = abs(fract(q + (vn(u * 6.0 + k * 3.7) - 0.5) * 0.12) - 0.5) * 2.0;
+          return smoothstep(0.34, 0.74, c);
+        }
         // Mars: the rim presses a flat bed into the fine dust and every cleat cuts its own clean
         // groove (Navcam and Hazcam frames): metres, x = height, y = how deep in a groove.
-        vec2 press(float u, float v, float d, float fine) {
-          float s = v * uPitch;
-          float a = abs(u + (vn(s * 3.1) - 0.5) * 0.05 + (vn(s * 17.0 + 11.0) - 0.5) * 0.03);
-          float bed = 1.0 - smoothstep(0.97, 1.05, a);
-          float berm = exp(-pow((a - 1.09) / 0.06, 2.0)) * (0.1 + 0.5 * vn(s * 9.0 + 2.0) * vn(s * 31.0));
+        // lod: too far to tell neighbouring grooves apart, every second, then every fourth is drawn.
+        vec2 press(float u, float v, float d, float lod, float near) {
+          float s = v * uPitch, x = u * uHalfW;
+          // (The rim of the print crumbles: hand-wide slumps, then single crumbs.)
+          float a = abs(u) + (vn2(vec2(s * 7.0, x * 7.0)) - 0.5) * 0.16 + (vn2(vec2(s * 38.0, x * 38.0)) - 0.5) * 0.13 * near;
+          float bed = 1.0 - smoothstep(0.9, 1.04, a);
+          float berm = exp(-pow((a - 1.08) / 0.1, 2.0)) * (0.15 + 0.75 * vn2(vec2(s * 11.0, u * 2.0)) * mix(0.6, vn2(vec2(s * 60.0, x * 60.0)) * 1.3, near));
           // Perseverance: bars bowed a little; Curiosity: a zigzag across the rim.
           float bow = mix(0.45 * u * u, 0.9 * abs(fract(u * 1.5 + 0.25) * 2.0 - 1.0), uZig);
-          float c = abs(fract(v + bow + (vn(u * 7.0 + floor(v) * 3.7) - 0.5) * 0.08) - 0.5) * 2.0;
-          float g = smoothstep(0.42, 0.72, c) * bed * fine * (0.75 + 0.25 * vn(s * 5.0 + 20.0));
-          return vec2(-bed * d + berm * d - g * min(0.007, d * 1.2), g);
+          float l = clamp(lod, 0.0, 2.0), l0 = min(floor(l), 1.0), n = exp2(l0);
+          float g = mix(bars(u, v, bow, n), bars(u, v, bow, n * 2.0), smoothstep(0.0, 1.0, l - l0)) * (1.0 - smoothstep(2.0, 3.0, lod));
+          // Firm patches take a faint print, loose ones slump back into the groove.
+          float keep = 0.45 + 0.55 * smoothstep(0.22, 0.55, vn2(vec2(s * 4.0 + 20.0, x * 5.0)));
+          g *= bed * keep * (0.8 + 0.2 * vn2(vec2(s * 50.0, x * 50.0)));
+          float crumb = (vn2(vec2(s * 85.0, x * 85.0)) - 0.5) * 0.0022 * near * (1.0 - smoothstep(1.1, 1.3, a));
+          return vec2(-bed * d * 0.8 + berm * d + crumb - g * min(0.011, d * 1.5), g);
         }
         // Clods pushed out onto the berms: small bright/dark specks.
         float clods(float u, float v) {
@@ -201,18 +214,25 @@ export class Tracks {
           float L0 = max(uSun.y, 0.02);
           float fade = (1.0 - smoothstep(80.0, 160.0, length(vW - cameraPosition))) * (1.0 - smoothstep(1.3, ${BERM.toFixed(2)}, abs(u)));
           if (uCleats > 0.0) {
-            if (abs(u) > 1.12) discard;
-            float px = fwidth(v), fine = 1.0 - smoothstep(0.25, 0.6, px), ev = max(0.06, px * 0.5), eu = max(0.015, fwidth(u) * 0.5);
-            vec2 c0 = press(u, v, d, fine);
-            float gA = (press(u + eu, v, d, fine).x - press(u - eu, v, d, fine).x) / (2.0 * eu * uHalfW);
-            float gF = (press(u, v + ev, d, fine).x - press(u, v - ev, d, fine).x) / (2.0 * ev * uPitch);
+            // (A ragged outline: a straight one reads as a ribbon laid on the ground.)
+            float s = v * uPitch, out0 = abs(u) + (vn2(vec2(s * 9.0 + 5.0, u * 2.0)) - 0.5) * 0.3 + (vn2(vec2(s * 45.0, u * 6.0)) - 0.5) * 0.14;
+            if (out0 > 1.2) discard;
+            // Pixels per cleat: from half a period on the next coarser set takes over (Nyquist).
+            float px = max(length(vec2(dFdx(v), dFdy(v))), 1e-4), lod = log2(px / 0.24), near = 1.0 - smoothstep(0.004, 0.012, px * uPitch);
+            float ev = max(0.06, px * 0.5), eu = max(0.02, fwidth(u) * 0.5);
+            vec2 c0 = press(u, v, d, lod, near);
+            float gA = (press(u + eu, v, d, lod, near).x - press(u - eu, v, d, lod, near).x) / (2.0 * eu * uHalfW);
+            float gF = (press(u, v + ev, d, lod, near).x - press(u, v - ev, d, lod, near).x) / (2.0 * ev * uPitch);
             vec3 nm = normalize(vec3(0.0, 1.0, 0.0) - side * gA - fwd * gF);
             float sm = sunMaskAt(vW.xz);
             float fm = (uAmb + max(dot(nm, uSun), 0.0) * sm) / (uAmb + L0 * sm);
-            float in0 = smoothstep(0.0, 0.9, -c0.x / d) * smoothstep(0.0, 0.004, d);
+            float on = smoothstep(0.0, 0.004, d), in0 = (1.0 - smoothstep(0.88, 1.06, out0)) * on;
             // (Too far to tell the grooves apart: their mean shade.)
-            float ao = 1.0 - 0.26 * mix(0.42 * in0, c0.y, fine);
-            vec3 mm = mix(1.0, mix(1.0, clamp(fm, 0.4, 1.7), 0.8) * ao, smoothstep(0.0, 0.004, d)) * mix(vec3(1.0), uFresh, in0);
+            float far = smoothstep(2.0, 3.0, lod);
+            float ao = 1.0 - 0.34 * mix(c0.y, 0.42 * in0, far);
+            // The ridges between the cleats keep the pale dust, the grooves open the dark soil; not evenly.
+            float soil = in0 * mix(0.35 + 0.65 * c0.y, 0.62, far) * (0.7 + 0.5 * vn2(vec2(s * 1.7, 4.0 + u)));
+            vec3 mm = mix(1.0, mix(1.0, clamp(fm, 0.35, 1.8), 0.85) * ao, on) * mix(vec3(1.0), uFresh, soil);
             gl_FragColor = vec4(clamp(mix(vec3(1.0), mm, fade) * 0.5, 0.0, 1.0), 1.0);
             return;
           }
