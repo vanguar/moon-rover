@@ -203,7 +203,8 @@ export class Rover {
     const scale = (mass * g) / (620 * 1.62);
     this.brakeDamp = 60 * scale * (spec.wheelRadius / 0.41);
     this.steerK = 3000 * scale;
-    this.tyreK = 6500 * scale;
+    // (LRV: the mesh flattens by 7.6 cm under 250 N.)
+    this.tyreK = 3300 * scale;
     const wheelMass = Math.max(0.3, mass * 0.01);
     const linkMass = Math.max(0.15, mass * 0.005);
 
@@ -706,8 +707,7 @@ export class Rover {
         const m = u.mount.translation(), mr = u.mount.rotation();
         comp = this.tv.set(sp.x - m.x, sp.y - m.y, sp.z - m.z).applyQuaternion(this.tq.set(mr.x, mr.y, mr.z, mr.w).invert()).y - u.at.y;
       }
-      const preload = this.sides.length ? 0 : 0.4 * this.spec.travel;
-      this.wheelLoad[i] = contact ? Math.max(0, this.springK * (comp + preload)) : 0;
+      this.wheelLoad[i] = contact ? Math.max(0, this.springK * comp) : 0;
 
       // Tyre flattening from the wheel load; motion blur of chevrons beyond ~1/3 pitch per frame (LRV wire-mesh tyre).
       if (wv.uniforms && wv.blurMat && wv.chevronMat) {
@@ -784,17 +784,44 @@ export class Rover {
     this.teleport(x, y, z, q);
   }
 
-  /** Chassis origin height above the ground for a teleport (wheels just touching). */
-  rideHeight(): number {
-    return -this.spec.axleY + this.wheelRadius + 0.12;
-  }
-
   /** Put the rover back on its wheels, keeping its heading. */
   reset(): void {
     const t = this.body.translation();
     const { heading } = this.attitude();
     const yaw = -THREE.MathUtils.degToRad(heading) + Math.PI;
-    this.teleport(t.x, this.terrain.height(t.x, t.z) + this.rideHeight(), t.z, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw));
+    this.placeOn(t.x, t.z, yaw);
+  }
+
+  private placeOn(x: number, z: number, yaw: number): void {
+    const { y, q } = this.standing(x, z, yaw);
+    this.teleport(x, y, z, q);
+  }
+
+  /**
+   * The pose on its wheels at (x, z), leaning as the ground there does, every wheel and the belly just
+   * clear of ground and stones. (Set down level on a slope, the wheels of the uphill side were
+   * under the surface, and the rover hung there on its belly for good.)
+   */
+  standing(x: number, z: number, yaw: number): { y: number; q: THREE.Quaternion } {
+    const { spec, terrain } = this, turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+    const ground = (p: THREE.Vector3) => terrain.height(x + p.x, z + p.z);
+    // Slope between the outermost wheels, along and across.
+    const half = (axis: 0 | 1) => Math.max(...spec.wheels.map((w) => Math.abs(w[axis])));
+    const X = new THREE.Vector3(half(0), 0, 0).applyQuaternion(turn), Z = new THREE.Vector3(0, 0, half(1)).applyQuaternion(turn), m = new THREE.Vector3();
+    const rise = (e: THREE.Vector3) => (ground(e) - ground(m.copy(e).negate())) / 2;
+    X.y = rise(X);
+    Z.y = rise(Z);
+    const n = new THREE.Vector3().crossVectors(Z, X).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), n).multiply(turn);
+    let y = -Infinity;
+    const clear = (at: THREE.Vector3, r: number) => {
+      at.applyQuaternion(q);
+      y = Math.max(y, Math.max(ground(at), this.rockTop(x + at.x, z + at.z)) + r / n.y - at.y);
+    };
+    for (const [wx, wz] of spec.wheels) for (const e of [-0.7, 0, 0.7]) clear(new THREE.Vector3(wx, spec.axleY, wz + e * this.wheelRadius), this.wheelRadius * Math.sqrt(1 - e * e));
+    const { half: b, offset: o } = spec.body;
+    for (const i of [-1, 0, 1]) for (const j of [-1, -0.5, 0, 0.5, 1]) clear(new THREE.Vector3(o[0] + i * b[0], o[1] - b[1], o[2] + j * b[2]), 0);
+    return { y: y + 0.05, q };
   }
 
   /** New mission: a fresh rover. */
@@ -818,7 +845,7 @@ export class Rover {
   }
 
   placeAt(x: number, z: number, yaw: number): void {
-    this.teleport(x, this.terrain.height(x, z) + this.rideHeight(), z, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw));
+    this.placeOn(x, z, yaw);
     this.prevPos.set(x, 0, z);
     this.odometer = 0;
   }

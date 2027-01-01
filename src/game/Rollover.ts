@@ -27,7 +27,7 @@ export interface RolloverHost {
     body: { linvel(): { x: number; y: number; z: number }; angvel(): { x: number; y: number; z: number } };
     forwardVector(out: THREE.Vector3): THREE.Vector3;
     setPose(x: number, y: number, z: number, q: THREE.Quaternion): void;
-    rideHeight(): number;
+    standing(x: number, z: number, yaw: number): { y: number; q: THREE.Quaternion };
   };
   crew: { a: Astronaut; holder: THREE.Group; cdr: boolean }[];
   ground(x: number, z: number): number;
@@ -43,6 +43,8 @@ const PUSH_T = 4.5;
 export class Rollover {
   phase: Phase = 'idle';
   private t = 0;
+  /** Height of the rover once it stands. */
+  private y1 = 0;
   private still = 0;
   private walkers: { a: Astronaut; cdr: boolean; target: THREE.Vector3 }[] = [];
   private q0 = new THREE.Quaternion();
@@ -135,7 +137,9 @@ export class Rollover {
           const f = r.forwardVector(this.tmp);
           f.y = 0;
           if (f.lengthSq() < 1e-4) f.set(0, 0, 1);
-          this.q1.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(f.x, f.z));
+          const s = r.standing(this.p0.x, this.p0.z, Math.atan2(f.x, f.z));
+          this.q1.copy(s.q);
+          this.y1 = s.y;
           this.h.crewSay(true, 'rollThree', 0.6);
         }
         break;
@@ -144,8 +148,7 @@ export class Rollover {
         // Heave: the first second the effort only builds, then the rover swings over.
         const k = THREE.MathUtils.smoothstep(this.t, 1.0, PUSH_T);
         const q = this.q0.clone().slerp(this.q1, k);
-        const gy = this.h.terrain.height(this.p0.x, this.p0.z) + r.rideHeight();
-        const y = THREE.MathUtils.lerp(Math.max(this.p0.y, gy), gy, k) + 0.35 * Math.sin(Math.PI * k);
+        const y = THREE.MathUtils.lerp(Math.max(this.p0.y, this.y1), this.y1, k) + 0.35 * Math.sin(Math.PI * k);
         r.setPose(this.p0.x, y, this.p0.z, q);
         if (this.t > 0.9) this.once('g1', () => this.h.crewSay(false, 'rollHeave', 1));
         if (this.t > 2.4) this.once('g2', () => this.h.crewSay(true, 'rollHeave2', 1));

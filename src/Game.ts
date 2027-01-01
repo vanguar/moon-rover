@@ -485,6 +485,7 @@ export class Game {
     const r = new Rover(this.physics, this.terrain, this.sunDir, x, z, yaw, spec);
     this.scene.add(r.object, r.damage.group);
     r.rockTop = (x, z) => this.rocks.surfaceAt(x, z);
+    r.placeAt(x, z, yaw);
     r.damage.onDone = (off, hanging) => this.toast(t('roverBroken').replace('{off}', String(off)).replace('{hang}', String(hanging)));
     void setModelDetail(r.model.root, this.q.roverDetail);
     r.isRock = (c) => this.rocks.sizeOf(c);
