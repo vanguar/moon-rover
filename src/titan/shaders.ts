@@ -331,9 +331,9 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
     // Where it has walked: the crust broken, the damp soil under it pressed flat, pits of the claws, crumbs round the rim.
     vec2 st; float over; vec3 trod = trodden(p, st, over); float pressed = clamp(-trod.x * 55.0, 0.0, 1.0);
     if (trod.y + trod.z > 0.004) {
-      s = s * (1.0 - 0.55 * trod.y) + st * 2.1; stone *= 1.0 - 0.6 * trod.y;
-      c = mix(c, c * mix(vec3(0.60, 0.56, 0.53), vec3(0.80, 0.78, 0.76), ice), 0.90 * trod.y * (1.0 - 0.4 * dune));
-      c *= 1.0 + 0.55 * trod.z * (1.0 - trod.y); cav *= 1.0 - 0.15 * pressed; c *= clamp(1.0 + 62.0 * over, 0.42, 1.55);
+      s = s * (1.0 - 0.55 * trod.y) + st * 1.6; stone *= 1.0 - 0.6 * trod.y;
+      c = mix(c, c * mix(vec3(0.60, 0.56, 0.53), vec3(0.80, 0.78, 0.76), ice), 0.52 * trod.y * (1.0 - 0.4 * dune));
+      c *= 1.0 + 0.55 * trod.z * (1.0 - trod.y); cav *= 1.0 - 0.15 * pressed; c *= clamp(1.0 + 26.0 * over, 0.66, 1.25);
     }
     vec3 n = normalize(vec3(-s.x, 1.0, -s.y));
     // Damp already (Huygens smelt methane); rain darkens it and fills the hollows.

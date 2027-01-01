@@ -5,6 +5,7 @@ import { loadTelegram, setupWebApp } from '../telegram';
 import { Splash } from './splash';
 import { Pace } from '../venus/pace';
 import { setupPaywall } from '../venus/paywall';
+import { setupExit } from '../venus/exit';
 import { stick } from '../venus/stick';
 import { Craft, HARD, HOLDS, WARMTHS } from './craft';
 import { Ground } from './ground';
@@ -196,6 +197,7 @@ const press = (b: HTMLElement, on: boolean) => {
   b.classList.toggle('on', on);
   b.setAttribute('aria-pressed', String(on));
 };
+setupExit();
 const mute = button('mute', 'sound', () => mute.classList.toggle('off', (sound.muted = !sound.muted)));
 const lampButton = button('lamp', 'lampButton', () => (lampWish = !lampOn));
 const alignButton = button('align', 'alignButton', () => {

@@ -1,3 +1,4 @@
+import { setupExit } from './exit';
 import { TOUCH } from './device';
 import * as THREE from 'three';
 import { ITCH } from '../platform';
@@ -235,6 +236,7 @@ function begin(): void {
 }
 for (const t of ['pointerdown', 'pointerup', 'keydown']) window.addEventListener(t, begin);
 document.addEventListener('visibilitychange', () => (document.hidden ? sound.suspend() : begun && sound.start()));
+setupExit();
 const mute = document.getElementById('mute')!;
 mute.setAttribute('aria-label', T('sound'));
 mute.addEventListener('click', () => mute.classList.toggle('off', (sound.muted = !sound.muted)));

@@ -9,10 +9,11 @@ export const NEAR_N = 1024, NEAR_CELL = 0.5, FAR_N = 512, FAR_CELL = 16;
 
 export class Ground {
   private near = new Float32Array(NEAR_N * NEAR_N);
+  private far = new Float32Array(FAR_N * FAR_N);
   private kinds = new Uint8Array(NEAR_N * NEAR_N * 4);
 
   constructor() {
-    const far = new Float32Array(FAR_N * FAR_N), o: Spot = { h: 0, bed: 0, dune: 0, ice: 0 };
+    const far = this.far, o: Spot = { h: 0, bed: 0, dune: 0, ice: 0 };
     const farKinds = new Uint8Array(FAR_N * FAR_N * 4);
     const fill = (d: Float32Array, kinds: Uint8Array, n: number, cell: number, fine: boolean) => {
       for (let j = 0, k = 0; j < n; j++)
@@ -116,16 +117,11 @@ export class Ground {
       }
   }
 
-  /** The surface as drawn: cubic B-spline of the 0.5 m map (the same in GLSL). */
+  /** The surface as drawn (height() in GLSL, shaders.ts): the 0.5 m map, toward its edge going over into the 16 m one. Both must
+   * stay alike, or stones hang in the air there and feet go through the ground. */
   height(x: number, z: number): number {
-    const lim = (v: number) => Math.min(NEAR_N - 4, Math.max(2, v / NEAR_CELL + NEAR_N / 2)), px = lim(x), pz = lim(z);
-    const ix = Math.floor(px), iz = Math.floor(pz), wx = bs(px - ix), wz = bs(pz - iz), d = this.near;
-    let h = 0;
-    for (let j = 0; j < 4; j++) {
-      const o = (iz + j - 1) * NEAR_N + ix - 1;
-      h += wz[j] * (wx[0] * d[o] + wx[1] * d[o + 1] + wx[2] * d[o + 2] + wx[3] * d[o + 3]);
-    }
-    return h;
+    const k = 1 - smooth(222, 250, Math.max(Math.abs(x), Math.abs(z)));
+    return (k > 0 ? k * spline(this.near, NEAR_N, NEAR_CELL, x, z) : 0) + (k < 1 ? (1 - k) * spline(this.far, FAR_N, FAR_CELL, x, z) : 0);
   }
   /** Uphill slope: dh/dx, dh/dz over a metre or so. */
   slope(x: number, z: number, r = 0.6): [number, number] {
@@ -168,6 +164,18 @@ function carveHighland(far: Float32Array, kinds: Uint8Array): void {
     kinds[i * 4 + 2] = Math.max(kinds[i * 4 + 2], 255 * smooth(1.5, 16, up) * (1 - 0.85 * wet));
     kinds[i * 4] = Math.max(kinds[i * 4], 120 * wet * smooth(1, 8, up));
   }
+}
+
+/** Cubic B-spline of a map n x n. */
+function spline(d: Float32Array, n: number, cell: number, x: number, z: number): number {
+  const px = Math.min(n - 4, Math.max(2, x / cell + n / 2)), pz = Math.min(n - 4, Math.max(2, z / cell + n / 2));
+  const ix = Math.floor(px), iz = Math.floor(pz), wx = bs(px - ix), wz = bs(pz - iz);
+  let h = 0;
+  for (let j = 0; j < 4; j++) {
+    const o = (iz + j - 1) * n + ix - 1;
+    h += wz[j] * (wx[0] * d[o] + wx[1] * d[o + 1] + wx[2] * d[o + 2] + wx[3] * d[o + 3]);
+  }
+  return h;
 }
 
 function bs(t: number): [number, number, number, number] {

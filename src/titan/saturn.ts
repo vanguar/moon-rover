@@ -184,16 +184,17 @@ export class Saturn {
       }
     }
     const t = this.age / this.lasts;
-    if (t > 1.9) {
+    if (t > 1.25) {
       uMeteor.value.w = uTrail.value.w = 0;
       return;
     }
-    // It flares up, breaks in the end, and its trail fades after it.
+    // It flares up, breaks in the end and is gone; its trail runs on after it and closes up within half a second
+    // (left standing it looked as if the meteor had stopped in mid-sky).
     const s = Math.min(1, t), head = t < 1 ? Math.min(1, t * 5) * (0.55 + 0.45 * t + 1.1 * Math.exp(-(((t - 0.82) / 0.07) ** 2))) * (0.88 + 0.12 * Math.sin(this.age * 47)) * Math.min(1, (1 - t) * 12) : 0;
-    const p = uMeteor.value, q = uTrail.value, back = Math.max(0, s - 0.5), v = new THREE.Vector3();
+    const p = uMeteor.value, q = uTrail.value, back = Math.min(0.999, Math.max(0, t - 0.5) + Math.max(0, t - 0.75) ** 2 * 2), v = new THREE.Vector3();
     v.copy(this.from).lerp(this.to, s).normalize();
     p.set(v.x, v.y, v.z, this.strong * head);
     v.copy(this.from).lerp(this.to, back).normalize();
-    q.set(v.x, v.y, v.z, this.strong * Math.min(1, t * 5) * (t < 1 ? 1 : ((1.9 - t) / 0.9) ** 2));
+    q.set(v.x, v.y, v.z, this.strong * Math.min(1, t * 5) * (t < 0.85 ? 1 : ((1.25 - t) / 0.4) ** 2));
   }
 }

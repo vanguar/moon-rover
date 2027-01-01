@@ -66,18 +66,20 @@ export class Tracks {
           r = abs(vQ.x) + 0.10 * w1 + 0.07 * w2; float ends = smoothstep(1.9, 1.1, abs(vQ.y)); in_ = smoothstep(1.02, 0.55, r) * ends; rim = smoothstep(0.80, 1.05, r) * smoothstep(1.5, 1.1, r) * ends;
           float lines = nz(vec2(vQ.x * 0.35 + vB.z * 0.01, 0.3)).b - 0.5; h = vB.x * (-in_ * (1.0 + 0.5 * lines) + rim * (0.45 + 1.1 * w2));
         } else {
-          float a = atan(vQ.x, vQ.y), lobe = abs(sin(a * 5.0)); r = length(vQ) + 0.05 * w1 + 0.045 * w2;
+          float a = atan(vQ.x, vQ.y), lobe = abs(sin(a * 5.0)), w0 = nz(vP * 0.8 + vB.z * 3.0).b - 0.5; r = length(vQ) + 0.14 * w1 + 0.06 * w2;
           // Ten gores pressed flat, soft ridges between them, soil shoved out and back at the push-off.
-          in_ = smoothstep(1.03, 0.90 - 0.06 * (1.0 - lobe), r); float back = 0.55 - 0.45 * vQ.y / max(r, 0.3) * min(1.0, vB.y);
-          rim = smoothstep(0.90, 1.06, r) * smoothstep(1.46, 1.08, r + 0.25 * w2) * (0.35 + back);
-          h = vB.x * (-in_ * (0.92 + 0.20 * smoothstep(0.3, 0.9, r) - 0.75 * (1.0 - smoothstep(0.05, 0.34, lobe)) * smoothstep(0.22, 0.5, r) * smoothstep(1.0, 0.8, r)) + rim * (0.42 + 1.2 * w2 + 0.8 * w3));
-          // Claws: ten pits, drawn out forward when it went fast.
-          float k = floor(a / 0.62832) + 0.5, at = k * 0.62832; vec2 c = vQ - vec2(sin(at), cos(at)) * 1.0; c.y -= clamp(c.y, 0.0, 0.16 * vB.y); float claw = smoothstep(0.125, 0.05, length(c) + 0.04 * w3);
-          h -= claw * (0.14 + 0.5 * vB.x); in_ = max(in_, claw);
+          // (Damp sand gives way unevenly: no clear-cut edge, here pressed firm, there hardly marked.)
+          in_ = smoothstep(1.12, 0.62 - 0.06 * (1.0 - lobe), r) * clamp(0.62 + 1.5 * w0 + 0.8 * w1, 0.12, 1.0); float back = 0.55 - 0.45 * vQ.y / max(r, 0.3) * min(1.0, vB.y);
+          rim = smoothstep(0.82, 1.08, r) * smoothstep(1.50, 1.06, r + 0.25 * w2) * (0.35 + back) * clamp(0.5 + 2.4 * w1 + 1.2 * w0, 0.0, 1.0);
+          h = vB.x * (-in_ * (0.92 + 0.20 * smoothstep(0.3, 0.9, r) - 0.4 * (1.0 - smoothstep(0.0, 0.5, lobe)) * smoothstep(0.22, 0.5, r) * smoothstep(1.0, 0.8, r)) + rim * (0.42 + 1.2 * w2 + 0.8 * w3));
+          // Claws: ten, but the sand falls in behind them: shallow scuffs, each of its own depth, some quite gone.
+          float k = floor(a / 0.62832) + 0.5; vec2 own = hash(ivec2(int(k * 2.0) + 40, int(vB.z * 9973.0))), o2 = hash(ivec2(int(k * 2.0) + 90, int(vB.z * 7919.0))); float at = (k + 0.5 * (o2.x - 0.5)) * 0.62832;
+          vec2 c = vQ - vec2(sin(at), cos(at)) * (0.90 + 0.14 * o2.y); c.y -= clamp(c.y, 0.0, (0.05 + 0.16 * vB.y) * own.y * 2.0); float claw = smoothstep(0.17, 0.02, length(c) + 0.10 * w2 + 0.06 * w3) * smoothstep(0.35, 1.0, own.x) * 0.7;
+          h -= claw * (0.07 + 0.35 * vB.x); in_ = max(in_, 0.6 * claw);
         }
         crumb = rim * smoothstep(-0.05, 0.22, w2 + 0.5 * w3); float cover = clamp(max(in_, rim * 1.6), 0.0, 1.0);
         if (cover < 0.01) discard;
-        gl_FragColor = vec4(h, clamp(in_ * (0.66 + 0.9 * w1 + 0.5 * w2) + 0.5 * rim * smoothstep(-0.1, 0.2, w1), 0.0, 1.0), crumb, cover);
+        gl_FragColor = vec4(h, clamp(in_ * (0.66 + 0.45 * w1 + 0.15 * w2) + 0.5 * rim * smoothstep(-0.1, 0.2, w1), 0.0, 1.0), crumb, cover);
       }`,
     });
     const m = new THREE.Mesh(g, this.mat);
