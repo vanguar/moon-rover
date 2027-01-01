@@ -25,6 +25,7 @@ import { disposeTree } from './render/dispose';
 import { ROVERS, type RoverSpec } from './rover/specs';
 import { Astronaut, prepareSuit } from './eva/Astronaut';
 import { EvaCamera } from './eva/EvaCamera';
+import { EvaControl } from './eva/EvaControl';
 import { Cave, type CaveMeta } from './terrain/Cave';
 import { azElDir, marsSun, solRate } from './astro/marsSun';
 import { hazeDensity, installHaze } from './render/haze';
@@ -169,6 +170,8 @@ export class Game {
   autoQuality: boolean;
   cameraMode: CameraMode = 'cabin';
   private evaCam: EvaCamera | null = null;
+  private evaCtl = new EvaControl();
+  private evaT0 = 0; // when he stepped off
   /** Watches every frame and sheds load at the first signs of stutter. */
   readonly governor = new LoadGovernor();
   /** CPU time of the previous frame (update + draw submission), s. */
@@ -731,6 +734,10 @@ export class Game {
     this.orbit.pitch = 0.3;
     if (this.cameraMode !== 'chase') this.setCameraMode('chase');
     (this.evaCam ??= new EvaCamera(this.terrain)).start(this.eva);
+    this.evaCtl.start(this.eva.yaw);
+    this.evaT0 = this.time;
+    this.look.pitch = -0.12;
+    this.input.heliMode = true; // the joystick alone walks him, the pedal is the jump
     this.toast(t('evaOut'));
     if (this.sky) this.radio.say('evaOut', { delay: 1 });
   }
@@ -773,6 +780,8 @@ export class Game {
     if (this.cameraMode === 'partner' || this.cameraMode === 'tv') this.setCameraMode('chase');
     this.camera.fov = this.baseFov;
     if (!this.eva) return;
+    this.input.heliMode = false;
+    this.look.yaw = 0;
     this.scene.remove(this.eva.object);
     this.eva.dispose();
     this.eva = null;
@@ -816,7 +825,8 @@ export class Game {
     el.innerHTML =
       `<b>${t('evaTitle')}</b><br>` +
       `${t('evaSpeed')} <b>${(a.speed * 3.6).toFixed(1)}</b> ${t('evaKmh')} · ${t('evaToRover')} <b>${d.toFixed(0)}</b> ${t('hM')} · O₂ <b>${fmtHM(this.o2)}</b>` +
-      `<div class="hk">${t((d < 4 ? 'evaKeysNear' : 'evaKeys') + (isMobile ? 'Touch' : ''))}</div>`;
+      // (The keys for the first half a minute, and how to get back in beside the rover.)
+      (this.time - this.evaT0 < 30 || d < 4 ? `<div class="hk">${t((d < 4 && this.time - this.evaT0 > 8 ? 'evaKeysNear' : 'evaKeys') + (isMobile ? 'Touch' : ''))}</div>` : '');
   }
 
   /** Swap the rover in place (menu selection), keeping position and heading. */
@@ -1101,7 +1111,12 @@ export class Game {
       const dx = (e.clientX - lx) * 0.005, dy = (e.clientY - ly) * 0.005;
       lx = e.clientX;
       ly = e.clientY;
-      if (this.cameraMode === 'top') {
+      if (this.eva) {
+        // Where he looks is where "forward" goes (the slow swing round to his face becomes the view).
+        this.evaCtl.drag(this.cameraMode === 'chase' ? (this.evaCam?.takeIdle() ?? 0) - dx : -dx);
+        if (this.cameraMode === 'cabin') this.look.pitch = THREE.MathUtils.clamp(this.look.pitch - dy, -1.0, 1.2);
+        else if (this.cameraMode === 'chase') this.orbit.pitch = THREE.MathUtils.clamp(this.orbit.pitch + dy, -0.1, 1.3);
+      } else if (this.cameraMode === 'top') {
         this.orbit.yaw -= dx;
       } else if (this.cameraMode === 'cabin') {
         this.sunTrack = false;
@@ -1115,7 +1130,7 @@ export class Game {
     const end = (e: PointerEvent) => { if (e.pointerId === id) id = null; };
     el.addEventListener('pointerup', end);
     el.addEventListener('pointercancel', end);
-    el.addEventListener('dblclick', () => { this.look.yaw = 0; this.look.pitch = -0.12; this.orbit.yaw = 0; });
+    el.addEventListener('dblclick', () => { if (this.eva) this.evaCtl.start(this.eva.yaw); this.look.yaw = 0; this.look.pitch = -0.12; this.orbit.yaw = 0; });
     el.addEventListener('wheel', (e) => {
       this.zoom(Math.sign(e.deltaY));
     }, { passive: true });
@@ -1412,9 +1427,9 @@ export class Game {
     }
     if (this.eva) {
       const d = this.input.drive;
-      // On a touch screen both pedals at once are the jump (there is no Space bar).
-      const both = isMobile && d.throttle > 0.5 && d.brake > 0.5;
-      this.eva.update(dt, { fwd: both ? 0 : d.throttle - d.brake, turn: d.steer, jump: d.handbrake || both });
+      const view = this.cameraMode === 'cabin' ? 'eyes' : this.cameraMode === 'partner' || this.cameraMode === 'tv' ? 'outside' : 'follow';
+      // (On a touch screen the jump is the pedal: there is no Space bar.)
+      this.eva.update(dt, this.evaCtl.steer(dt, this.eva, view, d.steer, d.throttle - d.brake, d.handbrake || (isMobile && this.input.lift > 0.3)));
       this.updateEvaHud();
     }
     rover.onContacts(this.physics.takeContacts());
@@ -2405,14 +2420,14 @@ export class Game {
         h.camAnchor.updateMatrixWorld();
         h.camAnchor.getWorldPosition(this.camera.position);
         h.camAnchor.getWorldQuaternion(this.camera.quaternion);
-        this.camera.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.look.pitch + 0.12, this.look.yaw, 0, 'YXZ')));
+        this.camera.quaternion.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(this.look.pitch + 0.12, this.eva ? this.evaCtl.gaze(this.eva) : this.look.yaw, 0, 'YXZ')));
         this.camera.near = 0.05;
       } else {
         const p = h.object.position;
         const top = this.cameraMode === 'top';
         const dr = this.input.drive;
         const ec = this.eva && this.evaCam && !top ? this.evaCam.chase(dt, this.eva, Math.abs(dr.throttle) + Math.abs(dr.brake) + Math.abs(dr.steer) > 0.05) : null;
-        const yaw = h.yaw + this.orbit.yaw + (ec ? this.evaCam!.idleYaw : 0);
+        const yaw = (this.eva ? this.evaCtl.yaw : h.yaw + this.orbit.yaw) + (ec ? this.evaCam!.idleYaw : 0);
         const d = top ? Math.max(6, this.topHeight * 0.3) : this.orbit.dist;
         // Aim at the helicopter's body, or at an astronaut's chest.
         const aimY = this.eva ? 1.2 : 0.3;

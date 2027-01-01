@@ -43,6 +43,8 @@ const DECEL = 0.8;
 const MAX_SLOPE = Math.tan(THREE.MathUtils.degToRad(25));
 const STEP = 0.3;
 const BODY_R = 0.32;
+/** Ways to try against an obstacle, rad off the course. */
+const SLIDE = [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9, 1.2, -1.2];
 const LOPE_V = 0.6;
 /** Half the width between the feet, m. */
 const STANCE = 0.165;
@@ -146,7 +148,7 @@ export class Astronaut {
   private jumpT = 0;
   /** Bank into a turn, rad (atan(v·ω/g)), and the turn rate. */
   private bank = 0;
-  private omega = 0;
+  omega = 0;
   private idleT = 0;
   private time = 0;
   private footY = { value: 0 };
@@ -453,12 +455,11 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
 
   update(dt: number, input: EvaInput): void {
     dt = Math.min(dt, 0.05);
-    const t = this.terrain;
     let along = this.vel.x * Math.sin(this.yaw) + this.vel.z * Math.cos(this.yaw);
     if (this.onGround) {
       // Turning: v²/r ≤ μ·g → the angular rate is limited by traction when running.
       const vAbs = Math.abs(along);
-      const omega = Math.min(1.6, (MU * G) / Math.max(vAbs, 0.25));
+      const omega = Math.min(2.2, (MU * G) / Math.max(vAbs, 0.25));
       this.yaw -= input.turn * omega * dt;
       this.omega = -input.turn * omega;
       const target = input.fwd >= 0 ? input.fwd * VMAX : input.fwd * VBACK;
@@ -480,30 +481,25 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
       }
     } else this.vel.y -= G * dt;
 
-    const nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
-    const run = Math.hypot(nx - this.pos.x, nz - this.pos.z);
-    if (run > 1e-5) {
-      const ux = (nx - this.pos.x) / run, uz = (nz - this.pos.z) / run;
-      const hNew = t.height(nx, nz);
-      const steep = Math.abs(t.height(nx + ux * 0.6, nz + uz * 0.6) - hNew) / 0.6 > MAX_SLOPE;
-      const ax = nx + ux * BODY_R, az = nz + uz * BODY_R;
-      const top = Math.max(this.ground(nx, nz), this.ground(ax, az)), terr = Math.max(hNew, t.height(ax, az));
-      const rise = top > terr + 0.01 ? top - this.pos.y : -Infinity;
-      // Against hardware: slide along it if one axis is free, else stop.
-      if (!steep && this.solid(nx, nz, BODY_R)) {
-        if (!this.solid(nx, this.pos.z, BODY_R)) this.pos.x = nx;
-        else if (!this.solid(this.pos.x, nz, BODY_R)) this.pos.z = nz;
-        this.vel.x = 0;
-        this.vel.z = 0;
-        along = 0;
-      } else if (steep || rise > (this.onGround ? STEP : 0.02)) {
-        this.vel.x = 0;
-        this.vel.z = 0;
-        along = 0;
-      } else {
-        this.pos.x = nx;
-        this.pos.z = nz;
+    const run = Math.hypot(this.vel.x, this.vel.z) * dt;
+    if (this.solid(this.pos.x, this.pos.z, BODY_R)) this.stepClear(dt);
+    else if (run > 1e-5) {
+      // Against hardware, a rock or a steep wall: along it, whichever way bends the path less.
+      const dir = Math.atan2(this.vel.x, this.vel.z);
+      let went = -1;
+      for (const off of SLIDE) {
+        const c = Math.cos(off), x = this.pos.x + Math.sin(dir + off) * run * c, z = this.pos.z + Math.cos(dir + off) * run * c;
+        if (this.blocked(x, z, Math.sin(dir + off), Math.cos(dir + off))) continue;
+        this.pos.x = x;
+        this.pos.z = z;
+        went = c;
+        break;
       }
+      if (went < 0) {
+        this.vel.x = 0;
+        this.vel.z = 0;
+        along = 0;
+      } else if (went < 1) along = THREE.MathUtils.clamp(along, -VMAX * went, VMAX * went);
     }
     const g = this.ground(this.pos.x, this.pos.z);
     if (this.onGround) {
@@ -529,6 +525,33 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
     this.animate(dt, along);
     this.sync();
     this.legs(dt, along);
+  }
+
+  /** Is there no way to (x, z), going in the direction (ux, uz)? */
+  private blocked(x: number, z: number, ux: number, uz: number): boolean {
+    const t = this.terrain, h = t.height(x, z), climb = (t.height(x + ux * 0.6, z + uz * 0.6) - h) / 0.6;
+    // (Already on a slope too steep, the way down is open.)
+    if (climb > MAX_SLOPE || (climb < -MAX_SLOPE && -climb > 1.05 * Math.abs(t.height(this.pos.x + ux * 0.6, this.pos.z + uz * 0.6) - t.height(this.pos.x, this.pos.z)) / 0.6)) return true;
+    if (this.solid(x, z, BODY_R)) return true;
+    const ax = x + ux * BODY_R, az = z + uz * BODY_R;
+    const top = Math.max(this.ground(x, z), this.ground(ax, az)), terr = Math.max(h, t.height(ax, az));
+    return top > terr + 0.01 && top - this.pos.y > (this.onGround ? STEP : 0.02);
+  }
+
+  /**
+   * Inside something solid (a jump that came down against a strut, a shoulder turned into the
+   * ladder): no step from there is free, so he is moved to the nearest free place.
+   */
+  private stepClear(dt: number): void {
+    for (let r = 0.05; r < 3; r += r < 0.6 ? 0.05 : 0.15)
+      for (let k = 0; k < 24; k++) {
+        const a = this.yaw + Math.PI + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 12), x = Math.sin(a), z = Math.cos(a);
+        if (this.solid(this.pos.x + x * (r + 0.02), this.pos.z + z * (r + 0.02), BODY_R)) continue;
+        const go = Math.min(r + 0.02, dt);
+        this.pos.x += x * go;
+        this.pos.z += z * go;
+        return;
+      }
   }
 
   /**

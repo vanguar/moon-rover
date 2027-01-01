@@ -400,7 +400,7 @@ body.heli.heli-open #tb-eva, body.heli.heli-open #toolbar .tb[data-act='reset'],
   body:not(.mobile) .tb { width: 44px; height: 44px; border-radius: 12px; }
 }
 body:not(.driving) #rover-mark { display: none !important; }
-.pedal .fly { display: none; }
+.pedal .fly, .pedal .leap { display: none; }
 
 /* Phones: the instruments are a strip at the top left (one line, a tap opens the rest), the buttons stand between the
    joystick and Up / Down, whatever the strip does. */
@@ -426,6 +426,10 @@ body.mobile.heli .pedal .fly { display: grid; justify-items: center; gap: 6px; }
 .pedal .fly i { font: 26px/1 system-ui; }
 .pedal .fly b { font: 800 12px system-ui; }
 body.mobile.heli #gas, body.mobile.heli #brake { height: 122px; border-color: rgba(255, 196, 107, 0.6); opacity: 0.85; }
+/* On foot the joystick is the way to go and the one pedal is the jump. */
+body.mobile.eva .pedal span { display: none; }
+body.mobile.eva .pedal .leap { display: inline; font-size: 10.5px; letter-spacing: 0; }
+body.mobile.eva #brake { display: none; }
 body.mobile.heli #tb-eva, body.mobile.heli #toolbar .tb[data-act='reset'], body.mobile.heli #toolbar .tb[data-act='auto'] { display: none; }
 body.mobile.heli #mission { top: calc(var(--safe-t) + 42px); }
 body.mobile.heli.heli-open #mission { top: calc(var(--safe-t) + 124px); }

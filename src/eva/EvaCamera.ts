@@ -28,6 +28,7 @@ export class EvaCamera {
   private introFrom = new THREE.Vector3();
   /** Extra orbit yaw of the chase camera while standing still. */
   idleYaw = 0;
+  private held = false;
   private spot = new THREE.Vector3();
   private spotSide = 1;
   private aim = new THREE.Vector3();
@@ -62,11 +63,20 @@ export class EvaCamera {
     const intro = 1 - THREE.MathUtils.smoothstep(this.introT, 1.6, 3.6);
     // Standing still for 3 s: come round to ~150° (front three-quarter), slowly, with a
     // gentle drift; moving or touching the controls: back behind.
-    const front = a.idleTime > 3 && !input;
+    if (input) this.held = false;
+    const front = a.idleTime > 3 && !input && !this.held;
     const target = front ? Math.PI * 0.83 + 0.18 * Math.sin(a.idleTime * 0.11) : 0;
-    const rate = front ? 0.55 : 1.6;
+    const rate = front ? 0.55 : 3.5;
     this.idleYaw += THREE.MathUtils.clamp(target - this.idleYaw, -rate * dt, rate * dt);
     return { intro, from: this.introFrom };
+  }
+
+  /** The player takes the view over: it stays where it has swung to until the next step. */
+  takeIdle(): number {
+    const y = this.idleYaw;
+    this.idleYaw = 0;
+    this.held = true;
+    return y;
   }
 
   /** Place the camera for a partner or TV shot. */
