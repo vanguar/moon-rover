@@ -215,6 +215,7 @@ export class Rollover {
       // Out on the high side first, a little apart, then round to the push spot.
       const out = c.clone().addScaledVector(hz, 1.9).addScaledVector(along, s * 1.1);
       const a = new Astronaut(this.h.terrain, (x, z) => this.h.ground(x, z), out.x, out.z, Math.atan2(-hz.x, -hz.z), (x, z, br) => this.h.solid(x, z, br));
+      a.wearBands(cdr);
       a.object.traverse((o) => {
         o.castShadow = true;
         o.receiveShadow = true;

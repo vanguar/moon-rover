@@ -718,6 +718,9 @@ export class Game {
       if (side === 0) fp.land(lx, lz, yaw, v);
       else fp.step(lx, lz, yaw, v);
     };
+    this.eva.onPush = (x, z, yaw, v) => {
+      if (this.rocks.surfaceAt(x, z) < this.terrain.height(x, z) + 0.02) this.dust.kick(x, z, yaw, v);
+    };
     this.scene.add(this.eva.object);
     this.rover.parkBrake = true;
     this.heliHud = document.getElementById('heli-hud');

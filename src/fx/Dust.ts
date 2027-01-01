@@ -111,6 +111,16 @@ void RE_IndirectDiffuse_Lambert( const in vec3 irradiance, const in vec3 geometr
     this.alive[i] = 1;
   }
 
+  /** Soil off a boot pushing back at (x, z), heading yaw, body speed v: a low fan forward and up. */
+  kick(x: number, z: number, yaw: number, v: number): void {
+    const gy = this.terrain.height(x, z), n = Math.round((10 + 26 * v) * this.budget);
+    for (let i = 0; i < n; i++) {
+      const a = yaw + (Math.random() - 0.5) * 1.5, sp = (0.25 + 0.75 * Math.random() * Math.random()) * (0.35 + 0.75 * v), up = (0.25 + 0.75 * Math.random()) * (0.3 + 0.45 * v);
+      const w = (Math.random() - 0.5) * 0.12;
+      this.spawn(x + Math.cos(yaw) * w, gy + 0.01, z - Math.sin(yaw) * w, Math.sin(a) * sp, up, Math.cos(a) * sp, gy - 0.02);
+    }
+  }
+
   update(dt: number, rover: Rover, camera: THREE.Camera): void {
     const lin = rover.body.linvel();
     const fwd = rover.forwardVector(new THREE.Vector3());
