@@ -7,7 +7,7 @@ import { MOON_TILE_GLSL } from '../render/moonTile';
 import { MARS_SOIL_GLSL } from '../render/marsSoil';
 import { chunkIndex } from './chunkIndex';
 import { PAVE_BURY, PAVE_MIN, PAVE_N, PAVE_RANGE, PAVE_SIZE } from './Pavement';
-import type { TerrainData } from './TerrainData';
+import { LAND_N, type TerrainData } from './TerrainData';
 import type { BuildResult } from './terrainWorker';
 
 const CHUNK = 250;
@@ -144,6 +144,12 @@ export class TerrainRenderer {
       paveTex.minFilter = THREE.LinearMipmapLinearFilter;
       paveTex.generateMipmaps = true;
       paveTex.needsUpdate = true;
+    }
+    if (!this.mars) {
+      matTex = new THREE.DataTexture(terrain.land, LAND_N, LAND_N, THREE.RGFormat);
+      matTex.wrapS = matTex.wrapT = THREE.MirroredRepeatWrapping;
+      matTex.magFilter = matTex.minFilter = THREE.LinearFilter;
+      matTex.needsUpdate = true;
     }
     this.material = makeLunar(new THREE.MeshLambertMaterial({ color: 0xffffff }), 'terrain', (shader) => {
       // (GROUND comes from the variant's material.defines.)
@@ -912,19 +918,26 @@ for (int k = 0; k < 12; k++) {
   vec2 gx = dFdx(vWorldP.xz), gy = dFdy(vWorldP.xz);
   // Rougher round fresh craters (paler in the photograph) and in patches of its own.
   float fresh = smoothstep(0.9, 1.6, ortho / max(textureLod(uOrtho, mapUv, 6.0).r, 0.02));
-  float rough = clamp(smoothstep(0.35, 0.7, lnoised(vWorldP.xz * 0.011 + 13.0).x * 0.6 + lnoised(vWorldP.xz * 0.043 + 3.0).x * 0.4) + fresh, 0.05, 0.95);
+  // The look of the land (TerrainData.land), its borders ragged.
+  vec2 land = texture2D(uMat, mapUv).rg;
+  float rag = (lnoised(vWorldP.xz * 0.043 + 3.0).x - 0.5) * 0.7;
+  float churn = clamp(land.x + rag * (1.0 - abs(land.x * 2.0 - 1.0) * 0.6) + fresh, 0.0, 1.0), rough = clamp(churn, 0.05, 0.95);
   float w0 = 1.0 - smoothstep(0.1, 0.3, fp);
   vec4 t0 = w0 > 0.0 ? moonTile(vWorldP.xz, gx, gy, 0, rough) : vec4(0.0);
   // (The fine relief bites into the outlines of the coarse: close up these would be blurred blots.)
   vec2 pc = vWorldP.xz + t0.xy * 0.07 * w0;
   vec4 t1 = moonTile(pc, gx, gy, 1, rough), t2 = moonTile(pc + t1.xy * 0.2, gx, gy, 2, rough);
-  grad += t2.xy + t1.xy + t0.xy * w0;
+  // Old even mare is worn smooth between its few dents; churned soil stands rough.
+  float worn = mix(0.5, 1.15, churn);
+  grad += (t2.xy + t1.xy) * worn + t0.xy * w0 * mix(0.75, 1.1, churn);
   // The shadows are those of level ground: a slope turned to the Sun has fewer.
   float face = dot(normalize(vNormalW), normalize(vec3(uSunShadow.x * uSunShadow.z, 1.0, uSunShadow.y * uSunShadow.z))) * sqrt(1.0 + uSunShadow.z * uSunShadow.z);
-  float lit = t2.z * t1.z * mix(1.0, t0.z, w0);
+  float lit = mix(1.0, t2.z * t1.z, min(1.0, 0.3 + 1.1 * churn)) * mix(1.0, t0.z, w0);
   // (The photograph's brightness is the mean of light and shade: what the shadows take, the rest gives back.)
   microLit = mix(lit * 1.2, 1.0, smoothstep(1.3, 2.4, face));
   diffuseColor.rgb *= 1.0 + 1.3 * (t2.w + t1.w + t0.w * w0);
+  // Ejecta from afar is younger and paler.
+  diffuseColor.rgb *= 1.0 + 0.2 * smoothstep(0.25, 0.85, land.y + rag);
 }
 #endif
 // Baked far-field cast shadow of the DTM; faded out where the real-time shadow map is valid.

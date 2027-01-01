@@ -241,11 +241,11 @@ export class Sky {
           float lit=smoothstep(-0.04,0.12,d)*(0.18+0.82*max(d,0.0));
           // Sun glint on open ocean, under clouds hidden.
           vec3 hv=normalize(uSun+vV);
-          float glint=pow(max(dot(n,hv),0.0),500.0)*ocean*(1.0-cloud)*step(0.0,d);
+          float glint=pow(max(dot(n,hv),0.0),160.0)*ocean*(1.0-cloud)*step(0.0,d);
           // Rayleigh haze: a blue veil, thicker toward the limb, on the day side.
           float mu=max(dot(n,vV),0.0);
           float haze=(0.025+0.45*pow(1.0-mu,3.0))*smoothstep(-0.1,0.3,d);
-          vec3 outc=col*lit*2.2 + vec3(1.0,0.95,0.85)*glint*1.2 + vec3(0.25,0.45,1.0)*haze;
+          vec3 outc=col*lit*2.2 + vec3(1.0,0.95,0.85)*glint*0.7 + vec3(0.25,0.45,1.0)*haze;
           gl_FragColor=vec4(outc,1.0);
           #include <colorspace_fragment>
         }`,

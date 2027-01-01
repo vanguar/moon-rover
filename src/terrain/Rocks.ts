@@ -1251,11 +1251,12 @@ float rockH(vec3 p, vec3 w) {
         let p = BOULDER_P0 + BOULDER_P_SLOPE * THREE.MathUtils.smoothstep(slopeDeg, 10, 30) + BOULDER_P_PAVE * mat;
         // Mars: talus - blocks that broke off a scarp and rolled out onto the flat at its foot
         // (the apron round Kodiak, PIA24802), thinning out over some 30 m.
-        if (this.mars && slopeDeg < 16 && h > p) {
+        // (The Moon: the boulders at the feet of the massifs, Apollo 17's stations 6 and 7.)
+        if (slopeDeg < 16 && h > p) {
           const y = t.height(x, z);
           let rise = 0;
           for (let k = 0; k < 6; k++) rise = Math.max(rise, t.height(x + Math.cos(k * 1.047) * 26, z + Math.sin(k * 1.047) * 26) - y);
-          p += (BOULDER_P_MAX - p) * THREE.MathUtils.smoothstep(rise, 7, 14) * 0.8;
+          p += (BOULDER_P_MAX - p) * THREE.MathUtils.smoothstep(rise, 7, 14) * (this.mars ? 0.8 : 0.3);
         }
         if (h > p) continue;
         const rnd = mulberry32(Math.floor(hash2(i, j, 4242) * 4294967296));
@@ -1474,7 +1475,7 @@ float rockH(vec3 p, vec3 w) {
     for (let i = 0; i < n; i++) {
       const x = x0 + rnd() * CELL, z = z0 + rnd() * CELL;
       const r = Math.min(0.25, 0.03 * Math.pow(1 - rnd() * 0.999, -1 / 1.8)), sown = rnd() * 1.9;
-      if (sown > most * strewn(x, z) + 3 * t.blockyAt(x, z, this.tmpB) || this.cleared(x, z, r)) continue;
+      if (sown > most * strewn(x, z) * (0.3 + 1.4 * t.churned(x, z)) + 3 * t.blockyAt(x, z, this.tmpB) || this.cleared(x, z, r)) continue;
       const sx = r * (0.8 + rnd() * 0.6), sy = r * (0.5 + rnd() * 0.5), sz = r * (0.8 + rnd() * 0.6);
       const y = t.height(x, z) + sy * (0.22 - 0.45 * rnd());
       const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rnd() - 0.5) * 0.8, rnd() * Math.PI * 2, (rnd() - 0.5) * 0.8));
@@ -1586,7 +1587,7 @@ float rockH(vec3 p, vec3 w) {
       const ix = Math.min(3, Math.floor(gx)), iz = Math.min(3, Math.floor(gz)), tx = gx - ix, tz = gz - iz;
       const rim = (rimG[iz * 5 + ix] * (1 - tx) + rimG[iz * 5 + ix + 1] * tx) * (1 - tz) + (rimG[iz * 5 + 5 + ix] * (1 - tx) + rimG[iz * 5 + 6 + ix] * tx) * tz;
       const blocky = this.terrain.blockyAt(x, z, this.tmpB);
-      if (keep * 2.4 > 0.6 * strewn(x, z) + 2.0 * rim + 3.0 * blocky || this.cleared(x, z, r)) continue;
+      if (keep * 2.4 > 0.6 * strewn(x, z) * (0.2 + 1.6 * t.churned(x, z)) + 2.0 * rim + 3.0 * blocky || this.cleared(x, z, r)) continue;
       // Bigger where the ground was excavated: on a fresh crater's ejecta the blocks
       // follow their own size law, scaled with the crater (the largest ~0.08 R).
       r *= 1 + 1.2 * rim;

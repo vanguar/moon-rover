@@ -95,6 +95,12 @@ const CRATER_COUNT = 5500;
 const CRATER_RMIN = 1.2;
 const CRATER_RMAX = 30;
 const HASH_CELL = 16;
+/** Cells of the land map along each side. */
+export const LAND_N = 384;
+const smooth = (v: number, a: number, b: number) => {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
 
 export class TerrainData {
   readonly meta: TerrainMeta;
@@ -157,8 +163,14 @@ export class TerrainData {
     // added ones at that size: no invented duplicates of the real, mapped craters.
     const rMax = meta.craterRMax ?? (mars ? CRATER_RMAX : 45);
     const depthK = mars ? 0.45 : 1;
-    this.craters = new Float32Array(count * 5);
-    this.craterFresh = new Float32Array(count);
+    const chains = mars ? [] : this.secondaries(rMax);
+    const total = count + chains.length / 4;
+    this.craters = new Float32Array(total * 5);
+    this.craterFresh = new Float32Array(total);
+    for (let i = 0; i < chains.length / 4; i++) {
+      const [x, z, R, depth] = chains.slice(i * 4, i * 4 + 4);
+      this.craters.set([x, z, R, depth, depth * 0.16], (count + i) * 5);
+    }
     for (let i = 0; i < count; i++) {
       // Cumulative size-frequency N(>R) ~ R^-2 (Pareto, truncated).
       let R = CRATER_RMIN * Math.pow(1 - rnd(), -0.5);
@@ -199,16 +211,85 @@ export class TerrainData {
       const z1 = Math.min(this.cellsX - 1, Math.floor((this.craters[o + 1] + r + this.halfZ) / HASH_CELL));
       for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) fn(cz * this.cellsX + cx);
     };
-    for (let i = 0; i < count; i++) forCells(i, (c) => counts[c + 1]++);
+    for (let i = 0; i < total; i++) forCells(i, (c) => counts[c + 1]++);
     for (let c = 0; c < nCells; c++) counts[c + 1] += counts[c];
     this.cellStart = counts;
     this.cellItems = new Int32Array(counts[nCells]);
     const fill = new Int32Array(nCells);
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < total; i++) {
       forCells(i, (c) => {
         this.cellItems[counts[c] + fill[c]++] = i;
       });
     }
+  }
+
+  /**
+   * Moon: 0..1, how much of the soil at (x, z) is ejecta thrown in from a far, large crater:
+   * ragged streaks some hundred metres wide and a kilometre long, all pointing one way
+   * (on the real sites: from Tycho at Taurus-Littrow, from Autolycus and Aristillus at Hadley).
+   * Where these streaks lie is made up.
+   */
+  private rayAt(x: number, z: number): number {
+    const a = this.rayDir, w = vnoise(x / 210, z / 210, 701) * 130 + vnoise(x / 47, z / 47, 702) * 34;
+    const u = x * Math.sin(a) - z * Math.cos(a) + w, v = x * Math.cos(a) + z * Math.sin(a) + w * 0.8;
+    const n = vnoise(u / 1050, v / 170, 703) + 0.35 * vnoise(u / 260, v / 60, 704);
+    return smooth(n, 0.1, 0.3);
+  }
+
+  /** Bearing of the crater the ejecta came from, rad from north: Tycho, or Autolycus. */
+  private get rayDir(): number {
+    return this.meta.hardware ? 3.75 : 5.9;
+  }
+
+  /**
+   * Secondary craters: what fell with that ejecta dug chains and clusters of shallow pits,
+   * elongated along its flight. [x, z, R, depth] each; none at the sites themselves.
+   */
+  private secondaries(rMax: number): number[] {
+    const { meta } = this, out: number[] = [], rnd = mulberry32(CRATER_SEED + 31);
+    const keep = [meta.landing, ...Object.values(meta.sites ?? {}), ...(meta.hardware ?? [])];
+    const tries = Math.round((meta.sizeX * meta.sizeZ) / 16000);
+    for (let i = 0; i < tries; i++) {
+      let x = (rnd() - 0.5) * meta.sizeX, z = (rnd() - 0.5) * meta.sizeZ;
+      const n = 3 + Math.floor(rnd() * 7), a = this.rayDir + (rnd() - 0.5) * 0.9, big = 1.3 + 2.9 * rnd() * rnd(), deep = 0.05 + 0.05 * rnd();
+      const on = this.rayAt(x, z) > 0.35 + 0.5 * rnd() && !keep.some((s) => Math.hypot(s.x - x, s.z - z) < 110);
+      for (let k = 0; k < n; k++) {
+        const R = Math.min(rMax, big * (0.55 + 0.75 * rnd())), go = R * (1.1 + 1.9 * rnd()), side = (rnd() - 0.5) * R * 2.2;
+        x += Math.sin(a) * go + Math.cos(a) * side;
+        z += -Math.cos(a) * go + Math.sin(a) * side;
+        if (on) out.push(x, z, R, 2 * R * deep * (0.6 + 0.6 * rnd()));
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Moon: the look of the land over the window, LAND_N x LAND_N pairs of bytes: how churned
+   * the soil is (0 = old even mare, 255 = clods, dents, stones) and how much bright ejecta
+   * lies on it. The ground's shader and the stones read the same map.
+   */
+  get land(): Uint8Array {
+    if (this.landMap) return this.landMap;
+    const n = LAND_N, map = (this.landMap = new Uint8Array(n * n * 2)), e = this.meta.sizeX / n;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = ((i + 0.5) / n - 0.5) * this.meta.sizeX, z = ((j + 0.5) / n - 0.5) * this.meta.sizeZ;
+      const ray = this.rayAt(x, z), patch = smooth(vnoise(x / 330, z / 330, 711) + 0.6 * vnoise(x / 95, z / 95, 712), -0.3, 0.42);
+      // Mountain slopes and the aprons at their feet: what rolled down lies there.
+      const sx = (this.dtmHeight(x + e, z) - this.dtmHeight(x - e, z)) / (2 * e), sz = (this.dtmHeight(x, z + e) - this.dtmHeight(x, z - e)) / (2 * e);
+      const foot = smooth(Math.hypot(sx, sz), 0.1, 0.3);
+      map[(j * n + i) * 2] = 255 * Math.min(1, Math.max(patch, 0.85 * ray, 0.75 * foot));
+      map[(j * n + i) * 2 + 1] = 255 * ray;
+    }
+    return map;
+  }
+  private landMap: Uint8Array | null = null;
+
+  /** How churned the land is at (x, z), 0..1 (bilinear, as the texture is read). */
+  churned(x: number, z: number): number {
+    const n = LAND_N, m = this.land, u = (this.mirrorX(x) / this.meta.sizeX + 0.5) * n - 0.5, v = (this.mirrorZ(z) / this.meta.sizeZ + 0.5) * n - 0.5;
+    const i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
+    const at = (p: number, q: number) => m[(Math.min(n - 1, Math.max(0, q)) * n + Math.min(n - 1, Math.max(0, p))) * 2];
+    return ((at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b) / 255;
   }
 
   /** Maps any world coordinate into the base window (mirror tiling). */
