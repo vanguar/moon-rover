@@ -35,3 +35,4 @@
   .touch #fact, .touch.mission #fact { top: calc(var(--top, 12px) + env(safe-area-inset-top) + 48px); left: auto; right: calc(12px + env(safe-area-inset-right)); transform: none; width: min(400px, calc(100vw - 300px)); }
   .touch #helm { bottom: calc(40px + env(safe-area-inset-bottom)); }
 }
+#place { padding: 13px 20px; border-radius: 12px; border: 1px solid #ffe9c866; font: 700 16px system-ui, sans-serif; text-decoration: none; color: #ffe9c8; }

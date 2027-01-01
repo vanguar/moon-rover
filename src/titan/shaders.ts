@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { hash2 } from '../venus/noise';
+import { SEA } from './plan';
+import { TRACKS, trackUniforms } from './tracks';
 
 /**
  * Light of Titan: dusk under a deep orange haze that is nearly without features, brighter overhead than at the horizon
@@ -64,6 +66,7 @@ function noiseTexture(): THREE.DataTexture {
 export const COMMON = /* glsl */ `
 precision highp float;
 precision highp sampler2D;
+#define SEA ${SEA ? 1 : 0}
 uniform float uTime, uExposure;
 uniform sampler2D uNoise, uNear, uFar, uNearS, uFarS, uNearK, uFarK;
 uniform vec3 uSun, uSaturn, uLampDir;
@@ -76,7 +79,7 @@ uvec2 pcg(uvec2 v) {
 vec2 hash(ivec2 p) { return vec2(pcg(uvec2(p + 1048576))) / 4294967295.0; }
 vec4 nz(vec2 p) { return texture2D(uNoise, p); }
 /** Smooth noise of about one swell per unit, not repeating for a long way. */
-float swell(vec2 p) { return 0.62 * nz(p / 32.0).g + 0.38 * nz(mat2(0.79, -0.61, 0.61, 0.79) * p / 27.0 + 0.37).g; }
+float swell(vec2 p) { p += 0.45 * sin(p.yx * vec2(0.73, 0.61) + vec2(1.0, 4.0)); return 0.62 * nz(p / 32.0).g + 0.38 * nz(mat2(0.79, -0.61, 0.61, 0.79) * p / 27.0 + 0.37).g; }
 float fbm(vec2 p) {
   float s = 0.0, a = 0.5;
   for (int i = 0; i < 4; i++) { s += a * nz(p / 32.0).g; p = mat2(1.62, -1.18, 1.18, 1.62) * p + 7.3; a *= 0.5; }
@@ -132,6 +135,9 @@ vec4 shown(vec3 c, float a, vec2 at) {
 vec3 unshown(vec3 c) { return -log(max(vec3(0.004), 1.0 - pow(c, vec3(2.2)))) / (uExposure * 1.55); }
 /** Level of the liquid far behind the head of the flood, and here. */
 float liquidLevel(float z) {
+#if SEA
+  return 0.0;
+#endif
   float still = -3.7 - 0.007 * min(z, 178.0) + uFlood.y, q = uFlood.x - z;
   return q <= 0.0 ? -1e3 : still - uFlood.y * exp(-q / 11.0);
 }
@@ -208,6 +214,14 @@ vec4 pebbles(vec2 p, float fill, float px) {
 }
 `;
 
+/** Noise laid on a face from the side it looks to: from above alone it would run down steep slopes in streaks. */
+const FACED = /* glsl */ `
+vec4 faced(vec3 w, float s, float o) {
+  const mat2 t = mat2(0.83, 0.56, -0.56, 0.83); vec4 r = w.y > 0.02 ? w.y * nz(t * vFace.xz * s + o) : vec4(0.0);
+  if (w.x > 0.02) r += w.x * nz(t * vFace.zy * s + o + 0.31); if (w.z > 0.02) r += w.z * nz(t * vFace.xy * s + o + 0.67); return r / max(0.02, step(0.02, w.x) * w.x + step(0.02, w.y) * w.y + step(0.02, w.z) * w.z);
+}
+`;
+
 const VERT_GROUND = /* glsl */ `${COMMON}${HEIGHT}
 uniform float uCell, uHalf; uniform vec2 uCtr;
 varying vec3 vP;
@@ -221,19 +235,22 @@ void main() {
 }`;
 
 export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMaterial({
-  uniforms: { ...shared, uCell: { value: 1 }, uHalf: { value: 1 }, uCtr: { value: new THREE.Vector2() }, uInner: { value: new THREE.Vector4() } },
+  uniforms: { ...shared, ...trackUniforms, uCell: { value: 1 }, uHalf: { value: 1 }, uCtr: { value: new THREE.Vector2() }, uInner: { value: new THREE.Vector4() } },
   vertexShader: VERT_GROUND,
-  fragmentShader: /* glsl */ `${COMMON}${HEIGHT}${PLANET}${PEBBLES}
-  uniform vec4 uInner; uniform float uCell; varying vec3 vP;
+  fragmentShader: /* glsl */ `${COMMON}${HEIGHT}${PLANET}${PEBBLES}${TRACKS}
+  uniform vec4 uInner; uniform float uCell; varying vec3 vP; vec3 vFace;${FACED}
   void main() {
     if (uInner.z > 0.0 && max(abs(vP.x - uInner.x), abs(vP.z - uInner.y)) < uInner.z - uCell * 0.12) discard;
     if (dot(uClip.xyz, vP) + uClip.w < 0.0) discard;
     vec3 ray = vP - cameraPosition; float dist = length(ray); ray /= dist;
-    vec2 p = vP.xz; float fp = max(length(dFdx(p)), length(dFdy(p))) + 1e-4, k = nearPart(p);
+    vec2 p = vP.xz; float fx = length(dFdx(vP)), fy = length(dFdy(vP)), fp = max(length(dFdx(p)), length(dFdy(p))) + 1e-4, k = nearPart(p);
+    // (Seen aslant a pixel is long and narrow: what is filtered by the texture itself may go by its narrow side.)
+    float fn = max(min(fx, fy), fp * 0.12), fm = max(fp * 0.55, fn);
     vec2 uvN = (p / 0.5 + 512.5) / 1024.0, uvF = (p / 16.0 + 256.5) / 512.0;
     vec2 s = mix(texture2D(uFarS, uvF).rg, texture2D(uNearS, uvN).rg, k);
     vec4 kind = mix(texture2D(uFarK, uvF), texture2D(uNearK, uvN), k);
     float bed = kind.r, dune = kind.g, ice = kind.b, open = kind.a;
+    vFace = vP; vec3 face = normalize(vec3(-s.x, 1.0, -s.y)); face = pow(abs(face), vec3(5.0)); face /= face.x + face.y + face.z;
     // (The borders between kinds wander.)
     vec2 pw = p + vP.y * vec2(0.83, -0.56);
     float w1 = swell(pw * 1.7), w2 = swell(pw * 0.31 + 5.0);
@@ -243,7 +260,7 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
     float rough = clamp(dist / 260.0, 0.0, 1.0) * (1.0 - dune);
     if (rough > 0.02 && fp < 3.0) s += rough * 0.20 * (vec2(fbm(p / 9.0), fbm(p / 9.0 + 31.0)) - 0.5) * smoothstep(3.0, 0.7, fp);
     // Weathered ice: crusts and pits.
-    if (ice > 0.02) s += ice * 1.15 * (vec2(fbm(pw / 1.9), fbm(pw / 1.9 + 31.0)) - 0.5) * smoothstep(1.1, 0.2, fp);
+    if (ice > 0.02) s += ice * 1.15 * (mix(faced(face, 0.030, 0.0).gb, faced(face, 0.071, 0.4).gb, 0.45) - 0.5) * smoothstep(1.1, 0.2, fp);
     vec3 sand = mix(vec3(0.080, 0.058, 0.036), vec3(0.150, 0.100, 0.062), smoothstep(0.30, 0.70, 0.35 * w2 + 0.65 * fbm(p * 0.045 + 17.0)));
     vec3 c = sand; if (ice > 0.01) {
     vec3 pale = mix(vec3(0.34, 0.255, 0.170), vec3(0.56, 0.47, 0.35), swell(pw * 0.9 + 3.0));
@@ -254,9 +271,12 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
     c = mix(c, vec3(0.052, 0.033, 0.021), dune);
     float cav = 1.0, stone = 0.0;
     // Something to see at every distance: spots a dozen pixels wide, near and far alike, one size passing into the next.
-    { float l = log2(max(fp, 0.004) * 9.0), i = floor(l), f = l - i; mat2 t = mat2(0.83, 0.56, -0.56, 0.83); vec2 q0 = t * pw / exp2(i + 4.0), q1 = t * pw / exp2(i + 5.0);
-      vec4 g = mix(nz(q0 + i * 0.37), nz(q1 + (i + 1.0) * 0.37), f); float far = smoothstep(0.004, 0.02, fp);
-      c *= 1.0 + far * (1.0 - 0.7 * dune) * (0.75 * (g.b - 0.5) + 0.45 * (g.g - 0.5)); s += far * (1.0 - 0.8 * dune) * (0.22 + 0.5 * ice) * (g.rb - 0.5); }
+    { float l = log2(max(fn, 0.0022) * 7.0), i = floor(l), f = l - i; float s0 = exp2(-i - 4.0), s1 = s0 * 0.5;
+      vec4 g = mix(faced(face, s0, i * 0.37), faced(face, s1, (i + 1.0) * 0.37), f), g2 = mix(faced(face, s0 * 0.31, i * 0.37), faced(face, s1 * 0.31, (i + 1.0) * 0.37), f); float far = smoothstep(0.0015, 0.010, fn);
+      // Grains and clods, each with an edge; they gather and thin out.
+      float grit = smoothstep(0.60, 0.74, g.b) * smoothstep(0.40, 0.66, g2.g), pit = smoothstep(0.42, 0.28, g.b) * smoothstep(0.62, 0.36, g2.g), k2 = far * (1.0 - 0.75 * dune);
+      c *= 1.0 + k2 * (0.55 * (g.b - 0.5) + 0.42 * (g2.b - 0.5) - 0.17 * pit); c = mix(c, mix(vec3(0.27, 0.205, 0.140), vec3(0.52, 0.43, 0.32), ice), 0.34 * k2 * grit * (1.0 - dune));
+      s += k2 * (0.30 + 0.5 * ice) * (g.rb - 0.5) + k2 * (0.20 + 0.45 * ice) * (g2.rb - 0.5); }
     // Layers of the ice, seen where a slope cuts them: seams of dark organics between pale beds, bent a little.
     if (ice > 0.02) {
       float y = vP.y + 0.10 * p.x + 7.0 * fbm(p / 67.0) + 0.7 * w1, bend = max(fp * length(s), 0.0), cut = ice * smoothstep(0.28, 0.75, length(s));
@@ -268,6 +288,12 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
     float flatland = (1.0 - dune) * (1.0 - ice) * smoothstep(0.35, 0.12, length(s));
     float salt = flatland * smoothstep(0.66, 0.78, swell(p * 0.13 + 41.0) + 0.10 * (w1 - 0.5)) * (0.4 + 0.6 * nz(p * 0.7).a);
     c = mix(c, vec3(0.33, 0.27, 0.20), 0.38 * salt);
+#if SEA
+    // Round the sea: what the liquid leaves when it draws back (around other lakes of Titan such pale rims are seen), and the dark sludge of its bed.
+    { float y = vP.y + 0.16 * (w1 - 0.5) + 0.30 * (w2 - 0.5), rim = smoothstep(0.30, 0.42, y) * smoothstep(0.66, 0.46, y) + 0.8 * smoothstep(0.86, 1.00, y) * smoothstep(1.34, 1.08, y) + 0.45 * smoothstep(1.60, 1.75, y) * smoothstep(2.1, 1.8, y);
+      c = mix(c, vec3(0.40, 0.33, 0.245) * (0.8 + 0.4 * w1), 0.62 * rim * (1.0 - ice) * smoothstep(0.34, 0.60, fbm(p / 11.0 + 9.0) + 0.25 * nz(p * 0.7).a) );
+      c = mix(c, c * vec3(0.52, 0.48, 0.45), smoothstep(-0.05, -1.4, y)); }
+#endif
     // Wind ripples on the dunes.
     if (dune > 0.01 && fp < 0.09) {
       float u = p.y * 1.0 + 0.16 * p.x + 0.9 * swell(p * 0.55), f = 1.0 - smoothstep(0.03, 0.09, fp);
@@ -281,17 +307,17 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
       c *= 1.0 + g * 0.34 * (a.a - 0.5) + 0.24 * g * (a.r - 0.5);
     }
     // Pebbles of water ice, rounded by the river, in three sizes; the largest lie about as real bodies (stones.ts).
-    float many = clamp(bed * 0.92 + 0.10 * (1.0 - dune) * (1.0 - bed) + 0.30 * ice * clamp(length(s) * 1.5, 0.0, 1.0), 0.0, 1.0);
+    float many = clamp(bed * 0.92 + (0.09 + 0.34 * smoothstep(0.52, 0.72, 0.6 * w2 + 0.4 * swell(p * 0.11 + 51.0))) * (1.0 - dune) * (1.0 - bed) * (1.0 - 0.6 * ice) + 0.30 * ice * clamp(length(s) * 1.5, 0.0, 1.0), 0.0, 1.0);
     vec3 icy = vec3(0.45, 0.375, 0.285);
     for (int n = 0; n < 3; n++) {
-      float size = n == 0 ? 0.270 : n == 1 ? 0.128 : 0.046, f = 1.0 - smoothstep(size * 0.12, size * 0.34, fp);
+      float size = n == 0 ? 0.270 : n == 1 ? 0.128 : 0.046, f = 1.0 - smoothstep(size * 0.12, size * 0.34, fm);
       if (many < 0.02) continue;
       mat2 m = n == 0 ? mat2(0.92, 0.39, -0.39, 0.92) : n == 1 ? mat2(0.45, -0.89, 0.89, 0.45) : mat2(-0.71, 0.70, -0.70, -0.71);
       // (They lie in drifts with bare damp ground between; the finest are few, as in the picture from the surface.)
       float fill = many * (n == 0 ? 0.80 : n == 1 ? 0.72 : 0.36) * smoothstep(0.36, 0.64, swell(p * (n == 0 ? 0.42 : 0.7) + float(n) * 9.0) + 0.10 * many);
       // Too far to tell one from another: their mean.
       c = mix(c, icy * 0.72, (1.0 - f) * fill * 0.42); if (f <= 0.0 || fill < 0.01) continue;
-      vec4 q = pebbles(m * p / size, fill, fp / size);
+      vec4 q = pebbles(m * p / size, fill, fm / size);
       if (q.x > 0.0) {
         float on = f * q.x; s = mix(s, s * 0.4 + clamp(q.yz * m, -2.2, 2.2) * 0.85, on);
         vec3 t = (q.w < 0.62 ? mix(icy, vec3(0.23, 0.165, 0.110), q.w * 1.3) : q.w < 0.86 ? vec3(0.17, 0.115, 0.074) : q.w < 0.93 ? vec3(0.070, 0.046, 0.032) : vec3(0.62, 0.55, 0.45)) * (0.78 + 0.4 * nz(p * 3.1 + q.w).r);
@@ -301,12 +327,21 @@ export const groundMaterial = (): THREE.ShaderMaterial => new THREE.ShaderMateri
       if (q.x < 1.0) { float h = f * min(1.0, moat) * (1.0 - q.x); cav *= 1.0 - 0.52 * h; c *= 1.0 - 0.34 * h; }
     }
     c *= mix(1.0, 0.82, bed * (1.0 - stone));
+    float lie = length(s * (1.0 - stone));
+    // Where it has walked: the crust broken, the damp soil under it pressed flat, pits of the claws, crumbs round the rim.
+    vec2 st; float over; vec3 trod = trodden(p, st, over); float pressed = clamp(-trod.x * 55.0, 0.0, 1.0);
+    if (trod.y + trod.z > 0.004) {
+      s = s * (1.0 - 0.55 * trod.y) + st * 2.1; stone *= 1.0 - 0.6 * trod.y;
+      c = mix(c, c * mix(vec3(0.60, 0.56, 0.53), vec3(0.80, 0.78, 0.76), ice), 0.90 * trod.y * (1.0 - 0.4 * dune));
+      c *= 1.0 + 0.55 * trod.z * (1.0 - trod.y); cav *= 1.0 - 0.15 * pressed; c *= clamp(1.0 + 62.0 * over, 0.42, 1.55);
+    }
     vec3 n = normalize(vec3(-s.x, 1.0, -s.y));
     // Damp already (Huygens smelt methane); rain darkens it and fills the hollows.
     float low = smoothstep(0.47, 0.36, swell(p * 0.62 + 11.0)) * smoothstep(0.22, 0.05, length(s) * (1.0 - stone * 0.8)) * (1.0 - 0.75 * dune);
     float damp = clamp(0.25 * bed + uStorm.w * (1.0 - 0.45 * dune), 0.0, 1.0);
-    if (uFlood.y > 0.02 && kind.r > 0.01) damp = max(damp, smoothstep(0.30, 0.04, vP.y - liquidLevel(p.y) + 0.12 * (w1 - 0.5)));
-    float pool = low * smoothstep(0.35, 0.95, uStorm.w + 0.12 * (w1 - 0.5)) * (1.0 - stone);
+    if (uFlood.y > 0.02 && (SEA == 1 || kind.r > 0.01)) damp = max(damp, smoothstep(0.30, 0.04, vP.y - liquidLevel(p.y) + 0.12 * (w1 - 0.5)));
+    damp = min(1.0, damp + 0.30 * trod.y * (1.0 - ice));
+    float pool = max(low * smoothstep(0.35, 0.95, uStorm.w + 0.12 * (w1 - 0.5)), smoothstep(0.35, 0.75, uStorm.w) * smoothstep(0.008, 0.014, -trod.x) * smoothstep(0.16, 0.07, lie)) * (1.0 - stone);
     // The river leaves its bed dark and shining.
     c *= 1.0 - 0.52 * damp;
     if (pool > 0.0) {

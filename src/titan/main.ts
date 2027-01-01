@@ -9,14 +9,16 @@ import { stick } from '../venus/stick';
 import { Craft, HARD, HOLDS, WARMTHS } from './craft';
 import { Ground } from './ground';
 import { type Aim, Mission } from './mission';
-import { current, EDGE, flood, halfWidth, liquidY, PLACES, riverX } from './plan';
+import { current, EDGE, flood, halfWidth, liquidY, PLACES, riverX, SEA, START } from './plan';
 import { Puffs } from './puffs';
+import { Ripples } from './ripples';
 import { BLOBS, groundMaterial, rainMaterial, shared, skyMaterial } from './shaders';
 import { Saturn } from './saturn';
 import { TitanSound } from './sound';
 import { Station } from './station';
 import { Stones } from './stones';
 import { type Key, T } from './texts';
+import { KIND, Tracks } from './tracks';
 import { nearness, Water } from './water';
 import { RAIN, Weather } from './weather';
 
@@ -70,8 +72,8 @@ function placeRings(x: number, z: number): void {
   }
 }
 
-const splash = new Splash(liquidY, (x, z) => ground.height(x, z)), water = new Water(splash.rings), saturn = new Saturn();
-scene.add(water.mesh, splash.points);
+const ripples = new Ripples(), splash = new Splash(liquidY, (x, z) => ground.height(x, z), ripples), water = new Water(), saturn = new Saturn(), tracks = new Tracks((x, z) => ground.height(x, z));
+scene.add(water.mesh, splash.group);
 const sky = new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMaterial());
 sky.frustumCulled = false;
 sky.renderOrder = 1;
@@ -113,29 +115,41 @@ function remark(key: Key, every: number): void {
 }
 
 const rnd = () => Math.random() - 0.5;
-craft.onStep = (p, liquid) => {
-  if (liquid) {
-    const deep = Math.min(1, craft.depth(p.x, p.z) / 0.25), hard = (0.35 + 0.5 * craft.speed) * (0.45 + 0.55 * deep);
-    sound.splash(0.10 + 0.14 * hard);
-    splash.crown(p.x, p.z, 0.24, hard, craft.vel);
-    puffs.add(p.x, liquidY(p.x, p.z) + 0.05, p.z, craft.vel.x * 0.3, 0.6, craft.vel.z * 0.3, 0.20, 0.14 + 0.10 * hard, 0.9, false, 1.35);
-    return;
-  }
+const heading = () => (craft.speed > 0.15 ? Math.atan2(craft.vel.x, craft.vel.z) : craft.yaw);
+craft.onStep = (p, liquid, depth) => {
+  if (depth > 0) tracks.add(p.x, p.z, heading(), 0.265, depth, Math.min(1, craft.speed / 3));
+  // Under the liquid it stirs up the mud of the bed.
+  if (liquid) return ripples.hit(p.x, p.z, 0.34, 0, 0, 0.55 * (1 - ground.kind(p.x, p.z, 2)));
+  if (depth > 0 && craft.speed > 1) splash.clods(p.x, p.y, p.z, Math.round(2 + 3 * craft.speed), 0.25 + 0.22 * craft.speed, { x: craft.vel.x * 0.3, z: craft.vel.z * 0.3 });
   sound.step(ground.kind(p.x, p.z, 1) > 0.5 ? 'sand' : ground.kind(p.x, p.z, 2) > 0.5 || ground.kind(p.x, p.z, 0) > 0.6 ? 'ice' : 'soil', Math.min(1, craft.speed / 3));
   if (weather.wet < 0.3 && Math.random() < 0.5) puffs.add(p.x, p.y + 0.04, p.z, rnd() * 0.2, 0.12, rnd() * 0.2, 0.10, 0.16, 1.8, true);
 };
 /** A foot out of the liquid pulls some of it up; then it drips. */
 const wet = [0, 0, 0, 0, 0, 0];
-craft.onLift = (p) => {
-  splash.crown(p.x, p.z, 0.20, 0.22 + 0.15 * craft.speed, { x: craft.vel.x * 1.5, z: craft.vel.z * 1.5 });
+craft.onSplash = (p, speed, along) => {
+  if (speed < 0.15) return;
+  // (In a film a few centimetres deep there is less to throw.)
+  const deep = 0.35 + 0.65 * Math.min(1, craft.depth(p.x, p.z) / 0.12);
+  splash.crown(p.x, p.z, 0.25 + 0.10 * craft.puff, speed * deep, along);
+  sound.splash(Math.min(1, 0.06 + 0.17 * speed * deep));
+};
+craft.onLift = (p, speed, along) => splash.crown(p.x, p.z, 0.20, 0.10 + 0.24 * speed, along);
+craft.onPush = (p) => {
+  // The claws tear a little out with them.
+  if (craft.speed > 0.9 && craft.depth(p.x, p.z) < 0.02 && ground.kind(p.x, p.z, 2) < 0.5) splash.clods(p.x, p.y, p.z, Math.round(1 + 2.5 * craft.speed), 0.35 + 0.25 * craft.speed, { x: craft.vel.x * 0.35, z: craft.vel.z * 0.35 });
 };
 craft.onLand = (hard, liquid) => {
   if (liquid) {
     sound.splash(Math.min(1, hard / 4));
-    for (const l of craft.legs) splash.crown(l.p.x, l.p.z, 0.28, 0.5 + 0.6 * hard);
-    splash.crown(craft.pos.x, craft.pos.z, 0.45, 0.4 + 0.9 * hard);
+    splash.crown(craft.pos.x, craft.pos.z, 0.42, 0.3 + 0.8 * hard, craft.vel);
+  } else {
+    sound.land(hard);
+    for (const l of craft.legs) {
+      const soft = 1 - 0.8 * ground.kind(l.p.x, l.p.z, 2);
+      tracks.add(l.p.x, l.p.z, heading(), 0.28, (0.014 + 0.010 * hard) * soft, Math.min(1, craft.speed / 3));
+      splash.clods(l.p.x, l.p.y, l.p.z, Math.round(5 * hard * soft), 0.3 + 0.3 * hard, { x: craft.vel.x * 0.3, z: craft.vel.z * 0.3 });
+    }
   }
-  else sound.land(hard);
   for (let i = 0; i < 6 + 3 * hard; i++) {
     const a = Math.random() * 6.283, r = 0.7 + 0.5 * Math.random(), y = Math.max(liquidY(craft.pos.x, craft.pos.z), ground.height(craft.pos.x, craft.pos.z));
     puffs.add(craft.pos.x + Math.cos(a) * r, y + 0.06, craft.pos.z + Math.sin(a) * r, Math.cos(a) * hard * 0.3, 0.3 + 0.25 * hard, Math.sin(a) * hard * 0.3, 0.16, 0.30, 1.8, !liquid && weather.wet < 0.4, liquid ? 1.35 : 0);
@@ -154,7 +168,8 @@ craft.onCrack = () => {
 
 saturn.onMeteor = () => begun && mission.state === 'off' && remark('meteorFact', 1e9);
 const mission = new Mission(craft, ground, weather, station, camera, say);
-craft.place(riverX(-19) + 1.5, -19, 0.1);
+craft.place(START.x, START.z, START.yaw);
+for (const id of ['go', 'stroll']) el(id).addEventListener('click', () => tracks.clear());
 
 // ---- controls ----
 let begun = false;
@@ -258,7 +273,8 @@ const pace = new Pace(renderer, TOUCH ? Math.min(devicePixelRatio, 1.3) : 1.1, T
 /** Pixels per metre at a metre's distance, for the round points. */
 function points(): void {
   const s = canvas.height / (2 * Math.tan((camera.fov * Math.PI) / 360));
-  for (const p of [rain, puffs.points, splash.points]) (p.material as THREE.ShaderMaterial).uniforms.uScale.value = s;
+  for (const p of [rain, puffs.points]) (p.material as THREE.ShaderMaterial).uniforms.uScale.value = s;
+  splash.scale = s;
 }
 function resize(): void {
   renderer.setPixelRatio(pace.ratio);
@@ -270,7 +286,7 @@ function resize(): void {
 }
 window.addEventListener('resize', resize);
 resize();
-el('info').innerHTML = `<b>${T('title')}</b> · ${T('note')}<br>${T('keys')}<br>${T('keys2')}<br><span id="num"></span>`;
+el('info').innerHTML = `<b>${T(SEA ? 'ligeiaTitle' : 'title')}</b> · ${T('note')}<br>${T('keys')}<br>${T('keys2')}<br><span id="num"></span>`;
 el('core-name').textContent = T('core');
 el('drives-name').textContent = T('drives');
 warmth.querySelector('span')!.textContent = T('heat');
@@ -422,8 +438,8 @@ function chase(dt: number): void {
 
 // ---- light, sound, dials ----
 let shine = 0, steam = 0, drizzle = 0;
-function effects(dt: number, now: number): void {
-  shared.uTime.value = now / 1000;
+function effects(dt: number, time: number): void {
+  shared.uTime.value = time;
   const blobs = shared.uBlob.value, p = craft.pos;
   blobs[0].set(p.x, p.y, p.z, 0.44);
   craft.legs.forEach((l, i) => blobs[1 + i].set(l.p.x, l.p.y + 0.10, l.p.z, 0.20));
@@ -457,20 +473,34 @@ function effects(dt: number, now: number): void {
     if (above < 0.03) wet[i] = 1;
     else if (wet[i] > 0.05 && above < 40) {
       wet[i] *= Math.exp(-dt * 0.9);
-      if (Math.random() < dt * 26 * wet[i]) {
+      for (let n = dt * 46 * wet[i]; n > 0 && Math.random() < n; n--) {
         const a = Math.random() * 6.283;
-        splash.drop(l.p.x + 0.25 * Math.sin(a), l.p.y - 0.05, l.p.z + 0.25 * Math.cos(a), craft.vel.x * 0.5, 0, craft.vel.z * 0.5, 0.006 + 0.008 * Math.random());
+        splash.drop(l.p.x + 0.25 * Math.sin(a), l.p.y - 0.02, l.p.z + 0.25 * Math.cos(a), craft.vel.x * 0.5, 0, craft.vel.z * 0.5, 0.0028 + 0.0026 * Math.random(), 0, l.p.y + 0.2);
       }
     }
   });
-  splash.update(dt);
-  const [cx, cz] = current(p.x, p.z);
-  water.wake = { x: craft.vel.x - cx, z: craft.vel.z - cz };
+  if (!mission.paused) splash.update(Math.min(0.05, dt) * check.fast, weather.wind);
+  // What of the machine is in the liquid, and how deep.
+  craft.legs.forEach((l, i) => {
+    const dip = liquidY(l.p.x, l.p.z) - l.p.y;
+    ripples.bodies[i].set(l.p.x, l.p.z, 0.25 * (1 + 0.5 * craft.puff), dip > 0 && dip < 3 ? Math.min(0.10, dip) * (0.45 + 0.55 * Math.exp(-3 * Math.max(0, dip - 0.15))) : 0);
+  });
+  const belly = liquidY(p.x, p.z) - (p.y - 0.26);
+  ripples.bodies[6].set(p.x, p.z, 0.44, belly > 0 && belly < 3 ? Math.min(0.09, belly) : 0);
+  ripples.update(renderer, dt, p.x, p.z, Math.hypot(camera.position.x - p.x, camera.position.z - p.z) < 60);
+  if (station.tied && Math.hypot(station.pos.x - groove.x, station.pos.z - groove.z) > 0.42) {
+    tracks.add(station.pos.x, station.pos.z, Math.atan2(station.pos.x - groove.x, station.pos.z - groove.z), 0.44, 0.045, 0, KIND.groove);
+    groove.x = station.pos.x;
+    groove.z = station.pos.z;
+  }
+  craft.damp = weather.wet;
+  tracks.update(renderer, dt, p.x, p.z, weather.rain);
   puffs.update(dt, weather.wind);
   let work = 0;
   for (const l of craft.legs) if (!l.down && craft.mode === 'ground') work += 0.4 * Math.sin(Math.PI * l.t);
   sound.update(weather.wind.gust, weather.rain, nearness(p.x, p.z), craft.mode === 'air' ? craft.vel.length() * (0.3 + 0.7 * craft.wings) : 0, Math.min(1, work));
 }
+const groove = { x: 0, z: 0 };
 let dialsIn = 0;
 function dials(dt: number): void {
   if ((dialsIn -= dt) > 0) return;
@@ -491,7 +521,7 @@ function dials(dt: number): void {
   if (craft.sink > 0.12) remark('sinking', 30);
   if (mission.state === 'off') {
     if (weather.clock > RAIN + 1 && weather.clearing === 0) remark('rainFact', 1e9);
-    if (weather.river > 30) remark('floodFact', 1e9);
+    if (!SEA && weather.river > 30) remark('floodFact', 1e9);
     if (weather.clock > 6 && weather.clock < 14) remark('moonsFact', 1e9);
   }
 }
@@ -522,8 +552,10 @@ function expose(): void {
 
 let last = performance.now(), frames = 0;
 const cpu = { ms: 0 };
-/** (For the checks: the world runs so many times faster.) */
-const check = { fast: 1 };
+/** (For the checks: the world runs so many times faster, stands still, or goes on for so many seconds and stands.) */
+const check = { fast: 1, hold: false, step: 0 };
+/** Seconds the world has run. */
+let time = 0;
 function live(dt: number): void {
   if (mission.paused || pay.open) return;
   // (Behind the opening panel the place lives, the clock stands.)
@@ -531,7 +563,11 @@ function live(dt: number): void {
   weather.update(dt, started ? mission.pace : 0);
   if (started && mission.state === 'off') {
     // On a stroll the storm comes, the river runs and dries again, over and over.
-    if (weather.clock > RAIN + 14) weather.release();
+    if (SEA) {
+      // By the sea a shower comes and goes.
+      if (weather.clock > RAIN + 26) weather.clearing = Math.min(1, weather.clearing + dt / 70);
+      if (weather.clearing >= 1 && weather.wet < 0.02) weather.reset();
+    } else if (weather.clock > RAIN + 14) weather.release();
     if (weather.river > 260) weather.clearing = Math.min(1, weather.clearing + dt / 60);
     if (weather.river > 420) {
       weather.reset();
@@ -545,10 +581,12 @@ function live(dt: number): void {
   if (started) mission.update(dt);
 }
 function frame(now: number): void {
-  const t0 = performance.now(), dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
+  const t0 = performance.now(), real = Math.max(0, Math.min(0.1, (now - last) / 1000)), dt = check.hold ? 0 : real;
+  time += dt;
+  if (check.step > 0 && (check.step -= dt) <= 0) check.hold = true;
   last = now;
   if (frames > 3) {
-    const changed = pace.update(dt);
+    const changed = pace.update(real);
     if (changed) points();
     const num = el('num');
     if (changed !== null && num) num.textContent = `${craft.speed.toFixed(1)} ${T('speed')} · ${T('up')} ${Math.max(0, craft.height).toFixed(1)} ${T('m')} · ${pace.fps.toFixed(0)} ${T('fps')} ${(pace.ratio * 100).toFixed(0)}%`;
@@ -557,20 +595,22 @@ function frame(now: number): void {
   chase(dt);
   camera.updateMatrixWorld();
   guide(dt);
-  effects(dt, now);
+  effects(dt, time);
   dials(dt);
   placeRings(camera.position.x, camera.position.z);
   camera.getWorldDirection(look);
   const flat = Math.hypot(look.x, look.z);
   stones.update(camera.position.x, camera.position.z, Math.atan2(look.x, look.z), flat < 0.75 ? 3.2 : Math.atan((Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) / flat));
-  saturn.update(renderer, dt, now / 1000, look);
-  water.reflect(renderer, scene, camera, [sky, rain, puffs.points, splash.points]);
+  saturn.update(renderer, dt, time, look);
+  water.reflect(renderer, scene, camera, [sky, rain, puffs.points, splash.group]);
   renderer.render(scene, camera);
   if (mission.shutter) expose();
   frames++;
   cpu.ms += (performance.now() - t0 - cpu.ms) * 0.1;
   requestAnimationFrame(frame);
 }
+ripples.warm(renderer);
+renderer.compile(scene, camera);
 requestAnimationFrame(frame);
 
 // Opened from the bot (t.me/RegolithRoverBot/play?startapp=titan).
@@ -584,7 +624,7 @@ if (!ITCH) void loadTelegram().then((wa) => {
 // For tools/titan-*.mjs.
 Object.assign(window, {
   titan: {
-    craft, mission, weather, station, ground, stones, orbit, camera, pace, cpu, keys, sound, seen, flood, liquidY, current, riverX, BLOBS, info: renderer.info, check, saturn, shared, splash,
+    craft, mission, weather, station, ground, stones, orbit, camera, pace, cpu, keys, sound, seen, flood, liquidY, current, riverX, BLOBS, info: renderer.info, check, saturn, shared, splash, tracks, ripples, start: START,
     setRatio: (r: number) => { pace.set(r); pace.lock = true; points(); }, isReady: () => frames > 5,
   },
 });

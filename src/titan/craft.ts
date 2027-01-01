@@ -7,11 +7,16 @@ import type { Stones } from './stones';
 
 /**
  * The "water strider": six legs, folding wings, pads that float. Real: 1.35 m/s2 and air of 5.3 kg/m3, in which a
- * machine of 300 kg weighs as 41 kg would here and glides on a few square metres at a run. Everything about the
- * machine itself is invented. The hull is one body with a heading and a tilt; the legs find their own footing.
+ * machine of 200 kg weighs as 27 kg would here and glides on a few square metres at a run. Everything about the
+ * machine itself is invented, but it obeys the place. It weighs 270 N, so its claws can push it on, stop it or turn it no
+ * faster than some 1.5 m/s2: it takes three quarters of a metre to stop from a walk and three from a run. Methane is light (450 kg/m3):
+ * to float it must displace 0.44 m3, six pads blown up to half as wide again and a little of the hull; on them it heaves once in
+ * three seconds. The hull is one body with a heading and a tilt; the legs find their own footing.
  */
-export const G = 1.352, AIR = 5.3, MASS = 300;
-const STANCE = 0.80, WING = 8, FLOAT = 0.5;
+export const G = 1.352, AIR = 5.3, MASS = 200;
+const STANCE = 0.80, WING = 5.33, BARE = 0.233, FLOAT = 0.5;
+/** Afloat: height of the hull over the surface; stiffness of its heave, 1/s2 (buoyancy over the mass with the liquid it takes along). */
+const RIDE = 0.36, HEAVE = 4.6;
 /** The steepest slope its claws hold on (a tangent). */
 export const HOLDS = 1.2;
 /** A landing that hurts, m/s: harder than after its own highest leap. */
@@ -19,7 +24,7 @@ export const HARD = 5.3;
 type Warmth = 'hull' | 'drives' | 'feet';
 export const WARMTHS: Warmth[] = ['hull', 'drives', 'feet'];
 
-interface Leg { p: THREE.Vector3; from: THREE.Vector3; to: THREE.Vector3; t: number; time: number; down: boolean; femur: THREE.Mesh; tibia: THREE.Mesh; pad: THREE.Mesh }
+interface Leg { p: THREE.Vector3; from: THREE.Vector3; to: THREE.Vector3; t: number; time: number; down: boolean; sunk: number; wet: boolean; was: THREE.Vector3; femur: THREE.Mesh; tibia: THREE.Mesh; pad: THREE.Mesh }
 const REST = HIPS.map((h) => new THREE.Vector3(Math.sign(h.x) * 1.16, 0, h.z * 2.05));
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), q1 = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
 
@@ -48,9 +53,13 @@ export class Craft {
   stuck = 0;
   sink = 0;
   readonly legs: Leg[];
-  onStep: (p: THREE.Vector3, liquid: boolean) => void = () => {};
-  /** A foot comes up out of the liquid. */
-  onLift: (p: THREE.Vector3) => void = () => {};
+  /** A foot is set on the ground, under the liquid or not: how deep it presses in, m. */
+  onStep: (p: THREE.Vector3, liquid: boolean, depth: number) => void = () => {};
+  /** A foot leaves the ground. */
+  onPush: (p: THREE.Vector3) => void = () => {};
+  /** A pad strikes the surface of the liquid, or comes up out of it: at how many m/s, moving how along it. */
+  onSplash: (p: THREE.Vector3, speed: number, along: { x: number; z: number }) => void = () => {};
+  onLift: (p: THREE.Vector3, speed: number, along: { x: number; z: number }) => void = () => {};
   onLand: (hard: number, liquid: boolean) => void = () => {};
   onLeap: (power: number) => void = () => {};
   onFlap: () => void = () => {};
@@ -69,6 +78,14 @@ export class Craft {
   private film = new Wings();
   private phase = 0;
   private turnRate = 0;
+  private pitchV = 0;
+  private rollV = 0;
+  /** Push along the heading, m/s2, as the hull leans to it. */
+  private push = 0;
+  /** How far the pads are blown up to float. */
+  puff = 0;
+  /** Damp of the ground, 0..1: softer and more slippery. */
+  damp = 0;
 
   constructor(private ground: Ground, private stones: Stones) {
     this.body = hull();
@@ -77,7 +94,7 @@ export class Craft {
     this.legs = HIPS.map(() => {
       const [femur, tibia, pad] = [parts.femur, parts.tibia, parts.pad].map((g) => new THREE.Mesh(g, mat));
       this.group.add(femur, tibia, pad);
-      return { p: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: 1, time: 0.4, down: true, femur, tibia, pad };
+      return { p: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(), t: 1, time: 0.4, down: true, sunk: 0, wet: false, was: new THREE.Vector3(), femur, tibia, pad };
     });
     this.group.add(this.body);
     this.group.traverse((o) => (o.frustumCulled = false));
@@ -85,7 +102,7 @@ export class Craft {
 
   place(x: number, z: number, yaw: number): void {
     this.yaw = yaw;
-    this.pitch = this.roll = this.crouch = this.stuck = this.sink = this.wings = this.stroke = this.stun = this.still = this.wrench = 0;
+    this.pitch = this.roll = this.crouch = this.stuck = this.sink = this.wings = this.stroke = this.stun = this.still = this.wrench = this.pitchV = this.rollV = this.push = this.turnRate = 0;
     this.vel.set(0, 0, 0);
     this.pos.set(x, this.stones.surface(x, z) + STANCE, z);
     this.mode = 'ground';
@@ -98,7 +115,18 @@ export class Craft {
       l.p.y = this.stones.surface(l.p.x, l.p.z);
       l.down = true;
       l.t = 1;
+      l.sunk = 0;
+      l.was.copy(l.p);
+      l.wet = liquidY(l.p.x, l.p.z) > l.p.y + 0.02;
     }
+  }
+
+  /** How deep a foot presses in, m; hard: 0 set down, 1 run, more after a leap. */
+  private gives(x: number, z: number, hard: number): number {
+    const g = this.ground;
+    if (this.stones.surface(x, z) > g.height(x, z) + 0.03) return 0;
+    const dune = g.kind(x, z, 1), ice = g.kind(x, z, 2), bed = g.kind(x, z, 0);
+    return (0.013 + 0.019 * dune - 0.010 * ice - 0.003 * bed) * (1 + 0.8 * hard) * (1 + 0.7 * this.damp * (1 - ice));
   }
 
   /** Metres of liquid over the ground here. */
@@ -156,6 +184,7 @@ export class Craft {
     for (let left = Math.min(dt, 0.1); left > 1e-5; left -= 1 / 120) this.step(Math.min(left, 1 / 120), wind);
     this.pose();
     this.walk(dt);
+    this.wade(dt);
     this.draw();
   }
 
@@ -193,13 +222,10 @@ export class Craft {
       this.wings = Math.max(0, this.wings - dt * 1.6);
       this.spread = false;
       this.mode = depth > FLOAT ? 'liquid' : 'ground';
-      let grip = 2.3, pace = this.cmd.pace * (this.towing ? 0.55 : 1) * (0.72 + 0.28 * Math.min(1, this.core * 4)), ex = 0, ez = 0;
-      if (depth > 0.08) {
-        const [cx, cz] = current(p.x, p.z), k = Math.min(1, depth / FLOAT);
-        ex = cx * k * k; ez = cz * k * k;
-        pace *= 1 - 0.35 * k;
-        if (this.mode === 'liquid') { grip = 1.1; pace = Math.min(1.7, pace); }
-      }
+      const floats = this.mode === 'liquid', dip = floats ? 1 : Math.max(0, Math.min(1, depth / FLOAT)), g = this.ground, ice = g.kind(p.x, p.z, 2), dune = g.kind(p.x, p.z, 1);
+      // What the claws hold by: the weight, less where it half floats, on loose grains and on wet ice.
+      const grip = floats ? 0 : G * (1.15 - 0.32 * dune - ice * (0.12 + 0.28 * this.damp)) * (1 - 0.62 * dip * dip) * (this.towing ? 1.3 : 1), vx = v.x, vz = v.z;
+      let pace = this.cmd.pace * (this.towing ? 0.55 : 1) * (0.72 + 0.28 * Math.min(1, this.core * 4)) * (1 - 0.15 * dip);
       if (this.stuck > 0.6 && (Math.abs(fwd) > 0.1 || Math.abs(turn) > 0.1)) this.wrench += dt;
       if (this.wrench > 0) {
         // Frozen on: it tugs, then the ice lets go.
@@ -212,30 +238,57 @@ export class Craft {
       }
       if (this.held) pace *= 0.45;
       // Slopes: slower uphill, sliding where nothing holds.
-      const [gx, gz] = this.mode === 'liquid' ? [0, 0] : this.ground.slope(p.x, p.z, 0.9), up = gx * sy + gz * cy, steep = Math.hypot(gx, gz);
+      const [gx, gz] = floats ? [0, 0] : this.ground.slope(p.x, p.z, 0.9), up = gx * sy + gz * cy, steep = Math.hypot(gx, gz);
       pace *= 1 - 0.42 * Math.max(0, Math.min(1, up * Math.sign(fwd)));
-      const tx = sy * fwd * pace + ex, tz = cy * fwd * pace + ez, ax = tx - v.x, az = tz - v.z, a = Math.hypot(ax, az), most = grip * dt;
-      const k = a > most ? most / a : 1;
-      v.x += ax * k;
-      v.z += az * k;
+      if (floats) {
+        // Strokes of the pads, half a newton to the kilogram.
+        const pull = 0.62 * fwd * (pace > 2 ? 1.5 : 1) * (this.core > 0.02 ? 1 : 0) * dt;
+        v.x += sy * pull;
+        v.z += cy * pull;
+      } else {
+        const ax = sy * fwd * pace - v.x, az = cy * fwd * pace - v.z, a = Math.hypot(ax, az), most = grip * dt, k = a > most ? most / a : 1;
+        v.x += ax * k;
+        v.z += az * k;
+      }
+      if (dip > 0.05) {
+        // The liquid drags at what is in it, with the square of the speed past it: legs in the shallows, pads and hull afloat.
+        const [cx, cz] = current(p.x, p.z), rx = v.x - cx, rz = v.z - cz, drag = Math.min(0.5, (floats ? 0.10 + 0.36 * Math.hypot(rx, rz) : 0.26 * dip * Math.hypot(rx, rz)) * dt);
+        v.x -= rx * drag;
+        v.z -= rz * drag;
+      }
+      this.push += (((v.x - vx) * sy + (v.z - vz) * cy) / dt - this.push) * (1 - Math.exp(-dt * 6));
       if (steep > HOLDS) {
         const s = (Math.min(steep, HOLDS + 0.7) - HOLDS) * 5 * dt;
         v.x -= (gx / steep) * s;
         v.z -= (gz / steep) * s;
       }
-      this.turnRate += (turn * (this.towing ? 0.6 : 1.15) * (this.wrench > 0 ? 0 : 1) - this.turnRate) * (1 - Math.exp(-dt * 7));
+      // (At speed it can turn no sharper than the claws hold: 1.5 m/s2 at 3 m/s is half a radian a second.)
+      const fast = Math.hypot(v.x, v.z), sharp = floats ? 0.75 : Math.min(this.towing ? 0.6 : 1.15, (1.25 * grip) / Math.max(0.5, fast));
+      this.turnRate += (turn * sharp * (this.wrench > 0 ? 0 : 1) - this.turnRate) * (1 - Math.exp(-dt * (floats ? 2.2 : 6)));
       this.yaw += this.turnRate * dt;
       p.x += v.x * dt;
       p.z += v.z * dt;
       // Height over the footing: a spring that can push but hardly pull, so a crest at a run throws it into the air. (The claws hold on to a slope.)
-      const want = (this.mode === 'liquid' ? wet + 0.36 + 0.035 * Math.sin(this.phase * 1.1) : flat) + (this.mode === 'liquid' ? 0 : STANCE) - 0.40 * this.crouch - this.sink, gap = want - p.y;
-      v.y += Math.max(-3.4, Math.min(26, gap * 70 - v.y * 13)) * dt;
+      // Nothing but its weight brings it down, and at a walk the claws of the standing feet: at a run it lopes.
+      const want = floats ? wet + RIDE - 0.20 * this.crouch : flat + STANCE - 0.40 * this.crouch - this.sink, gap = want - p.y, held = 1 - Math.max(0, Math.min(1, (fast - 1.7) / 0.9));
+      v.y += (floats ? HEAVE * gap - v.y * (0.9 + 2.2 * Math.abs(v.y)) : Math.max(-G - 2.05 * held, Math.min(26, gap * 70 - v.y * 13))) * dt;
       p.y += v.y * dt;
-      if (p.y < want - 0.45) p.y = want - 0.45;
+      if (p.y < want - 0.55) { p.y = want - 0.55; v.y = Math.max(0, v.y); }
       if (this.mode === 'ground' && gap < -0.5 && !this.towing) this.mode = 'air';
-      const kt = 1 - Math.exp(-dt * 5), side = gx * cy - gz * sy;
-      this.pitch += ((this.mode === 'liquid' ? 0.03 * Math.sin(this.phase * 0.9) + 0.035 * Math.sin(this.phase * 6.8) * Math.abs(fwd) : -Math.atan(up) * 0.85) + 0.10 * this.crouch - this.pitch) * kt;
-      this.roll += ((this.mode === 'liquid' ? 0.03 * Math.sin(this.phase * 0.7 + 1) + 0.045 * Math.sin(this.phase * 3.4) * Math.abs(fwd) : Math.atan(side) * 0.8) - this.roll) * kt;
+      const kt = 1 - Math.exp(-dt * 5), side = gx * cy - gz * sy, lean = -Math.max(-0.16, Math.min(0.16, (fast * this.turnRate) / G * 0.11));
+      if (floats) {
+        // On its cushions it rocks: a stroke, a landing, a swell tips it, and it swings to rest in a few slow rolls.
+        const swell = 0.018 + 0.05 * Math.min(1, Math.hypot(wind.x, wind.z) / 2);
+        this.pitchV += (-5.4 * (this.pitch - swell * Math.sin(this.phase * 0.9) + 0.05 * this.push) - 0.95 * this.pitchV + 0.34 * Math.sin(this.phase * 6.8) * Math.abs(fwd)) * dt;
+        this.rollV += (-4.6 * (this.roll - swell * Math.sin(this.phase * 0.7 + 1) - lean) - 0.85 * this.rollV + 0.22 * Math.sin(this.phase * 3.4) * Math.abs(fwd)) * dt;
+        this.pitch += this.pitchV * dt;
+        this.roll += this.rollV * dt;
+      } else {
+        this.pitch += (-Math.atan(up) * 0.85 + 0.10 * this.crouch - 0.055 * this.push - this.pitch) * kt;
+        this.roll += (Math.atan(side) * 0.8 + lean - this.roll) * kt;
+        this.pitchV = this.rollV = 0;
+      }
+      this.puff += ((floats ? 1 : 0) - this.puff) * (1 - Math.exp(-dt * 2.2));
       if (this.wrench > 0) this.roll += 0.025 * Math.sin(this.wrench * 46);
     }
     const lim = 243;
@@ -256,7 +309,7 @@ export class Craft {
     this.pitch += (Math.max(-0.55, nose + flare) - this.pitch) * (1 - Math.exp(-dt * 2.6));
     this.roll += (-this.turnRate * 0.62 * this.wings - this.roll) * (1 - Math.exp(-dt * 3.5));
     const ax = v.x - wind.x, az = v.z - wind.z, ahead = ax * sy + az * cy, aside = ax * cy - az * sy;
-    const V2 = ahead * ahead + v.y * v.y, V = Math.sqrt(V2) + 1e-4, a = -this.pitch - Math.atan2(v.y, ahead), S = 0.35 + WING * this.wings, q = (0.5 * AIR * S) / MASS;
+    const V2 = ahead * ahead + v.y * v.y, V = Math.sqrt(V2) + 1e-4, a = -this.pitch - Math.atan2(v.y, ahead), S = BARE + WING * this.wings, q = (0.5 * AIR * S) / MASS;
     const cl = this.wings * (1.08 * Math.sin(2 * a) + 0.22 * Math.cos(a)), cd = 0.055 + 0.85 * (1 - this.wings) + 1.55 * this.wings * Math.sin(a) ** 2;
     // Along the heading and up: drag against the motion, lift across it.
     let fa = q * V * (-cd * ahead - cl * v.y), fy = q * V * (-cd * v.y + cl * ahead * Math.cos(this.roll)) - G;
@@ -274,13 +327,17 @@ export class Craft {
     v.x += (fa * sy + fs * cy) * dt;
     v.z += (fa * cy - fs * sy) * dt;
     p.addScaledVector(v, dt);
-    const wet = liquidY(p.x, p.z), ground = this.surface(), depth = wet - this.ground.height(p.x, p.z), deep = depth > FLOAT, floor = deep ? wet + 0.36 : ground + STANCE;
+    const wet = liquidY(p.x, p.z), ground = this.surface(), depth = wet - this.ground.height(p.x, p.z), deep = depth > FLOAT, floor = deep ? wet + RIDE : ground + STANCE;
     // (It leaps from a crouch, below its usual height.)
     if (p.y > floor || (v.y > 0 && p.y > floor - 0.6)) return;
     const [gx, gz] = deep ? [0, 0] : this.ground.slope(p.x, p.z, 0.9), hard = Math.max(0, -(v.y - gx * v.x - gz * v.z));
     this.mode = deep ? 'liquid' : 'ground';
     p.y = Math.max(p.y, floor - 0.25);
-    v.y *= 0.35;
+    v.y *= deep ? 0.6 : 0.35;
+    if (deep) {
+      this.pitchV += 0.16 * hard * (Math.random() - 0.3);
+      this.rollV += 0.20 * hard * (Math.random() - 0.5);
+    }
     this.crouch = Math.min(1, hard * 0.28);
     if (hard > HARD) {
       this.stun = deep ? 0 : 0.9;
@@ -313,13 +370,10 @@ export class Craft {
         const r = REST[i], hang = Math.min(1, Math.max(0, this.height / 1.2));
         if (liquid) {
           // On its cushions, rowing by threes.
-          const beat = Math.min(1, Math.abs(this.cmd.fwd)) * (this.dead ? 0 : 1), s = this.phase * 3.4 + ((i + (i >> 1)) % 2) * Math.PI;
-          this.home(i, v1);
-          v1.x += Math.sin(this.yaw) * 0.40 * Math.cos(s) * beat;
-          v1.z += Math.cos(this.yaw) * 0.40 * Math.cos(s) * beat;
-          v1.y = Math.max(liquidY(v1.x, v1.z), this.ground.height(v1.x, v1.z)) + 0.02 + (Math.sin(s) > 0 ? 0.20 : 0.07) * Math.sin(s) * beat + 0.02 * Math.sin(this.phase * 1.3 + i);
-          if (beat && Math.sin(s) < 0 && Math.sin(s - dt * 3.4) >= 0) this.onStep(v1, true);
-          if (beat && Math.sin(s) > 0 && Math.sin(s - dt * 3.4) <= 0) this.onLift(v1);
+          // (The pads ride with the hull, deep in the liquid, for they are what bears it: as it rocks they dip and rise.)
+          const beat = Math.min(1, Math.abs(this.cmd.fwd)) * (this.dead ? 0 : 1), s = this.phase * 3.4 + ((i + (i >> 1)) % 2) * Math.PI, back = Math.sign(this.cmd.fwd) || 1;
+          v1.set(r.x * 1.12, -RIDE - 0.075, r.z * 1.12 + 0.40 * Math.cos(s) * beat * back).applyQuaternion(this.quat).add(this.pos);
+          v1.y = Math.max(v1.y + (Math.sin(s) > 0 ? 0.26 : 0.05) * Math.sin(s) * beat, this.ground.height(v1.x, v1.z));
         } else {
           // Drawn in and trailing; reaching down again before the ground comes.
           v1.set(r.x * (1 - 0.30 * hang), -STANCE * (1 - 0.42 * hang) + 0.03, r.z * (1 - 0.1 * hang) - 0.45 * hang - 0.04 * v * hang).applyQuaternion(this.quat).add(this.pos);
@@ -341,7 +395,7 @@ export class Craft {
       v1.z += this.vel.z * (lead + time * 0.5) - this.turnRate * (v1.x - this.pos.x) * 0.22;
       const off = Math.hypot(l.p.x - v1.x, l.p.z - v1.z);
       if (l.down) {
-        const want = this.stones.surface(l.p.x, l.p.z) - this.sink, far = off > 1.25;
+        const want = this.stones.surface(l.p.x, l.p.z) - this.sink - l.sunk, far = off > 1.25;
         l.p.y += (want - l.p.y) * (1 - Math.exp(-dt * 12));
         if ((off > 0.30 + 0.05 * v && !busy[1 - g] && this.wrench <= 0) || far) {
           l.down = false;
@@ -349,7 +403,9 @@ export class Craft {
           l.time = time;
           l.from.copy(l.p);
           busy[g]++;
-          if (this.depth(l.p.x, l.p.z) > 0.05) this.onLift(l.p);
+          // A tripod pushes off: at a run that is a small leap each time.
+          if (busy[g] === 1 && v > 1.7 && this.vel.y < 0.1) this.vel.y += 0.16 + 0.10 * (v - 1.7);
+          this.onPush(l.p);
         }
       }
       if (!l.down) {
@@ -362,9 +418,24 @@ export class Craft {
         l.p.y += (0.17 + 0.05 * v + Math.min(0.42, Math.max(0, this.depth(l.p.x, l.p.z)))) * Math.sin(Math.PI * l.t) + Math.max(0, l.from.y - l.to.y) * 0.2 * Math.sin(Math.PI * l.t);
         if (l.t >= 1) {
           l.down = true;
-          this.onStep(l.p, this.depth(l.p.x, l.p.z) > 0.03);
+          l.sunk = this.gives(l.p.x, l.p.z, Math.min(1.2, v / 3));
+          this.onStep(l.p, this.depth(l.p.x, l.p.z) > 0.03, l.sunk);
         }
       }
+    }
+  }
+
+  /** Pads that go through the surface of the liquid, either way. */
+  private wade(dt: number): void {
+    for (const l of this.legs) {
+      const y = liquidY(l.p.x, l.p.z), vy = (l.p.y - l.was.y) / Math.max(dt, 1e-3), in_ = l.p.y < y - (l.wet ? -0.03 : 0.012) && y > this.ground.height(l.p.x, l.p.z) + 0.02;
+      if (in_ !== l.wet) {
+        const k = 1 / Math.max(dt, 1e-3), fast = Math.hypot(l.p.x - l.was.x, l.p.z - l.was.z) * k, cap = k * Math.min(1, 6 / Math.max(fast, 1e-3)), along = { x: (l.p.x - l.was.x) * cap, z: (l.p.z - l.was.z) * cap };
+        if (in_) this.onSplash(l.p, Math.min(5, Math.max(0, -vy)), along);
+        else this.onLift(l.p, Math.min(4, Math.max(0, vy)), along);
+        l.wet = in_;
+      }
+      l.was.copy(l.p);
     }
   }
 
@@ -388,8 +459,11 @@ export class Craft {
       set(l.femur, hip, out);
       set(l.tibia, out, foot);
       l.pad.position.set(foot.x, foot.y - 0.12, foot.z);
+      l.pad.scale.set(1 + 0.5 * this.puff, 1 + 0.62 * this.puff, 1 + 0.5 * this.puff);
       const [gx, gz] = l.down ? this.ground.slope(foot.x, foot.z, 0.3) : [0, 0];
-      l.pad.quaternion.slerp(q1.setFromUnitVectors(UP, KNEE.set(-gx, 1, -gz).normalize()), 0.3);
+      q1.setFromUnitVectors(UP, KNEE.set(-gx, 1, -gz).normalize());
+      if (this.mode === 'liquid') q1.copy(this.quat);
+      l.pad.quaternion.slerp(q1, 0.3);
     });
     const beat = this.stroke > 0 ? Math.sin((2 * Math.PI * (0.55 - this.stroke)) / 0.55) : 0;
     this.swingY += ((beat * 0.62 + (this.mode === 'air' ? 0.05 * Math.sin(this.phase * 2.1) : 0)) - this.swingY) * 0.4;

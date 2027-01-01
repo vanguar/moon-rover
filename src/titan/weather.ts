@@ -1,5 +1,5 @@
 import { noise2, smooth } from '../venus/noise';
-import { flood } from './plan';
+import { flood, SEA } from './plan';
 import { shared } from './shaders';
 
 /**
@@ -53,6 +53,7 @@ export class Weather {
   private show(): void {
     const cover = (0.13 + 0.87 * smooth(4, 46, this.clock)) * (1 - 0.93 * this.clearing);
     shared.uStorm.value.set(cover, 0.27 * Math.max(0, 1 - this.clock / RAIN), this.rain, this.wet);
+    if (SEA) return void shared.uFlood.value.set(flood.front, flood.depth);
     const t = this.river, fall = smooth(0.5, 1, this.clearing);
     flood.front = t < 0 ? -400 : -262 + HEAD * t;
     flood.depth = t < 0 ? 0 : (0.75 + 1.65 * smooth(20, 150, t)) * (1 - 0.35 * fall);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Craft } from './craft';
 import type { Ground } from './ground';
 import { huygens } from './models';
-import { current, HUYGENS, LAKE_Z, liquidY } from './plan';
+import { current, HUYGENS, LAKE_Z, liquidY, SEA } from './plan';
 
 const ROPE = 3.1, UP = new THREE.Vector3(0, 1, 0);
 
@@ -36,6 +36,8 @@ export class Station {
     this.spin = 0;
     this.pos.set(HUYGENS.x, 0, HUYGENS.z);
     this.settle(1);
+    // (It stands 7000 km from that sea.)
+    if (SEA) this.pos.set(0, -1e4, 9e3);
     this.draw(null);
   }
   /** On the ground, sunk a hand's breadth into it. */
@@ -46,6 +48,7 @@ export class Station {
   }
 
   update(dt: number, craft: Craft): void {
+    if (SEA) return;
     this.time += dt;
     const p = this.pos, wet = liquidY(p.x, p.z), depth = wet - this.ground.height(p.x, p.z);
     this.afloat = depth > 0.42;

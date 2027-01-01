@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Craft } from './craft';
 import type { Ground } from './ground';
-import { DUNES, HILL, HUYGENS, liquidY, riverX, TERRACE } from './plan';
+import { DUNES, HILL, HUYGENS, liquidY, riverX, SEA, START, TERRACE } from './plan';
 import type { Station } from './station';
 import { type Key, T } from './texts';
 import { RAIN, type Weather } from './weather';
@@ -58,6 +58,18 @@ export class Mission {
       this.el(id).textContent = T(stage);
       this.el(id).addEventListener('click', () => this.choose(stage));
     }
+    const other = new URL(location.href);
+    if (SEA) other.searchParams.delete('site');
+    else other.searchParams.set('site', 'ligeia');
+    const there = this.el('place') as HTMLAnchorElement;
+    there.href = other.href;
+    there.textContent = T(SEA ? 'toHuygens' : 'toLigeia');
+    if (SEA) {
+      this.el('go').style.display = 'none';
+      this.panel(T('ligeiaTitle'), T('ligeiaText'), '');
+      this.el('stroll').textContent = T('toShore');
+      return;
+    }
     const n = found().length;
     this.panel(T('storyTitle'), `${T('storyText')}${n ? ` ${T('ends')} ${n} / ${GOOD.length}.` : ''}`, T('go'));
   }
@@ -74,7 +86,7 @@ export class Mission {
   private fresh(): void {
     this.weather.reset();
     this.station.reset();
-    this.craft.place(riverX(-19) + 1.5, -19, 0.1);
+    this.craft.place(START.x, START.z, START.yaw);
     this.subject = null;
     this.el('story').classList.remove('on');
   }
@@ -90,7 +102,7 @@ export class Mission {
     this.fresh();
     this.state = 'off';
     document.body.classList.remove('mission');
-    this.say(T('saturnFact'), 10);
+    this.say(T(SEA ? 'ligeiaFact' : 'saturnFact'), 10);
   }
 
   get alive(): boolean {

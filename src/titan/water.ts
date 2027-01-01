@@ -1,14 +1,14 @@
 import * as THREE from 'three';
 import { rng, smooth } from '../venus/noise';
 import { TOUCH } from '../venus/device';
-import { bedY, flood, halfWidth, LAKE_Z, liquidLevel, riverX } from './plan';
+import { ashore, bedY, flood, halfWidth, LAKE_Z, liquidLevel, riverX, SEA } from './plan';
 import { COMMON, HEIGHT, PLANET, shared } from './shaders';
-import { RINGS } from './splash';
+import { RIPPLES, rippleUniforms } from './ripples';
 
 /**
  * Liquid methane as it is seen: the banks, hills and the machine mirrored in it (drawn a second time from below the
  * surface), the bed bent and dimmed through it (the picture behind it, copied before it is drawn), waves carried by
- * the current, foam where it runs over stones, rings round whatever stands in it. Refraction 1.29, so it mirrors a
+ * the current, foam where it runs over stones, the waves of whatever moves in it (ripples.ts). Refraction 1.29, so it mirrors a
  * little less than water; the brown is silt and dissolved organics (their amount is invented).
  */
 const TILE = 256;
@@ -61,7 +61,7 @@ vec3 waves(vec2 p, vec2 v, float size, vec2 dx, vec2 dy, float beat) {
   return o * 7.08 * 1.22;
 }
 /** How fast it runs: slower toward the banks and over the lake. */
-float swift(vec2 r, float z) { return (0.5 + 0.75 * uFlood.y) * max(0.0, 1.0 - r.x * r.x) * (1.0 - 0.72 * smoothstep(178.0, 218.0, z)); }
+float swift(vec2 r, float z) { if (SEA == 1) return 0.05; return (0.5 + 0.75 * uFlood.y) * max(0.0, 1.0 - r.x * r.x) * (1.0 - 0.72 * smoothstep(178.0, 218.0, z)); }
 `;
 
 export class Water {
@@ -76,7 +76,7 @@ export class Water {
   private a = new THREE.Vector3();
   private b = new THREE.Vector3();
 
-  constructor(rings: THREE.Vector4[]) {
+  constructor() {
     const rows = 640, cols = 44, pos = new Float32Array((rows + 1) * (cols + 1) * 3), river = new Float32Array((rows + 1) * (cols + 1) * 2), idx: number[] = [];
     for (let j = 0, k = 0; j <= rows; j++) {
       const z = -262 + (j / rows) * 540, w = halfWidth(z) + 34;
@@ -88,17 +88,15 @@ export class Water {
         if (i < cols && j < rows) idx.push(k, k + cols + 1, k + 1, k + 1, k + cols + 1, k + cols + 2);
       }
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('aRiver', new THREE.BufferAttribute(river, 2));
-    g.setIndex(idx);
+    const g = SEA ? sheet() : new THREE.BufferGeometry();
+    if (!SEA) {
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('aRiver', new THREE.BufferAttribute(river, 2));
+      g.setIndex(idx);
+    }
     this.uniforms = {
-      ...shared, uWaves: { value: waveTexture() }, uMirror: { value: this.target.texture }, uMirrorM: { value: new THREE.Matrix4() },
-      uBehind: { value: this.behind }, uScreen: { value: this.size },
-      /** The machine's motion through the liquid: x, z, m/s. */
-      uWake: { value: new THREE.Vector2() },
-      /** Where something struck the surface: x, z, when, how strong. */
-      uRing: { value: rings },
+      ...shared, ...rippleUniforms, uWaves: { value: waveTexture() }, uMirror: { value: this.target.texture }, uMirrorM: { value: new THREE.Matrix4() },
+      uBehind: { value: this.behind }, uScreen: { value: this.size }, uAt: { value: new THREE.Vector2() },
     };
     this.mesh = new THREE.Mesh(g, this.material());
     this.mesh.frustumCulled = false;
@@ -115,18 +113,16 @@ export class Water {
     };
   }
 
-  set wake(v: { x: number; z: number }) {
-    this.uniforms.uWake.value.set(v.x, v.z);
-  }
-
   /** The world as the surface mirrors it. others: what is not to be drawn for it (sky, drops, vapour). */
   reflect(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, others: THREE.Object3D[]): void {
     this.mesh.visible = flood.depth > 0.03 && camera.position.z < flood.front + 420;
+    // (By the sea the sheet goes with the eye, out to the horizon.)
+    if (SEA) this.uniforms.uAt.value.set(camera.position.x, camera.position.z);
     if (!this.mesh.visible) return;
     const share = TOUCH ? 0.4 : 0.6, W = Math.max(64, Math.round(renderer.domElement.width * share)), H = Math.max(64, Math.round(renderer.domElement.height * share));
     if (this.target.width !== W || this.target.height !== H) this.target.setSize(W, H);
     // The plane of the river where the player is: it falls a little toward the basin.
-    const { n, p, a, b, eye } = this, z = Math.min(camera.position.z, flood.front - 8), y = liquidLevel(z, flood.depth), fall = z < LAKE_Z ? 0.007 : 0;
+    const { n, p, a, b, eye } = this, z = Math.min(camera.position.z, flood.front - 8), y = liquidLevel(z, flood.depth), fall = z < LAKE_Z && !SEA ? 0.007 : 0;
     n.set(0, 1, fall).normalize();
     p.set(camera.position.x, y, z);
     a.copy(camera.position).sub(p);
@@ -159,9 +155,13 @@ export class Water {
       transparent: true,
       depthWrite: false,
       vertexShader: /* glsl */ `${COMMON}${FLOW}
-      attribute vec2 aRiver; varying vec3 vP, vFlat; varying vec2 vR;
+      attribute vec2 aRiver; uniform vec2 uAt; varying vec3 vP, vFlat; varying vec2 vR;
       void main() {
         vR = aRiver; vP = position;
+#if SEA
+        vP.xz += uAt; vFlat = vP; vP.y += 0.010 * smoothstep(60.0, 20.0, length(position.xz)) * waves(vP.xz, vec2(0.25, 0.9), 9.0, vec2(0.6, 0.0), vec2(0.0, 0.6), 0.16).z;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); return;
+#endif
         float q = uFlood.x - position.z + 5.0 * (swell(position.xz / 7.0) - 0.5);
         vP.y = position.y + (uFlood.y + aRiver.y) * (1.0 - exp(-max(q, 0.0) / 11.0)); vFlat = vP;
         // The long swells lift the sheet itself.
@@ -169,8 +169,8 @@ export class Water {
         vP.y += (0.012 + 0.030 * v) * smoothstep(60.0, 20.0, l) * waves(position.xz, vec2(0.0, v), 9.0, vec2(0.6, 0.0), vec2(0.0, 0.6), 0.31).z;
         gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
       }`,
-      fragmentShader: /* glsl */ `${COMMON}${HEIGHT}${PLANET}${FLOW}
-      uniform sampler2D uMirror, uBehind; uniform mat4 uMirrorM; uniform vec2 uScreen, uWake; uniform vec4 uRing[${RINGS}];
+      fragmentShader: /* glsl */ `${COMMON}${HEIGHT}${PLANET}${FLOW}${RIPPLES}
+      uniform sampler2D uMirror, uBehind; uniform mat4 uMirrorM; uniform vec2 uScreen;
       varying vec3 vP, vFlat; varying vec2 vR;
       /** Froth: walls between bubbles and holes, thicker the more there is of it. */
       float web(vec2 p, float much) {
@@ -180,7 +180,11 @@ export class Water {
       }
       void main() {
         if (uFlood.y < 0.02) discard;
-        vec2 p = vP.xz; float ground = height(p), depth = vP.y - ground, q = uFlood.x - p.y + 5.0 * (swell(p / 7.0) - 0.5);
+        vec2 p = vP.xz; Rip own = ripples(p); float ground = height(p), depth = vP.y + own.h - ground
+#if SEA
+          + 0.016 * sin(uTime * 1.05 + 7.0 * swell(p / 11.0)) + 0.010 * sin(uTime * 1.7 + 9.0 * swell(p / 5.0))
+#endif
+          , q = uFlood.x - p.y + 5.0 * (swell(p / 7.0) - 0.5);
         if (depth < 0.003 || q < 0.0) discard;
         vec3 ray = vP - cameraPosition; float dist = length(ray); ray /= dist;
         vec2 dx = dFdx(p), dy = dFdy(p); float fp = max(length(dx), length(dy));
@@ -192,32 +196,30 @@ export class Water {
         float shoal = exp(-depth * 2.2), lively = 0.28 + 0.80 * v + 0.55 * v * shoal + 0.35 * uStorm.z * length(uWind.xy) * 0.4;
         float gusts = 0.55 + 0.9 * swell(p / 17.0 - uTime * vec2(0.012, 0.05)), l1 = 1.0 - smoothstep(0.9, 5.0, fp), l2 = 1.0 - smoothstep(0.35, 1.8, fp), l3 = 1.0 - smoothstep(0.06, 0.5, fp);
         vec3 w1 = waves(p, flow, 9.0, dx, dy, 0.31), w2 = waves(p + 31.0, flow * 0.92, 3.3, dx, dy, 0.42), w3 = waves(p.yx * vec2(1.0, -1.0) + 7.0, vec2(flow.y, -flow.x) * 0.85, 1.15, dx, dy, 0.63);
+#if SEA
+        // The sea lies still but where the wind comes down on it: below some 0.5 m/s it raises nothing (Hayes et al. 2013); above, dark patches of small waves wander over the mirror.
+        { float paw = smoothstep(0.50, 0.72, swell(p / 41.0 - uWind.zw / 41.0) * 0.72 + 0.28 * swell(p / 13.0 - uWind.zw / 20.0)) * smoothstep(0.20, 0.75, length(uWind.xy)); lively = 0.075 + 0.62 * paw + 0.30 * uStorm.z; gusts = 1.0;
+          flow = uWind.xy / max(0.05, length(uWind.xy)); }
+        // (Lengths of 4, 1.5 and 0.5 m run 0.9, 0.55 and 0.3 m/s at this gravity.)
+        w1 = waves(p, flow * 0.90, 9.0, dx, dy, 0.16); w2 = waves(p + 31.0, flow * 0.55, 3.3, dx, dy, 0.25); w3 = waves(p.yx * vec2(1.0, -1.0) + 7.0, vec2(flow.y, -flow.x) * 0.30, 1.15, dx, dy, 0.40); flow = vec2(0.03, 0.012);
+#endif
         vec2 s = lively * gusts * (0.034 * l1 * w1.xy + 0.036 * l2 * w2.xy + 0.024 * l3 * vec2(-w3.y, w3.x));
         // Over bars and stones the surface echoes the bed: standing waves.
         s += 0.42 * v * shoal * clamp(bed, -0.6, 0.6) + 0.055 * v * shoal * l2 * vec2(0.25, 1.0) * sin(p.y * 5.2 + 3.0 * swell(p * 0.7) * 3.0 + 1.6 * p.x * (swell(p / 5.0) - 0.5));
-        // Rings round legs and hull, and what they leave downstream. (Waves 0.4 m long run 0.3 m/s at this gravity.)
-        float churn = 0.0;
-        if (dist < 40.0) for (int i = 0; i < 8; i++) {
-          vec4 b = uBlob[i]; if (abs(b.y - vP.y) > 0.62) continue;
+        // The machine's own waves, and where they run the small ones of the wind are smoothed.
+        s *= 1.0 - 0.45 * smoothstep(0.0, 0.5, own.foam); s += own.s * (1.0 - smoothstep(0.10, 0.40, fp));
+        // The station in the stream: what it leaves downstream.
+        float churn = 0.75 * own.foam;
+        for (int i = 7; i < 8; i++) {
+          vec4 b = uBlob[i]; if (dist > 40.0 || abs(b.y - vP.y) > 0.62) continue;
           vec2 o = p - b.xz; float d = length(o); if (d > 5.0) continue;
-          float r = i == 0 ? 0.40 : b.w * 1.35, e = max(0.0, d - r), move = i == 7 ? v * 0.6 : length(uWake);
+          float r = b.w * 1.35, e = max(0.0, d - r), move = v * 0.6;
           s += l3 * o / max(d, 0.05) * (0.035 + 0.06 * move) * sin(15.5 * e - 4.6 * uTime + float(i)) * exp(-1.25 * e);
-          vec2 back = i == 7 ? flow : -uWake; float m = length(back);
+          vec2 back = flow; float m = length(back);
           if (m > 0.15) { back /= m; float a = dot(o, back), c = abs(dot(o, vec2(-back.y, back.x)));
             float vee = exp(-7.0 * abs(c - 0.36 * a - r * 0.6)) * exp(-0.45 * max(a, 0.0)) * smoothstep(-0.2, 0.3, a);
             s += min(m, 1.5) * 0.21 * vee * (back + sign(dot(o, vec2(-back.y, back.x))) * vec2(-back.y, back.x)); churn += min(m, 1.5) * (0.30 * vee + 0.20 * swell(p * 2.3) * exp(-3.0 * c) * exp(-0.8 * max(a, 0.0)) * smoothstep(0.0, 0.3, a)); }
           churn += (0.10 + 0.22 * move) * smoothstep(0.16, 0.0, e);
-        }
-        // Rings from every footfall, three or four crests that widen and sink; the current takes them along. (At this gravity
-        // they would run at about half the speed given here: then one hardly sees them.)
-        if (dist < 35.0) for (int i = 0; i < ${RINGS}; i++) {
-          vec4 g = uRing[i]; float t = uTime - g.z; if (t > 6.5) break; if (t < 0.0) continue;
-          vec2 o = p - g.xy - flow * t; float d = length(o), e = d - 0.16 - 0.46 * t, wide = 0.10 + 0.10 * t; if (abs(e) > 3.0 * wide + 0.3) continue;
-          float k = 21.0 / (1.0 + 0.16 * t), big = min(g.w, 3.5) * exp(-0.50 * t) / (0.45 + d);
-          s += 0.80 * big * smoothstep(1.3, 0.35, k * fp) * exp(-e * e / (wide * wide * (e > 0.0 ? 0.6 : 2.4))) * cos(k * e) * o / max(d, 0.04);
-          // The pit and the jet of the first moment, then a patch of bubbles that burst.
-          s -= min(g.w, 3.5) * 1.1 * exp(-5.0 * t) * exp(-d * d / 0.10) * o / 0.3;
-          churn += min(1.5, g.w) * 0.85 * exp(-d * d / (0.06 + 0.05 * t + 0.03 * g.w)) * exp(-1.3 * t);
         }
         if (uStorm.z > 0.02 && fp < 0.05) for (int j = 0; j < 3; j++) {
           float beat = 0.55 + 0.1 * float(j); vec2 g = p * (1.9 + 0.7 * float(j)) + float(j) * 17.3; ivec2 id = ivec2(floor(g)); vec2 h = hash(id + j * 313); float t = fract(uTime * beat + h.x);
@@ -225,7 +227,7 @@ export class Water {
           s += k * 0.30 * sin((d - r) * 62.0) * exp(-abs(d - r) * 20.0) * o / max(d, 0.02);
         }
         s *= mix(0.42, 1.0, smoothstep(0.02, 0.35, -ray.y)); float len2 = length(s); s *= min(1.0, 0.75 / max(len2, 1e-3));
-        vec3 n = normalize(vec3(-s.x, 1.0, -s.y - 0.007)); if (dot(n, -ray) < 0.02) n = normalize(n - ray * (0.04 - dot(n, -ray)));
+        vec3 n = normalize(vec3(-s.x, 1.0, -s.y - 0.007 * float(1 - SEA))); if (dot(n, -ray) < 0.02) n = normalize(n - ray * (0.04 - dot(n, -ray)));
         // How much it mirrors: less when far waves too small to see turn their faces to us (Bruneton et al. 2010).
         float c = max(0.0, dot(n, -ray)), hidden = lively * gusts * 0.075 * smoothstep(0.05, 1.5, fp), fr = 0.016 + 0.984 * pow(1.0 - c, 5.0 * exp(-2.69 * hidden)) / (1.0 + 22.7 * pow(hidden, 1.5));
         fr = min(1.0, fr * 1.5); // (a little more than methane would: the light is so dim that one would miss the waves)
@@ -240,10 +242,13 @@ export class Water {
         }
         vec3 mirror = sky * (1.0 - weight / 3.0) + image / 3.0;
         // Down through it: the bed, bent, dimmed and browned.
-        float away = depth / max(0.30, c), murk = clamp(0.25 + 0.42 * v + 0.35 * smoothstep(0.4, 1.8, uFlood.y) - 0.35 * smoothstep(180.0, 225.0, p.y), 0.0, 1.0);
+        float away = depth / max(0.30, c), murk = clamp(0.25 + 0.42 * v + 0.35 * smoothstep(0.4, 1.8, uFlood.y) - 0.35 * smoothstep(180.0, 225.0, p.y) + 0.9 * own.mud, 0.0, 1.0);
         vec2 at = gl_FragCoord.xy / uScreen, bend = (viewMatrix * vec4(n.x, 0.0, n.z, 0.0)).xy * vec2(uScreen.y / uScreen.x, 1.0) * min(depth, 1.2) * 0.55 / max(1.0, dist * 0.35);
         vec3 below = unshown(texture2D(uBehind, clamp(at + bend, 0.001, 0.999)).rgb);
-        vec3 dim = exp(-away * mix(vec3(0.28, 0.50, 0.95), vec3(1.35, 2.05, 3.30), murk));
+        #if SEA
+        murk = clamp(0.06 + 0.9 * own.mud, 0.0, 1.0);
+#endif
+        vec3 dim = exp(-away * mix(vec3(0.20, 0.33, 0.60), vec3(1.35, 2.05, 3.30), murk));
         // Silt lit from above; the backs of the waves glow a little, thin there.
         vec3 silt = mix(vec3(0.020, 0.0095, 0.0036), vec3(0.046, 0.0205, 0.0074), murk) * daylight() * (1.0 + 3.4 * max(0.0, dot(normalize(ray.xz + 1e-4), s)) + 0.10 * w1.z * l1);
         vec3 body = below * dim + silt * (1.0 - dim);
@@ -275,7 +280,26 @@ export class Water {
 
 /** How near and strong the river is to a listener, 0..1. */
 export const nearness = (x: number, z: number): number => {
+  if (SEA) return 0.16 / (1 + ashore(x, z) / 14);
   if (flood.depth <= 0.05) return 0;
   const w = Math.min(z, flood.front - 4), d = Math.hypot(Math.max(0, Math.abs(x - riverX(w)) - halfWidth(w)), z - w);
   return smooth(0, 1, 0.4 + 0.3 * flood.depth) / (1 + d / 22);
 };
+
+/** A level sheet round the eye, out to where the haze takes it: rings that widen outward. */
+function sheet(): THREE.BufferGeometry {
+  const ROUND = 120, RINGS = 90, pos: number[] = [0, 0, 0], idx: number[] = [];
+  for (let j = 0; j < RINGS; j++)
+    for (let i = 0; i < ROUND; i++) {
+      const a = ((i + 0.5 * (j & 1)) / ROUND) * 2 * Math.PI, r = 0.5 * 1.135 ** j, n = (i + 1) % ROUND, o = 1 + j * ROUND;
+      pos.push(r * Math.sin(a), 0, r * Math.cos(a));
+      if (!j) idx.push(0, o + i, o + n);
+      else if (j & 1) idx.push(o - ROUND + i, o + i, o - ROUND + n, o - ROUND + n, o + i, o + n);
+      else idx.push(o - ROUND + i, o + i, o + n, o - ROUND + i, o + n, o - ROUND + n);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('aRiver', new THREE.BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
+  g.setIndex(idx);
+  return g;
+}

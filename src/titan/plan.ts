@@ -1,4 +1,8 @@
 import { len, noise2, smooth } from '../venus/noise';
+import { BEACH, BLUFF, coast, shore, SIGHTS, upland } from './ligeia';
+
+/** Which place: the landing site of Huygens, or a shore of the sea Ligeia (titan.html?site=ligeia). */
+export const SEA = typeof location !== 'undefined' && new URLSearchParams(location.search).get('site') === 'ligeia';
 
 /**
  * Lie of the land around the Huygens landing site. Real: a dark, damp-looking plain strewn with rounded pebbles of
@@ -6,7 +10,7 @@ import { len, noise2, smooth } from '../venus/noise';
  * nothing has measured Titan at this scale. Metres; x east, z south; the river runs toward +z.
  */
 export const HUYGENS = { x: 0, z: 0 };
-export const HILL = { x: -84, z: -78, h: 31, r: 64 };
+export const HILL = SEA ? BLUFF : { x: -84, z: -78, h: 31, r: 64 };
 export const DUNES = { x: 128, z: 48 };
 /** High ground on the bank, out of the river's reach: where the station may be dragged. */
 export const TERRACE = { x: 45, z: 16 };
@@ -32,6 +36,7 @@ export const halfWidth = (z: number): number => 14 + 5 * (noise2(z / 38, 3.3, 30
 
 /** How fast the bright highland rises, 0..1: north of the plain, as at the real place (there 150 to 200 m high), and a few outliers. */
 export function highland(x: number, z: number): number {
+  if (SEA) return upland(x, z);
   const w = 900 * (noise2(x / 1700, z / 1700, 361) - 0.5) + 420 * (noise2(x / 610, z / 610, 362) - 0.5) + 150 * (noise2(x / 210, z / 210, 363) - 0.5);
   let k = smooth(-60, 420, -z - 620 + w + 0.16 * Math.abs(x));
   for (const [cx, cz, r, top] of [[-900, 250, 420, 0.42], [1150, 480, 520, 0.36], [-480, 1500, 560, 0.30], [1900, 1700, 700, 0.42]]) k = Math.max(k, top * (1 - smooth(0.25, 1, (len(x - cx, z - cz) + 0.5 * w) / r)));
@@ -60,6 +65,7 @@ function octaves(x: number, z: number, from: number, to: number): number {
 
 /** Ground at a point; fine: with the waves shorter than the far map can hold. */
 export function spot(x: number, z: number, fine = true, o: Spot = { h: 0, bed: 0, dune: 0, ice: 0 }): Spot {
+  if (SEA) return shore(x, z, fine, fine ? octaves(x, z, 4, OCT.length) : octaves(x, z, 2, 4), o);
   const far = smooth(260, 1100, len(x, z));
   let h = -SLOPE * Math.max(-2500, Math.min(z, 400)) + octaves(x, z, 0, 2) * far + octaves(x, z, 2, 4) * (0.35 + 0.65 * far);
   let ice = 0;
@@ -108,11 +114,12 @@ export function spot(x: number, z: number, fine = true, o: Spot = { h: 0, bed: 0
 }
 
 /** State of the flood: how far down the river its head has come, and how deep it is behind it. */
-export const flood = { front: -400, depth: 0 };
+export const flood = SEA ? { front: 1e5, depth: 1 } : { front: -400, depth: 0 };
 /** Level of a flood so deep, far behind its head (the same in GLSL: COMMON). */
-export const liquidLevel = (z: number, depth: number): number => bedY(z) + depth + 0.9 * smooth(LAKE_Z - 20, LAKE_Z + 40, z);
+export const liquidLevel = (z: number, depth: number): number => SEA ? 0 : bedY(z) + depth + 0.9 * smooth(LAKE_Z - 20, LAKE_Z + 40, z);
 /** Level of the liquid's surface over the bed, or far below it where there is none (the same in GLSL: COMMON). */
 export function liquidY(x: number, z: number): number {
+  if (SEA) return 0;
   if (flood.depth <= 0.01) return -1e3;
   const q = flood.front - z + 5 * (noise2(x / 7, z / 7, 351) - 0.5);
   if (q <= 0) return -1e3;
@@ -122,12 +129,18 @@ export function liquidY(x: number, z: number): number {
 }
 /** Current at the surface, m/s. */
 export function current(x: number, z: number): [number, number] {
+  // (Tides of Saturn and the wind stir the sea by centimetres a second.)
+  if (SEA) return [0.03, 0.012];
   const k = Math.max(0, 1 - ((x - riverX(z)) / (halfWidth(z) + 9)) ** 2), v = (0.5 + 0.75 * flood.depth) * k * (1 - 0.72 * smooth(LAKE_Z, LAKE_Z + 40, z));
   const t = riverX(z + 2) - riverX(z - 2), l = len(t, 4);
   return [(v * t) / l, (v * 4) / l];
 }
 
-export const PLACES = [
+export const START = SEA ? BEACH : { x: riverX(-19) + 1.5, z: -19, yaw: 0.1 };
+/** How far from the sea's edge, m. */
+export const ashore = (x: number, z: number): number => Math.abs(coast(x) - z);
+
+export const PLACES = SEA ? SIGHTS : [
   { id: 'huygens', ...HUYGENS, r: 9 },
   { id: 'hill', x: HILL.x, z: HILL.z, r: 13 },
   { id: 'dunes', x: 112, z: 42, r: 24 },
