@@ -13,7 +13,7 @@ export type V3 = readonly [number, number, number];
 export const J = {
   pelvis: [0, 0.97, 0], spine: [0, 1.09, 0], head: [0, 1.7, 0.02],
   shoulder: [0.245, 1.545, 0], elbow: [0.325, 1.26, -0.005], wrist: [0.365, 0.98, 0.03],
-  hip: [0.115, 0.94, 0], knee: [0.125, 0.5, 0.01], ankle: [0.125, 0.1, 0],
+  hip: [0.125, 0.94, 0], knee: [0.145, 0.5, 0.01], ankle: [0.155, 0.1, 0],
 } as const;
 export const mir = (p: V3): V3 => [-p[0], p[1], p[2]];
 /** Centre of the helmet, and of the gold visor in it. */
@@ -24,7 +24,7 @@ export const VISOR = { at: [0, 1.818, 0.038] as V3, r: [0.152, 0.166, 0.166] as 
 export const BONE = { pelvis: 0, spine: 1, head: 2, shoulderL: 3, elbowL: 4, wristL: 5, shoulderR: 6, elbowR: 7, wristR: 8, hipL: 9, kneeL: 10, ankleL: 11, hipR: 12, kneeR: 13, ankleR: 14, fingersL: 15, fingersR: 25 } as const;
 
 /** What a piece of the surface is made of (first component of aSuit). */
-export const KIND = { cloth: 0, hood: 1, pack: 2, rcu: 3, glove: 4, boot: 5 } as const;
+export const KIND = { cloth: 0, hood: 1, pack: 2, rcu: 3, glove: 4, boot: 5, sleeve: 6 } as const;
 
 /** Fingers relative to the wrist (left hand; z ahead): base, lengths of the two parts, radius. */
 export const FINGERS = [
@@ -93,41 +93,57 @@ function path(p: V3, pts: V3[], r: number): number {
 const left = (p: V3): V3 => (p[0] < 0 ? [-p[0], p[1], p[2]] : p);
 
 function trunk(p: V3): number {
-  let d = smin(ellipsoid(p, [0, 1.41, 0.005], [0.212, 0.29, 0.165]), ellipsoid(p, [0, 1.17, 0.012], [0.19, 0.2, 0.158]), 0.1);
-  d = smin(d, ellipsoid(p, [0, 1.0, 0], [0.2, 0.16, 0.162]), 0.09);
+  let d = smin(ellipsoid(p, [0, 1.41, 0.005], [0.212, 0.29, 0.165]), ellipsoid(p, [0, 1.17, 0.014], [0.214, 0.21, 0.172]), 0.1);
+  d = smin(d, ellipsoid(p, [0, 1.0, -0.004], [0.238, 0.175, 0.186]), 0.09);
   d = smin(d, box(p, [0, 1.45, -0.075], [0.19, 0.26, 0.08], 0.05), 0.05); // held flat by the PLSS
   d = smin(d, limb(p, [0.19, 1.55, 0], [-0.19, 1.55, 0], 0.108, 0.108), 0.07);
   return smin(d, limb(p, [0, 1.58, 0], [0, 1.7, 0.005], 0.15, 0.135), 0.07);
 }
+const CUFF: V3 = [0.351, 1.078, 0.018];
 function arm(q: V3): number {
-  const up = smin(limb(q, J.shoulder, J.elbow, 0.103, 0.081, 0.006), ellipsoid(q, [0.24, 1.55, 0], [0.108, 0.108, 0.108]), 0.05);
-  return smin(up, limb(q, J.elbow, J.wrist, 0.081, 0.066, 0.006), 0.035);
+  const up = smin(limb(q, J.shoulder, J.elbow, 0.114, 0.097, 0.008), ellipsoid(q, [0.236, 1.55, 0], [0.118, 0.116, 0.118]), 0.05);
+  // The forearm is as wide as the upper arm and is only drawn in under the gauntlet.
+  return smin(smin(up, limb(q, J.elbow, CUFF, 0.097, 0.087, 0.006), 0.035), limb(q, CUFF, J.wrist, 0.087, 0.06), 0.02);
 }
 function leg(q: V3): number {
-  const d = smin(limb(q, [J.hip[0], J.hip[1] + 0.02, 0], J.knee, 0.116, 0.096, 0.006), limb(q, J.knee, [0.125, 0.17, -0.005], 0.096, 0.083, 0.008), 0.04);
+  // The trousers hang straight, as wide at the shin as at the knee (AS16-113-18339: about a
+  // quarter of a metre), bag over the knee and are caught only at the overshoe.
+  let d = smin(limb(q, [J.hip[0], J.hip[1] + 0.02, -0.004], J.knee, 0.142, 0.117, 0.008), limb(q, J.knee, [0.152, 0.27, -0.008], 0.115, 0.12, 0.006), 0.04);
+  d = smin(d, limb(q, [0.152, 0.27, -0.008], [J.ankle[0], 0.19, -0.006], 0.12, 0.092), 0.03);
+  d = smin(d, ellipsoid(q, [0.145, 0.545, 0.028], [0.118, 0.085, 0.112]), 0.04);
   // The strap-on pocket on the thigh: a flat bag with a flap.
-  const bag = box(q, [0.205, 0.735, 0.03], [0.032, 0.095, 0.07], 0.018);
+  const bag = box(q, [0.247, 0.735, 0.03], [0.034, 0.1, 0.078], 0.018);
   return smin(d, bag, 0.012);
 }
 /** Folds of the slack outer layers, m: across the limbs and aslant, a hand apart and finer. */
 function folds(p: V3, limbs: number): number {
   const wx = (noise(p[0] * 8, p[1] * 8, p[2] * 8 + 5) - 0.5) * 0.07, wy = (noise(p[0] * 8 + 9, p[1] * 8, p[2] * 8) - 0.5) * 0.07;
   const x = p[0] + wx, y = p[1] + wy + Math.max(-0.3, Math.min(0.35, p[0] * 3)) * p[2], z = p[2];
-  const big = crease(x * 7 + 3, y * 15, z * 7);
+  const big = crease(x * 6 + 3, y * 12, z * 6);
   const cross = crease((x * 0.8 + y * 0.6) * 8 + 20, (y * 0.8 - x * 0.6) * 17, z * 8 + 4);
   const fine = crease(x * 13 + 40, y * 31, z * 13 + 9);
   const where = 0.45 + 0.9 * noise(p[0] * 5 + 31, p[1] * 5, p[2] * 5);
-  return (big * 0.013 + cross * 0.012) * where * limbs + fine * 0.011 * where * limbs;
+  return (big * 0.021 + cross * 0.017) * where * limbs + fine * 0.011 * where * limbs;
 }
+/**
+ * Trunk and trousers. The sleeves are parts of their own, set into the shoulders: in one net
+ * with the trunk the cloth under the arms was drawn out between them like a web.
+ */
 function suit(p: V3): number {
-  const q = left(p);
-  const t = trunk(p), a = arm(q), l = leg(q);
-  const legs = smin(t, l, 0.05), d = Math.min(legs, a < t ? smin(legs, a, 0.012) : smin(legs, a, 0.03));
+  const t = trunk(p), l = leg(left(p));
+  let d = smin(t, l, 0.05);
   if (d > 0.05) return d;
-  // The belly sags over the waist; the limbs fold the most, the trousers gather above the boots.
-  const on = a < legs ? 1 : p[1] < 0.9 ? 1.05 + 0.45 * step(0.45, 0.22, p[1]) : 0.55 + 0.4 * step(1.35, 1.1, p[1]);
-  const back = p[2] < -0.08 && p[1] > 1.15 && a > legs ? 0.25 : 1;
-  return d - folds(p, on * back) * (0.4 + 0.6 * back);
+  // The belly sags over the waist; the trousers gather above the boots.
+  const on = p[1] < 0.9 ? 1.0 + 0.3 * step(0.45, 0.25, p[1]) : 0.6 + 0.35 * step(1.35, 1.1, p[1]);
+  const back = p[2] < -0.08 && p[1] > 1.15 ? 0.25 : 1;
+  d -= folds(p, on * back) * (0.4 + 0.6 * back);
+  // The thighs touch but are not grown together.
+  return p[1] < 0.86 ? smax(d, 0.009 * step(0.86, 0.83, p[1]) - Math.abs(p[0]), 0.008) : d;
+}
+/** Left sleeve: its round head sits in the shoulder of the trunk. */
+function sleeve(p: V3): number {
+  const a = arm(p);
+  return a > 0.05 ? a : a - folds(p, 1);
 }
 
 function hood(p: V3): number {
@@ -148,7 +164,7 @@ function hood(p: V3): number {
 const PACK_AT: V3 = [0, 1.425, -0.288];
 function pack(p: V3): number {
   // Thin covers over hard boxes: nearly flat faces, soft corners, a few pulls from the lacing.
-  const puff = crease(p[0] * 7 + 50, p[1] * 7, p[2] * 9) * 0.006 + crease(p[0] * 19, p[1] * 15 + 8, p[2] * 19) * 0.0035;
+  const puff = crease(p[0] * 7 + 50, p[1] * 7, p[2] * 9) * 0.009 + crease(p[0] * 17, p[1] * 13 + 8, p[2] * 17) * 0.006;
   const plss = box(p, PACK_AT, [0.236, 0.33, 0.125], 0.042) - puff;
   const ops = box(p, [0, 1.862, -0.272], [0.212, 0.093, 0.088], 0.034) - puff;
   let d = Math.min(plss, ops);
@@ -156,7 +172,7 @@ function pack(p: V3): number {
     // Harness: over the shoulders to the RCU, round the waist to the front.
     const q = left(p);
     d = Math.min(d, path(q, [[0.15, 1.72, -0.17], [0.155, 1.69, -0.02], [0.14, 1.63, 0.105], [0.105, 1.575, 0.175]], 0.014),
-      path(q, [[0.2, 1.14, -0.17], [0.213, 1.15, 0.0], [0.17, 1.19, 0.12], [0.12, 1.24, 0.168]], 0.011));
+      path(q, [[0.215, 1.14, -0.17], [0.238, 1.15, 0.0], [0.19, 1.19, 0.13], [0.12, 1.24, 0.182]], 0.011));
   }
   return d;
 }
@@ -175,9 +191,9 @@ function glove(p: V3): number {
   const at = (s: number): V3 => [up[0] * s, up[1] * s, up[2] * s];
   // The gauntlet: wide over the sleeve, its hem free; folds across the wrist.
   const s = x * up[0] + y * up[1] + z * up[2];
-  let cuff = limb(h, at(-0.03), at(0.135), 0.05, 0.085);
+  let cuff = limb(h, at(-0.03), at(0.135), 0.052, 0.101);
   cuff = smax(cuff, s - 0.125, 0.008) - (crease(x * 22, s * 46, z * 22) * 0.011 + crease(x * 40, s * 50 + 9, z * 40) * 0.004) * step(0.14, 0.05, s);
-  cuff = smin(cuff, -0.004 + Math.hypot(Math.hypot(x - up[0] * s, z - up[2] * s, y - up[1] * s) - 0.0815, s - 0.121), 0.006);
+  cuff = smin(cuff, -0.004 + Math.hypot(Math.hypot(x - up[0] * s, z - up[2] * s, y - up[1] * s) - 0.0965, s - 0.121), 0.006);
   // Palm and back of the hand, the padded knuckles.
   const palm = smin(box(h, [0, -0.113, 0.003], [0.027, 0.052, 0.052], 0.025), ellipsoid(h, [-0.01, -0.095, 0.026], [0.026, 0.038, 0.03]), 0.02);
   let d = smin(cuff, palm, 0.025);
@@ -282,18 +298,18 @@ function nets(f: (p: V3) => number, lo: V3, hi: V3, h: number): Part {
 
 // ------------------------------------------------------------------ skinning
 type Weights = [number, number][];
-/** Garment: two bones of the trunk and two of the nearest limb, by which of them the cloth is on. */
+/** Garment: the trunk's two bones and the nearest leg's two; in the crotch both legs pull at it. */
 function suitWeights(p: V3): Weights {
-  const q = left(p), L = p[0] >= 0;
-  const t = trunk(p), a = step(-0.035, 0.03, Math.min(t, leg(q)) - arm(q)), l = step(-0.05, 0.05, t - leg(q)) * step(1.02, 0.9, p[1]);
-  const spine = step(1.0, 1.2, p[1]);
-  const on = (from: V3, to: V3) => ((q[0] - from[0]) * (to[0] - from[0]) + (q[1] - from[1]) * (to[1] - from[1]) + (q[2] - from[2]) * (to[2] - from[2])) / Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-  if (a > 0) {
-    const fore = step(-0.06, 0.06, on(J.elbow, J.wrist));
-    return [[BONE.spine, 1 - a], [L ? BONE.shoulderL : BONE.shoulderR, a * (1 - fore)], [L ? BONE.elbowL : BONE.elbowR, a * fore]];
-  }
-  const shin = step(0.56, 0.44, p[1]);
-  return [[BONE.pelvis, (1 - l) * (1 - spine)], [BONE.spine, (1 - l) * spine], [L ? BONE.hipL : BONE.hipR, l * (1 - shin)], [L ? BONE.kneeL : BONE.kneeR, l * shin]];
+  const q = left(p), L = p[0] >= 0, l = step(-0.05, 0.05, trunk(p) - leg(q)) * step(1.02, 0.9, p[1]);
+  const spine = step(1.0, 1.2, p[1]), shin = step(0.56, 0.44, p[1]);
+  const own = p[1] > 0.7 ? 0.5 + 0.5 * step(0, 0.05 * step(0.82, 0.87, p[1]) + 1e-4, Math.abs(p[0])) : 1;
+  const hips: Weights = [[L ? BONE.hipL : BONE.hipR, l * (1 - shin) * own], own < 1 ? [L ? BONE.hipR : BONE.hipL, l * (1 - own)] : [L ? BONE.kneeL : BONE.kneeR, l * shin]];
+  return [[BONE.pelvis, (1 - l) * (1 - spine)], [BONE.spine, (1 - l) * spine], ...hips];
+}
+function sleeveWeights(p: V3, L: boolean): Weights {
+  const q = left(p), e = J.elbow, w = J.wrist, d: V3 = [w[0] - e[0], w[1] - e[1], w[2] - e[2]];
+  const fore = step(-0.06, 0.06, ((q[0] - e[0]) * d[0] + (q[1] - e[1]) * d[1] + (q[2] - e[2]) * d[2]) / Math.hypot(d[0], d[1], d[2]));
+  return [[L ? BONE.shoulderL : BONE.shoulderR, 1 - fore], [L ? BONE.elbowL : BONE.elbowR, fore]];
 }
 function gloveWeights(p: V3, L: boolean): Weights {
   const q = left(p), x = q[0] - J.wrist[0], y = q[1] - J.wrist[1], z = q[2] - J.wrist[2];
@@ -339,13 +355,15 @@ export function suitArrays(): SuitArrays {
     for (let i = 0; i < m.idx.length; i += 3) idx.push(base + m.idx[i], base + m.idx[i + (mirror ? 2 : 1)], base + m.idx[i + (mirror ? 1 : 2)]);
   };
   const spine = (): Weights => [[BONE.spine, 1]];
-  put(nets(suit, [-0.5, 0.06, -0.26], [0.5, 1.76, 0.26], 0.0125), KIND.cloth, suitWeights);
+  put(nets(suit, [-0.34, 0.06, -0.26], [0.34, 1.76, 0.26], 0.0125), KIND.cloth, suitWeights);
   put(nets(hood, [-0.24, 1.56, -0.24], [0.24, 2.05, 0.25], 0.0092), KIND.hood, spine);
   put(nets(pack, [-0.27, 1.07, -0.44], [0.27, 1.99, 0.22], 0.0135), KIND.pack, spine);
   put(nets(rcu, [-0.17, 1.38, 0.15], [0.17, 1.63, 0.3], 0.009), KIND.rcu, spine);
-  const W = J.wrist, hand = nets(glove, [W[0] - 0.11, W[1] - 0.265, W[2] - 0.11], [W[0] + 0.09, W[1] + 0.145, W[2] + 0.11], 0.0052);
+  const W = J.wrist, hand = nets(glove, [W[0] - 0.135, W[1] - 0.265, W[2] - 0.13], [W[0] + 0.11, W[1] + 0.15, W[2] + 0.13], 0.0052);
   const shoe = nets(boot, [J.ankle[0] - 0.12, -0.016, -0.16], [J.ankle[0] + 0.12, 0.25, 0.24], 0.0068);
+  const tube = nets(sleeve, [0.08, 0.88, -0.18], [0.5, 1.72, 0.18], 0.0115);
   for (const m of [false, true]) {
+    put(tube, KIND.sleeve, (p) => sleeveWeights(p, !m), m);
     put(hand, KIND.glove, (p) => gloveWeights(p, !m), m);
     put(shoe, KIND.boot, (p) => bootWeights(p, !m), m);
   }

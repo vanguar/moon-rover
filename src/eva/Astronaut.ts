@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { disposeGeometry } from '../render/modelDetail';
+import { aboveMarks } from '../render/soilMark';
 import { sunMask } from '../render/sunMask';
 import type { TerrainData } from '../terrain/TerrainData';
 import { FINGERS, HELMET, J, KIND, THUMB, VISOR, mir, suitArrays, suitFromArrays, type SuitArrays, type V3 } from './suit';
@@ -43,7 +44,7 @@ const STEP = 0.3;
 const BODY_R = 0.32;
 const LOPE_V = 0.6;
 /** Half the width between the feet, m. */
-const STANCE = 0.135;
+const STANCE = 0.165;
 /** Share of a lope step spent in the air. */
 const FLIGHT = 0.55;
 
@@ -357,7 +358,7 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
     // hoses in their cloth sleeves swing out and round to the PLSS (AS11-40-5903).
     const plugs: [number, number, THREE.Material, number][] = [[0.1, 1.345, blue, 0.018], [0.118, 1.262, red, 0.018], [-0.1, 1.345, blue, 0.018], [-0.118, 1.262, red, 0.018], [0.03, 1.262, metal, 0.011]];
     for (const [cx, cy, col, r] of plugs) {
-      const sx = Math.sign(cx), side = Math.abs(cx), z = 0.158 - (side - 0.06) * 0.2;
+      const sx = Math.sign(cx), side = Math.abs(cx), z = 0.17 - (side - 0.06) * 0.2;
       const out = new THREE.Vector3(sx * side * 1.6, -0.05, 1).normalize(), q = new THREE.Quaternion().setFromUnitVectors(X, out);
       const flange = add(turned([[r * 1.9, -0.02], [r * 1.9, 0.006], [r * 2.15, 0.012], [r * 2.1, 0.022], [0, 0.022]]), metal, spine, [cx, cy, z], J.spine);
       const collar = add(turned([[r * 1.25, 0.02], [r * 1.72, 0.022], [r * 1.72, 0.034], [r * 1.55, 0.036], [r * 1.55, 0.044], [r * 1.72, 0.046], [r * 1.72, 0.054], [r * 1.2, 0.058], [0, 0.058]]), col, spine, [cx, cy, z], J.spine);
@@ -366,7 +367,7 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
       // (Kept above the waist: seated, the thighs come up to ~1.05 m.)
       const p0 = new THREE.Vector3(cx, cy, z).addScaledVector(out, 0.05), low = r < 0.015 ? 0.05 : cy < 1.3 ? 0.03 : 0;
       const pts = [p0, p0.clone().addScaledVector(out, 0.032).add(new THREE.Vector3(sx * 0.018, -0.012, 0)), new THREE.Vector3(sx * (side + 0.062), cy - 0.05, z + 0.022),
-        new THREE.Vector3(sx * 0.212, 1.235 - low, 0.105), new THREE.Vector3(sx * 0.232, 1.205 - low, 0.0), new THREE.Vector3(sx * 0.222, 1.2 - low, -0.12), new THREE.Vector3(sx * 0.19, 1.2 - low, -0.2)];
+        new THREE.Vector3(sx * 0.228, 1.235 - low, 0.118), new THREE.Vector3(sx * 0.258, 1.205 - low, 0.0), new THREE.Vector3(sx * 0.24, 1.2 - low, -0.12), new THREE.Vector3(sx * 0.19, 1.2 - low, -0.2)];
       const curve = new THREE.CatmullRomCurve3(pts), tube = new THREE.TubeGeometry(curve, 72, r, 10);
       // The sleeve gathers: soft uneven rings along it.
       const P = tube.getAttribute('position') as THREE.BufferAttribute, N = tube.getAttribute('normal') as THREE.BufferAttribute;
@@ -387,17 +388,18 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
         return [c[0] + o.x, c[1] + o.y, c[2] + o.z];
       };
       for (let k = 0; k < 4; k++) {
-        const card = add(new RoundedBoxGeometry(0.0022, 0.082, 0.1, 1, 0.001), paper, elL, off([0.081 + k * 0.0034, 0.002 * (k % 2), 0.0015 * k]), J.elbow);
+        const card = add(new RoundedBoxGeometry(0.0022, 0.082, 0.1, 1, 0.001), paper, elL, off([0.097 + k * 0.0034, 0.002 * (k % 2), 0.0015 * k]), J.elbow);
         card.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), (k - 1) * 0.035));
       }
       for (let k = 0; k < 6; k++) {
-        const ring = add(new THREE.TorusGeometry(0.0065, 0.0011, 5, 10), metal, elL, off([0.087, 0.043, -0.04 + k * 0.016]), J.elbow);
+        const ring = add(new THREE.TorusGeometry(0.0065, 0.0011, 5, 10), metal, elL, off([0.103, 0.043, -0.04 + k * 0.016]), J.elbow);
         ring.quaternion.copy(q);
       }
-      const strap = add(new THREE.TorusGeometry(0.075, 0.006, 6, 28), dark, elL, off([0, 0.004, 0]), J.elbow);
+      const strap = add(new THREE.TorusGeometry(0.091, 0.006, 6, 28), dark, elL, off([0, 0.004, 0]), J.elbow);
       strap.quaternion.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
       strap.scale.set(1, 1, 2.2);
     }
+    this.materials.forEach(aboveMarks);
     this.curl(0.45, 0.45);
     // First-person eye point inside the helmet.
     this.camAnchor.position.set(HELMET[0], HELMET[1] - J.spine[1] + 0.01, 0.09);
@@ -580,6 +582,7 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
       // In the air: the tucked legs of animate(); the feet go with the body and are set
       // down where they are at the landing.
       this.easeLegs(Math.exp(-dt * 9));
+      this.clearSoles();
       for (const f of this.feet) {
         const a = (f.side > 0 ? anL : anR).getWorldPosition(f.to);
         nominal(f.side, f.at, 0.05);
@@ -748,6 +751,7 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
     }
     this.legHold *= Math.exp(-dt * 14);
     this.easeLegs(this.legHold > 0.02 ? this.legHold : 0);
+    this.clearSoles();
     // Cloth folds at the knees and hips follow the solved legs.
     const b = this.bend.value, b2 = this.bend2.value;
     b.z = THREE.MathUtils.clamp(this.flex(hipL, knL, anL) / 0.9, 0, 1);
@@ -764,6 +768,35 @@ vRestToView = mat3(modelViewMatrix) * mat3(skinMatrix);`);
       this.legPose[k].copy(q);
     });
     this.object.updateMatrixWorld(true);
+  }
+
+  /**
+   * No boot goes deeper than the centimetre it presses in: on a slope, at a landing, while it
+   * turns. Heel, ball and toe are measured against the ground; the knee gives the rest.
+   */
+  private clearSoles(): void {
+    const at = new THREE.Vector3(), q = new THREE.Quaternion(), p = new THREE.Vector3();
+    const pole = new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+    for (const i of [9, 12]) {
+      const hip = this.bones[i], knee = this.bones[i + 1], ankle = this.bones[i + 2];
+      ankle.getWorldPosition(at);
+      ankle.getWorldQuaternion(q);
+      const want = at.clone();
+      // (Twice: a nearly stretched leg follows only part of the way.)
+      for (let n = 0; n < 2; n++) {
+        let deep = 0;
+        for (const z of [-0.12, 0.04, 0.12, 0.205]) {
+          p.set(0, -0.1, z).applyQuaternion(q).add(at);
+          deep = Math.max(deep, this.ground(p.x, p.z) - p.y - 0.01);
+        }
+        if (deep < 0.002) break;
+        want.y += deep;
+        this.ik2(hip, knee, ankle, want, pole);
+        ankle.quaternion.copy(knee.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(q));
+        ankle.updateMatrixWorld(true);
+        ankle.getWorldPosition(at);
+      }
+    }
   }
 
   /** Bend at the middle joint of a chain, rad. */
@@ -1208,13 +1241,13 @@ vec4 crease(vec3 q) {
 }
 // Elbows, knees, groin, waist, ankles. (A table and a loop with its length in a uniform: nine
 // inlined copies of fold() took Direct3D over half a minute to compile.)
-const vec3 FJ[9] = vec3[9](vec3(0.325, 1.26, 0.0), vec3(-0.325, 1.26, 0.0), vec3(0.125, 0.5, 0.01), vec3(-0.125, 0.5, 0.01),
-  vec3(0.12, 0.87, 0.04), vec3(-0.12, 0.87, 0.04), vec3(0.0, 1.1, 0.02), vec3(0.125, 0.25, 0.0), vec3(-0.125, 0.25, 0.0));
+const vec3 FJ[9] = vec3[9](vec3(0.325, 1.26, 0.0), vec3(-0.325, 1.26, 0.0), vec3(0.145, 0.5, 0.01), vec3(-0.145, 0.5, 0.01),
+  vec3(0.12, 0.87, 0.04), vec3(-0.12, 0.87, 0.04), vec3(0.0, 1.1, 0.02), vec3(0.152, 0.25, 0.0), vec3(-0.152, 0.25, 0.0));
 const vec3 FA[9] = vec3[9](vec3(0.21, -0.976, 0.05), vec3(-0.21, -0.976, 0.05), vec3(0.0, -1.0, 0.0), vec3(0.0, -1.0, 0.0),
   vec3(0.15, -1.0, 0.0), vec3(-0.15, -1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, 1.0, 0.0));
 // Side of the crook (z), width, reach, spacing.
-const vec4 FW[9] = vec4[9](vec4(1.0, 0.07, 0.14, 0.032), vec4(1.0, 0.07, 0.14, 0.029), vec4(-1.0, 0.085, 0.16, 0.036), vec4(-1.0, 0.085, 0.16, 0.033),
-  vec4(1.0, 0.07, 0.2, 0.04), vec4(1.0, 0.07, 0.2, 0.043), vec4(1.0, 0.07, 0.3, 0.045), vec4(1.0, 0.05, 0.14, 0.026), vec4(1.0, 0.05, 0.14, 0.028));
+const vec4 FW[9] = vec4[9](vec4(1.0, 0.07, 0.17, 0.036), vec4(1.0, 0.07, 0.17, 0.033), vec4(-1.0, 0.09, 0.19, 0.042), vec4(-1.0, 0.09, 0.19, 0.039),
+  vec4(1.0, 0.07, 0.2, 0.04), vec4(1.0, 0.07, 0.2, 0.043), vec4(1.0, 0.07, 0.3, 0.045), vec4(1.0, 0.06, 0.19, 0.034), vec4(1.0, 0.06, 0.19, 0.037));
 const float FS[9] = float[9](1.3, 5.9, 9.4, 14.2, 21.7, 27.1, 33.5, 41.0, 47.3);
 vec3 folds(vec3 p, float px) {
   vec3 g = vec3(0.0);
@@ -1241,10 +1274,10 @@ float suitRough = 0.93;
   // Beta cloth is a warm off-white in every colour frame of the landings, not paper white.
   vec3 c = vec3(0.56, 0.535, 0.475);
   float soft = 1.0, stitch = 0.0, dustK = 1.0;
-  if (kind == ${KIND.cloth}) {
+  if (kind == ${KIND.cloth} || kind == ${KIND.sleeve}) {
     // The commander's red bands (from Apollo 13 on), sewn round the arms and legs.
     float along = dot(pa - vec3(0.245, 1.545, 0.0), vec3(0.27, -0.9626, -0.0169));
-    bool arm = pa.x > 0.19 && p.y > 0.95 && pa.x - 0.19 > (p.y - 1.5) * 0.55;
+    bool arm = kind == ${KIND.sleeve};
     float band = arm ? along - 0.178 : p.y - 0.632, w = arm ? 0.046 : 0.05;
     if (uBands > 0.5 && (arm || p.y < 0.8)) {
       float wob = (sn3(p * 24.0) - 0.5) * 0.004;
@@ -1256,7 +1289,7 @@ float suitRough = 0.93;
     float seam = line(sm, 0.0035) * step(0.35, arm || p.y < 0.86 ? abs(vSuitON.x) : 1.0);
     stitch = max(stitch, seam);
     // The pocket's flap.
-    if (pa.x > 0.19 && p.y < 0.84) { stitch = max(stitch, line(p.y - 0.79, 0.004)); stitch = max(stitch, 0.6 * line(p.y - 0.768, 0.002)); }
+    if (!arm && pa.x > 0.245 && p.y < 0.84) { stitch = max(stitch, line(p.y - 0.79, 0.004)); stitch = max(stitch, 0.6 * line(p.y - 0.768, 0.002)); }
     // The flag on the left upper arm, sewn on: it follows the sleeve. Canton to the front.
     vec3 fc = vec3(0.352, 1.502, 0.0), fup = normalize(vec3(-0.27, 0.9626, 0.0169)), fu = vec3(0.0, 0.0, -1.0), fd = p - fc;
     vec2 fuv = vec2(dot(fd, fu) / 0.096 + 0.5, dot(fd, fup) / 0.056 + 0.5);
@@ -1268,8 +1301,8 @@ float suitRough = 0.93;
     stitch = max(line(p.y - 1.715 - 0.25 * max(p.z, 0.0), 0.004), line(pa.x - 0.062 - 0.2 * max(1.9 - p.y, 0.0), 0.003) * step(p.z, 0.02) * step(1.72, p.y));
     dustK = 0.45;
   } else if (kind == ${KIND.pack}) {
-    c = vec3(0.57, 0.55, 0.49);
-    soft = 0.35;
+    c = vec3(0.5, 0.48, 0.425) * (0.88 + 0.24 * patches);
+    soft = 0.5;
     if (p.z < -0.17) {
       // Covers in panels: seams in from the edges, a flap with its snaps, the join below.
       vec2 q = vec2(pa.x, p.y);
@@ -1325,7 +1358,7 @@ float suitRough = 0.93;
     suitG += transpose(Rm * Rm) * (SC * cC.yzw) * 0.0034 * aC;
     cav += 0.25 * (1.0 - smoothstep(0.08, 0.25, cC.x)) * aC;
   }
-  if (kind == ${KIND.cloth}) suitG += folds(p, px) * 0.006;
+  if (kind == ${KIND.cloth} || kind == ${KIND.sleeve}) suitG += folds(p, px) * 0.006;
   // The weave itself, a hand away.
   float we = 1.0 - smoothstep(0.0003, 0.0009, px);
   if (we > 0.0) { vec3 t = p * 2600.0; suitG += vec3(cos(t.x + t.z), cos(t.y), cos(t.z - t.x)) * 0.14 * we; }
@@ -1333,7 +1366,7 @@ float suitRough = 0.93;
   // Moon dust ground into the cloth: grey from the boots up past the knees in streaks, darkest
   // on the shins and the knees knelt on, smudges above, held in every crease (AS17-145-22157).
   float streak = sn3(vec3(p.x * 9.0, p.y * 2.2, p.z * 9.0) + 11.0);
-  float legs = smoothstep(0.95, 0.12, p.y + (patches - 0.5) * 0.4 + (streak - 0.5) * 0.25) * (0.55 + 0.4 * patches + 0.35 * streak);
+  float legs = smoothstep(0.86, 0.28, p.y + (patches - 0.5) * 0.4 + (streak - 0.5) * 0.25) * (0.62 + 0.4 * patches + 0.35 * streak);
   float knee = exp(-pow((p.y - 0.5) / 0.09, 2.0)) * smoothstep(-0.02, 0.08, p.z) * step(pa.x, 0.3) * (0.5 + 0.5 * patches);
   float seat = 0.25 * smoothstep(0.45, 0.75, patches) * smoothstep(1.3, 0.95, p.y);
   float crev = clamp(cav + 1.1 * (1.0 - smoothstep(0.25, 0.8, open)), 0.0, 1.0);

@@ -54,7 +54,18 @@ diffuseColor = vec4(vec3(1.0, 0.985, 0.965) * 1.35 * textureLod(uSoilMap, vMarkW
   return mat;
 }
 
-/** The newest print is drawn first, and the stencil keeps the older ones off it. */
+/**
+ * The newest print is drawn first, and the stencil keeps the older ones off it. Prints (2) go
+ * over ruts (1); what stands on the ground (aboveMarks) is over both.
+ */
 export function newestOnTop(mat: THREE.Material, ref: number): void {
-  Object.assign(mat, { stencilWrite: true, stencilRef: ref, stencilFunc: THREE.NotEqualStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+  Object.assign(mat, { stencilWrite: true, stencilRef: ref, stencilFunc: THREE.GreaterStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
+}
+
+/**
+ * Something standing in its own print: the marks are pulled toward the camera to lie over the
+ * ground, and seen from behind they were drawn over the boot as well - it looked sunk.
+ */
+export function aboveMarks(mat: THREE.Material): void {
+  Object.assign(mat, { stencilWrite: true, stencilRef: 255, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp });
 }
