@@ -92,6 +92,9 @@ export default defineConfig(({ mode }) => ({
     __DATA_SIZES__: JSON.stringify(DATA_SIZES),
     __APP_BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16).replace('T', ' ')),
   },
+  // The worktrees Moon-venus and Moon-titan lie inside this folder: the dev server leaves them alone.
+  server: { watch: { ignored: [`${process.cwd().replace(/\\/g, '/')}/Moon-*/**`] } },
+  optimizeDeps: { entries: ['index.html'] },
   build: {
     target: 'es2022',
     outDir: mode === 'itch' ? 'dist-itch' : 'dist',

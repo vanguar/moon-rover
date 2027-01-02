@@ -9,7 +9,7 @@
 
 ## Сначала
 
-- Работа идёт в `C:\Users\tzvan\Desktop\Moon-venus`, ветка `venus`. Посмотри `git status` и `git log origin/main..HEAD`: там могла остаться
+- Работа идёт в `C:\Users\tzvan\Desktop\Moon\Moon-venus`, ветка `venus`. Посмотри `git status` и `git log origin/main..HEAD`: там могла остаться
   неопубликованная работа от 29.12.2026 (сценарий «Голос из-под облаков», нагрев приводов, просветы в земле, укладка камней, край карты).
   Если она есть, сначала проверь её, закоммить и опубликуй отдельно.
 - Прочитай `docs/VENUS.md`, `src/venus/rockfall.ts`, `cliffs.ts`, `mission.ts`, `voice.ts`, `drives.ts`, `walker.ts`.
