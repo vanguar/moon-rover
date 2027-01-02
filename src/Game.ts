@@ -576,16 +576,18 @@ export class Game {
         this.renderer.setRenderTarget(prevRT);
         void shadowReady.then(() => rt.dispose());
         return Promise.race([Promise.all([ready, shadowReady]), new Promise((res) => setTimeout(res, 8000))]).then(() => {
-          // First drawn only while the game is paused (menu, briefing): on Direct3D (ANGLE)
-          // the shaders are really compiled at their first draw - seconds on integrated
-          // graphics, which no background compile can take ahead of time.
+          // Best drawn first while the game is paused (menu, briefing): on Direct3D (ANGLE) the
+          // shaders are really compiled at their first draw. But whoever starts at once never
+          // pauses again, and the seats stayed empty: a short hitch is better than no crew.
+          const until = performance.now() + 1500;
           const seat = () => {
             if (this.rover !== r) return;
-            if (!this.paused) {
-              setTimeout(seat, 400);
+            if (!this.paused && performance.now() < until) {
+              setTimeout(seat, 300);
               return;
             }
             for (const c of crew) r.object.add(c.holder);
+            if (this.visorWanted()) this.warmVisor();
           };
           seat();
         });
@@ -1516,11 +1518,69 @@ export class Game {
     this.sky?.setAdaptation((1 - 0.85 * THREE.MathUtils.smoothstep(groundFrac, 0.1, 0.65)) * (1 - 0.95 * sunGlare));
     // The visor mirrors the scene when the astronaut is seen up close (not from inside the helmet).
     const e = this.eva;
-    if (e && this.cameraMode !== 'cabin' && this.q.ground > 0 && this.q.level !== 'low' && this.governor.relief === 0 && this.camera.position.distanceTo(e.pos) < 25) {
-      e.updateVisor(this.renderer, this.scene, (on) => this.sky?.hideFlare(on));
+    if (e && this.cameraMode !== 'cabin' && this.visorWanted() && this.camera.position.distanceTo(e.pos) < 25) {
+      this.warmVisor();
+      // (A computer short of time gets one picture that stays.)
+      if (this.visorReady && (this.governor.relief === 0 || !e.mirrors)) e.updateVisor(this.renderer, this.scene, (on) => this.sky?.hideFlare(on));
+    }
+    // The crew on their seats: one picture each, one of them a frame.
+    if (this.visorReady && !this.landing && this.visorWanted()) {
+      const c = this.crew.find((c) => !c.a.mirrors && c.holder.visible && c.holder.parent === this.rover.object);
+      c?.a.updateVisor(this.renderer, this.scene, (on) => this.sky?.hideFlare(on));
     }
     if (this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Is the scene mirrored in the gold visor at this quality level? */
+  private visorWanted(): boolean {
+    return this.q.ground > 0 && this.q.level !== 'low';
+  }
+
+  private visorFor = '';
+  private visorReady = false;
+  /**
+   * The mirror image is rendered into a texture (linear, no tone mapping), and for that every
+   * shader of the scene exists a second time. Left to the first step off the rover they stopped
+   * the game for 17-46 s on a computer that had not run it before: they are compiled in the
+   * background, and the visor mirrors nothing until they are done.
+   */
+  private warmVisor(): void {
+    const level = this.q.level;
+    if (this.visorFor === level) return;
+    this.visorFor = level;
+    // (With post-processing the scene itself goes into such a texture: nothing new to compile.)
+    this.visorReady = !!this.composer;
+    if (this.visorReady) return;
+    // One by one, the next when the last is done: all at once they keep the GPU from the frames.
+    const todo: THREE.Object3D[] = [], had = new Set<string>();
+    this.scene.traverseVisible((o) => {
+      const m = o as THREE.InstancedMesh & THREE.SkinnedMesh;
+      if (!m.material) return;
+      const key = `${[m.material].flat().map((x) => x.uuid).join()}${!!m.isInstancedMesh}${!!m.isSkinnedMesh}${!!m.instanceColor}`;
+      if (!had.has(key)) todo.push(o);
+      had.add(key);
+    });
+    const r = this.renderer, rt = new THREE.WebGLCubeRenderTarget(4, { type: THREE.HalfFloatType });
+    // (Not compileAsync: the next frame gives the materials their screen programs back, and it would look at those.)
+    let fresh: { isReady(): boolean }[] = [];
+    const next = () => {
+      if (this.visorFor !== level) return rt.dispose();
+      if (!fresh.every((p) => p.isReady())) return void setTimeout(next, 60);
+      fresh = [];
+      const until = performance.now() + 8;
+      while (todo.length && !fresh.length && performance.now() < until) {
+        const seen = new Set(r.info.programs), was = r.getRenderTarget();
+        r.setRenderTarget(rt, 0);
+        r.compile(todo.pop()!, this.camera, this.scene);
+        r.setRenderTarget(was);
+        fresh = (r.info.programs ?? []).filter((p) => !seen.has(p)) as unknown as { isReady(): boolean }[];
+      }
+      if (todo.length || fresh.length) return void setTimeout(next, fresh.length ? 60 : 15);
+      rt.dispose();
+      this.visorReady = true;
+    };
+    next();
   }
 
   /** Moving parts: masts follow the camera, arms deploy when parked, suspension links follow the wheels. */

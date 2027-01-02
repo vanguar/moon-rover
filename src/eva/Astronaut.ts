@@ -199,6 +199,10 @@ export class Astronaut {
   private visorCam = new THREE.CubeCamera(0.3, 60000, this.visorRT);
   private visor!: THREE.Mesh;
   private visorFrame = 0;
+  /** Has the visor anything to mirror yet? (Black until the first shot.) */
+  get mirrors(): boolean {
+    return this.visorFrame > 0;
+  }
 
   /**
    * @param ground surface height under a point (terrain or rock top)
